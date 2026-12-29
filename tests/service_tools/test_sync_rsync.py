@@ -17,9 +17,10 @@ from unittest.mock import Mock, call, mock_open, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
-from sync.service_tools import sync_rsync
+from sync.service_tools import restore_points, sync_rsync
 from lib.runtime_config import RuntimeConfig
 from lib.state_read import StateReadError
+from lib.task_utils import BackupOptions
 
 
 class _FakeStream:
@@ -671,8 +672,9 @@ class TestMountNamespace(unittest.TestCase):
             copy_new_only=True,
         )
 
-        def inspect(source, destination, current_config, *, mounted_roots=None):
+        def inspect(source, destination, current_config, *, mounted_roots=None, restore_points=False):
             self.assertTrue(self.in_worker)
+            self.assertFalse(restore_points)
             self.assertEqual(source, str(self.source))
             self.assertEqual(destination, str(self.destination))
             self.assertEqual(current_config.scrub_specs[0][1], '.pardatabase')
@@ -688,6 +690,63 @@ class TestMountNamespace(unittest.TestCase):
         self.assertEqual(self.filter_input, b'/suspect.bin\0')
         self.assertEqual(precautions.warning, 'Preserved finding')
         self.assertFalse(precautions.retry_required)
+
+    def add_restore_point(self, *, returncode=0, **kwargs):
+        """Run a keep=2 backup whose copy step is a stand-in for rsync."""
+        commands = []
+
+        def run(command, **_options):
+            self.assertTrue(self.in_worker)
+            if command[0] != '/usr/bin/rsync':
+                return subprocess.CompletedProcess(command, 0)
+            commands.append(command)
+            os.makedirs(command[-1])
+            return subprocess.CompletedProcess(command, returncode)
+
+        with patch.object(sync_rsync.subprocess, 'run', side_effect=run):
+            result = self.run_sync(options=BackupOptions(keep=2), **kwargs)
+        self.exec.assert_not_called()
+        return result, commands
+
+    def test_restore_points_copy_into_a_new_directory(self):
+        self.assertEqual(self.add_restore_point()[0], 0)
+        first, = restore_points.restore_points(str(self.destination))
+        with patch.object(restore_points, 'datetime') as clock:
+            clock.now.return_value = datetime(2099, 1, 1)
+            result, (command,) = self.add_restore_point()
+        self.assertEqual(result, 0)
+        self.assertEqual(restore_points.restore_points(str(self.destination)), [first, '2099-01-01T000000Z'])
+        self.assertIn(f'--link-dest={self.destination / first}', command)
+        self.assertIn('--exclude=.git', command)
+        self.assertNotIn('--delete', command)
+        self.assertEqual(command[-2:], [f'{self.source}/', f'{self.destination}/.incomplete-2099-01-01T000000Z/'])
+
+    def test_failed_restore_point_reports_the_copy_exit_code(self):
+        self.assertEqual(self.add_restore_point(returncode=11)[0], 11)
+        self.assertEqual(restore_points.restore_points(str(self.destination)), [])
+
+    def test_restore_points_stop_expiring_when_part_of_the_source_is_in_doubt(self):
+        self.config = {'storage_mounts': [['data', str(self.source / 'disk')]]}
+        for config, integrity in ((None, None), ({}, {'copy_new_only': True})):
+            with self.subTest(integrity=integrity), \
+                    patch.object(sync_rsync, 'create_restore_point', return_value='') as create:
+                precautions = sync_rsync.SyncPrecautions()
+                self.assertEqual(self.run_sync(
+                    options=BackupOptions(keep=2), precautions=precautions,
+                    config=None if config is None else RuntimeConfig.from_dict(config), **(integrity or {})), 0)
+                self.assertFalse(create.call_args.kwargs['expire'])
+                self.assertEqual(create.call_args.kwargs['skipped'], () if integrity else ('disk',))
+                self.assertEqual(precautions.retry_required, not integrity)
+
+    def test_mirror_refuses_a_directory_of_restore_points(self):
+        (self.destination / restore_points.MARKER).write_text('{}')
+        self.assertEqual(self.run_sync(), 1)
+        self.exec.assert_not_called()
+
+    def test_mirror_copies_git_directories_when_selected(self):
+        self.after_validation = lambda command: self.assertNotIn('--exclude=.git', command)
+        self.assertEqual(self.run_sync(options=BackupOptions(include_git=True)), 0)
+        self.exec.assert_called_once()
 
     def test_findings_preserve_backup_paths_and_normal_completion_cadence(self):
         from sync.service_tools import scrub_findings, storage_ops

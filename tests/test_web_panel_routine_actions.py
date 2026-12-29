@@ -42,7 +42,7 @@ class RoutinePanelTests(unittest.TestCase):
         row = next(row for row in self.snapshot["routine_management"]["routines"] if row["kind"] == kind)
         return {"op": "save", "kind": kind, "original": routine_identity(kind, row["spec"]), "revision": "d" * 64,
                 "first": row["spec"][0], "second": row["spec"][1], "interval": "monthly", "paused": "1",
-                **({"redundancy": "15%"} if kind == "scrub" else {}), **changes}
+                **{"scrub": {"redundancy": "15%"}, "backup": {"keep": "0", "git": "0"}}.get(kind, {}), **changes}
 
     def operation(self, operation, kind="backup"):
         return {key: value for key, value in self.fields(kind, op=operation).items() if key in {"op", "kind", "original", "revision"}}
@@ -55,6 +55,25 @@ class RoutinePanelTests(unittest.TestCase):
         handler.headers["Content-Length"] = str(len(body))
         handler.rfile, handler.wfile, handler._send = io.BytesIO(body), io.BytesIO(), Mock()
         return handler
+
+    def test_backup_editor_reviews_restore_points_and_git(self):
+        ticket, value = self.manager.prepare(self.fields(keep="14", git="1"))
+        self.assertEqual(value["after"]["spec"][2:], ["monthly", "keep=14", "git=include"])
+        document = panel.render_saved_review(ticket, value, "")
+        self.assertIn("14 dated restore points", document)
+        self.assertIn("One mirror, no earlier versions", document)
+
+        control = self.snapshot["routine_management"]
+        rows = [value["after"] if row["kind"] == "backup" else row for row in control["routines"]]
+        editor = panel.render_editor({**control, "routines": rows}, {
+            "view": "routines", "routine": routine_identity("backup", value["after"]["spec"])}, "")
+        self.assertIn('max="1000" required value="14"', editor)
+        self.assertIn('<option value="monthly" selected>', editor)
+        self.assertIn('<option value="1" selected>Copy</option>', editor)
+
+        for changes in ({"keep": "1001"}, {"keep": "-1"}, {"keep": "many"}, {"git": "yes"}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "0 to 1000 restore points"):
+                self.manager.prepare(self.fields(**changes))
 
     def test_http_review_binds_before_after_and_only_creates_approval(self):
         handler = self.handler("review", {"csrf": "csrf", **self.fields()})
@@ -259,7 +278,7 @@ class RoutinePanelTests(unittest.TestCase):
         self.assertIn("initial deferral", document)
         self.assertIn("2 consecutive failure(s)", document)
         self.assertIn("Last completed parity", document)
-        self.assertNotIn("Last completed mirror", document)
+        self.assertNotIn("Last completed copy", document)
         self.assertIn("unavailable", panel.render_history({}, row))
 
     def test_orphan_worker_result_survives_expired_or_unrelated_approval_history(self):
@@ -355,7 +374,8 @@ class RoutinePanelTests(unittest.TestCase):
                 ticket = re.search(r'name="ticket" value="([^"]+)"', handler._send.call_args.args[1]).group(1)
                 value = self.manager.reviewed(ticket)
                 self.assertTrue(value["after"]["paused"])
-                self.assertEqual(value["after"]["spec"][-1], template["interval"])
+                options = [f"keep={template['keep']}"] if template["kind"] == "backup" else []
+                self.assertEqual(value["after"]["spec"][3 if template["kind"] == "scrub" else 2:], [template["interval"], *options])
         self.assertFalse(any(call.args[0]["action"] == "request" for call in self.exchange.call_args_list))
 
     def test_template_cannot_select_edit_existing_or_wrong_kind_and_preserves_failed_inputs(self):

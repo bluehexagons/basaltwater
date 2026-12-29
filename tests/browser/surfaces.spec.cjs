@@ -1460,7 +1460,7 @@ test.describe('Shares & Data', () => {
     await tabs.getByRole('link', { name: 'Backups & sync', exact: true }).click();
     await expect(page.locator('.data-list')).toContainText('/srv/backups/projects');
     await expect(page.locator('.data-list')).toContainText('/mnt/replica/archive');
-    await expect(page.locator('.data-list')).toContainText('Backup mirror');
+    await expect(page.locator('.data-list')).toContainText('Backup');
     await tabs.getByRole('link', { name: 'Scrubs & findings', exact: true }).click();
     await expect(page.locator('.data-finding')).toHaveCount(3);
     const health = page.getByRole('region', { name: 'Task health', exact: true });
@@ -1642,10 +1642,10 @@ test.describe('Shares & Data', () => {
     const review = page.locator('#routine-review').locator('..');
     const activity = page.getByRole('region', { name: 'Routine activity', exact: true });
     await expect(card('Sync mirror')).toContainText('Paused');
-    await expect(card('Backup mirror')).toContainText('Last completed mirror');
-    await card('Backup mirror').getByRole('link', { name: 'Edit routine', exact: false }).focus();
+    await expect(card('Backup')).toContainText('Last completed copy');
+    await card('Backup').getByRole('link', { name: 'Edit routine', exact: false }).focus();
     await page.keyboard.press('Enter');
-    const editor = page.getByRole('region', { name: 'Edit backup mirror', exact: true });
+    const editor = page.getByRole('region', { name: 'Edit backup', exact: true });
     await editor.getByLabel('Destination directory', { exact: true }).fill('/srv/projects/nested-backup');
     diagnostics.allowed.add(dev.url + '/actions/routines/review');
     diagnostics.expectedConsole.push('the server responded with a status of 422');
@@ -1698,15 +1698,15 @@ test.describe('Shares & Data', () => {
     await card('Sync mirror').getByRole('button', { name: 'Resume schedule', exact: true }).click();
     await expect(review.getByRole('heading', { name: 'Review: Resume routine', exact: true })).toBeVisible();
     await review.getByRole('link', { name: 'Cancel review', exact: true }).click();
-    await card('Backup mirror').getByRole('button', { name: 'Pause schedule', exact: true }).click();
+    await card('Backup').getByRole('button', { name: 'Pause schedule', exact: true }).click();
     await expect(review.getByRole('heading', { name: 'Review: Pause routine', exact: true })).toBeVisible();
     await review.getByRole('link', { name: 'Cancel review', exact: true }).click();
-    await card('Backup mirror').getByText('Remove routine', { exact: true }).click();
-    await card('Backup mirror').getByRole('button', { name: 'Review routine removal', exact: true }).click();
+    await card('Backup').getByText('Remove routine', { exact: true }).click();
+    await card('Backup').getByRole('button', { name: 'Review routine removal', exact: true }).click();
     await expect(review.getByRole('heading', { name: 'Review: Remove routine', exact: true })).toBeVisible();
     await review.getByRole('link', { name: 'Cancel review', exact: true }).click();
-    for (const kind of ['backup', 'sync']) {
-      await page.getByRole('link', { name: 'Add ' + kind + ' mirror', exact: false }).click();
+    for (const kind of ['backup', 'sync mirror']) {
+      await page.getByRole('link', { name: 'Add ' + kind, exact: false }).click();
       await page.getByLabel('Source directory', { exact: true }).fill('/srv/new-source');
       await page.getByLabel('Destination directory', { exact: true }).fill('/mnt/new-destination');
       await expect(page.getByLabel('Schedule', { exact: true })).toHaveValue('1');

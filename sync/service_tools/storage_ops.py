@@ -40,7 +40,7 @@ from lib.notifications import (
 from lib.machine_state import load_setup_config
 from lib.mount_utils import get_mount_ancestor
 from lib.task_utils import (
-    needs_mount_check, unavailable_sync_subtrees,
+    BackupOptions, needs_mount_check, parse_backup_options, unavailable_sync_subtrees,
     validate_configured_storage_mounts, validate_sync_paths,
 )
 from lib.runtime_config import RuntimeConfig
@@ -353,7 +353,8 @@ class SyncIntegrity:
 
 
 def run_sync(source: str, destination: str, logger, *, config: RuntimeConfig,
-             precautions: SyncPrecautions | None = None) -> tuple[bool, str]:
+             precautions: SyncPrecautions | None = None,
+             options: BackupOptions = BackupOptions()) -> tuple[bool, str]:
     """Execute rsync sync operation."""
     from sync.service_tools.sync_rsync import run_rsync_with_notifications
 
@@ -368,6 +369,7 @@ def run_sync(source: str, destination: str, logger, *, config: RuntimeConfig,
             config=config,
             check_integrity=True,
             precautions=precautions,
+            options=options,
         )
         if result == 0 and precautions.retry_required:
             return True, "Sync transferred available paths; mount coverage is incomplete and requires retry"
@@ -379,7 +381,7 @@ def run_sync(source: str, destination: str, logger, *, config: RuntimeConfig,
 
 def validate_sync_integrity(
     source: str, destination: str, config: RuntimeConfig, *,
-    mounted_roots: frozenset[str] | None = None,
+    mounted_roots: frozenset[str] | None = None, restore_points: bool = False,
 ) -> SyncIntegrity:
     """Reject parity destinations and collect precautions for recorded findings."""
     from sync.service_tools.scrub_findings import Findings, QUARANTINE_DIR
@@ -454,7 +456,8 @@ def validate_sync_integrity(
         excluded_paths.update(unavailable)
         warnings.append(f"Preserved {len(unavailable)} subtree(s) on unavailable configured mounts: {', '.join(unavailable[:5])}")
     if copy_new_only:
-        warnings.append("Copying new files only; existing destination files and deletions are preserved until findings are available")
+        warnings.append("Keeping every existing restore point until findings are available" if restore_points else
+                        "Copying new files only; existing destination files and deletions are preserved until findings are available")
     return SyncIntegrity(tuple(sorted(excluded_paths)), "; ".join(warnings), copy_new_only,
                          mount_excluded_paths=unavailable)
 
@@ -613,7 +616,7 @@ def execute_storage_operations(*, selection: dict | None = None) -> dict:
                 new_state[scrub_op_id] = baseline_time
     
     # Calculate total operations for progress tracking
-    total_syncs = sum(1 for spec in sync_specs if len(spec) == 3 and (selection is not None or is_operation_due(last_run, get_sync_op_id(spec[0], spec[1]), spec[2])))
+    total_syncs = sum(1 for spec in sync_specs if len(spec) >= 3 and (selection is not None or is_operation_due(last_run, get_sync_op_id(spec[0], spec[1]), spec[2])))
     total_scrubs = sum(1 for spec in scrub_specs if len(spec) == 4 and (selection is not None or is_operation_due(last_run, get_scrub_op_id(spec[0], spec[1]), spec[3], first_run_default=False)))
     total_parity = sum(
         1
@@ -636,13 +639,13 @@ def execute_storage_operations(*, selection: dict | None = None) -> dict:
     # Execute syncs first (always run if due).  Starts are logged locally;
     # external targets receive the completion/failure summary only.
     for spec in sync_specs:
-        if len(spec) != 3:
+        if len(spec) < 3:
             log_event(logger, "Invalid sync spec", level=ERROR, spec=spec)
             results["syncs"].append({"spec": spec, "success": False, "error": "Invalid spec"})
             results["success"] = False
             continue
         
-        source, destination, interval = spec
+        source, destination, interval, *extra = spec
         op_id = get_sync_op_id(source, destination)
         
         if selection is None and not is_operation_due(last_run, op_id, interval):
@@ -660,6 +663,7 @@ def execute_storage_operations(*, selection: dict | None = None) -> dict:
         # worker so a silent network-filesystem outage cannot bypass its deadline.
         valid, error_msg = True, ""
         try:
+            options = parse_backup_options(extra)
             validate_sync_paths(source, destination, resolve=False)
         except (OSError, ValueError, RuntimeError) as exc:
             valid, error_msg = False, str(exc)
@@ -677,7 +681,7 @@ def execute_storage_operations(*, selection: dict | None = None) -> dict:
         
         precautions = SyncPrecautions()
         success, message = run_sync(source, destination, logger, config=config,
-                                    precautions=precautions)
+                                    precautions=precautions, options=options)
         warning = precautions.warning
         completed = success and not precautions.retry_required
         if warning:

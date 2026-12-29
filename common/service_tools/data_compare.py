@@ -16,7 +16,7 @@ from lib.data_preview import (
 )
 from lib.machine_state import load_setup_config
 from lib.runtime_config import RuntimeConfig
-from lib.task_utils import validate_sync_paths
+from lib.task_utils import parse_backup_options, validate_sync_paths
 from sync.service_tools.scrub_findings import METADATA_DIR, QUARANTINE_DIR
 from sync.service_tools.scrub_manage import require_scrub_mounts
 from sync.service_tools.storage_ops import get_sync_op_id, load_last_run, resolve_scrub_database_path
@@ -66,8 +66,11 @@ def _entry(database: Path, directory: str, relative: str, revision: str) -> dict
 def _alternates(file: Path, config: RuntimeConfig, parity: set[Path]):
     """Mirror roots use rsync's contents-relative layout in either direction."""
     seen = {file}
-    for source, destination, interval in config.all_sync_specs():
+    for source, destination, interval, *options in config.all_sync_specs():
         try:
+            # Restore points hold hard links, which comparisons do not open.
+            if parse_backup_options(options).keep:
+                continue
             validate_sync_paths(source, destination, resolve=False)
         except ValueError:
             continue

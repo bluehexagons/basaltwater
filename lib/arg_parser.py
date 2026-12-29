@@ -1726,11 +1726,12 @@ def _add_storage_job_arguments(parser: argparse.ArgumentParser) -> None:
         "--backup",
         dest="backup_specs",
         action="append",
-        nargs=3,
-        metavar=("SOURCE", "DESTINATION", "INTERVAL"),
+        nargs="+",
+        metavar="BACKUP",
         help=(
-            "Mirror a standard path to a backup destination with the existing "
-            "rsync storage service; repeat as needed"
+            "Copy a directory on a schedule: SOURCE DESTINATION INTERVAL "
+            "[keep=N] [git=include]; keep=N adds dated restore points instead "
+            "of maintaining one mirror; repeat as needed"
         ),
     )
 

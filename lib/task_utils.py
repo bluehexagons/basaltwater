@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 import os
+import re
 import shlex
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, TYPE_CHECKING
 from lib.remote_utils import run
 from lib.mount_utils import is_path_under_mnt, get_mount_ancestor
@@ -14,6 +17,37 @@ if TYPE_CHECKING:
 
 
 VALID_FREQUENCIES = ['hourly', 'daily', 'weekly', 'biweekly', 'monthly', 'bimonthly']
+MAX_RESTORE_POINTS = 1000
+
+
+@dataclass(frozen=True)
+class BackupOptions:
+    """Trailing ``--backup`` options; the default is a mirror without ``.git``."""
+
+    keep: int = 0
+    include_git: bool = False
+
+    def fields(self) -> list[str]:
+        """Return the canonical declaration fields."""
+        return ([f"keep={self.keep}"] if self.keep else []) + (["git=include"] if self.include_git else [])
+
+
+def parse_backup_options(values: Sequence[str]) -> BackupOptions:
+    """Parse the options after SOURCE DESTINATION INTERVAL."""
+    options: dict[str, Any] = {}
+    for value in values:
+        if match := re.fullmatch(r"keep=([1-9][0-9]{0,3})", value):
+            name, setting = "keep", int(match[1])
+            if setting > MAX_RESTORE_POINTS:
+                raise ValueError(f"Backups can keep at most {MAX_RESTORE_POINTS} restore points")
+        elif value == "git=include":
+            name, setting = "include_git", True
+        else:
+            raise ValueError(f"Unknown backup option {value!r}. Use keep=N or git=include")
+        if name in options:
+            raise ValueError(f"Backup option repeated: {value}")
+        options[name] = setting
+    return BackupOptions(**options)
 
 
 def validate_sync_paths(source: str, destination: str, *, resolve: bool = True) -> None:

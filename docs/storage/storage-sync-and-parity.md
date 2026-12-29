@@ -16,10 +16,9 @@ resolved under the protected directory, or an absolute path on another volume.
 Supported intervals are `hourly`, `daily`, `weekly`, `biweekly`, `monthly`, and
 `bimonthly`. Multiple `--sync`, `--backup`, and `--scrub` specifications may be supplied.
 
-Use `--backup SOURCE DESTINATION INTERVAL` for a semantic backup mirror. It
-uses the same rsync service and mount checks as `--sync` but is kept distinct
-in saved configuration and summaries. It is not tied to Samba; see
-[backups.md](backups.md) for mounted VM storage and consistency guidance.
+Use `--backup SOURCE DESTINATION INTERVAL` for backups. It uses the same rsync
+service and mount checks as `--sync`, and adds dated restore points with
+`keep=N`. See [Backups](backups.md).
 
 Normal setup installs the tools and hourly timer and requests an initial run
 about two minutes later. That run creates mirror destinations and initial

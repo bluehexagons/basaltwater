@@ -10,6 +10,7 @@ import os
 
 from lib.samba_accounts import HEX_ID, HEX_REVISION
 from lib.setup_rules.storage import validate_backup_specs, validate_scrub_specs, validate_sync_specs
+from lib.task_utils import parse_backup_options
 from lib.validation import has_control_characters, validate_filesystem_path
 
 ROUTINE_HELPER = "/opt/basaltwater/sync/routine_job.py"
@@ -41,6 +42,39 @@ def _endpoints(kind: str, spec: list[str] | tuple[str, ...]) -> tuple[str, str]:
     return os.path.normpath(first), os.path.normpath(second)
 
 
+def _valid_shape(kind: str, spec: object) -> bool:
+    """Only backups accept trailing options."""
+    return (isinstance(spec, (list, tuple)) and all(isinstance(part, str) for part in spec)
+            and (len(spec) == 4 if kind == "scrub" else len(spec) == 3 or kind == "backup" and len(spec) > 3))
+
+
+def restore_points_kept(kind: str, spec: list[str] | tuple[str, ...]) -> int:
+    """Return how many dated copies a routine keeps; mirrors keep none."""
+    return parse_backup_options(spec[3:]).keep if kind == "backup" else 0
+
+
+def validate_restore_point_destinations(saved: dict) -> None:
+    """Keep mirrors and scrubs out of restore points.
+
+    A mirror would delete them. A scrub would report every expired one as
+    missing files and store parity again for each unchanged copy.
+    """
+    rows = [(kind, spec) for kind, field in SPEC_FIELDS.items() for spec in saved.get(field) or []
+            if _valid_shape(kind, spec)]
+    for kind, spec in rows:
+        if not restore_points_kept(kind, spec):
+            continue
+        destination = os.path.normpath(spec[1])
+        for other_kind, other in rows:
+            if other is spec:
+                continue
+            first, second = _endpoints(other_kind, other)
+            for path in (first, second) if other_kind == "scrub" else (second,):
+                if _path_is_relative_to(path, destination) or _path_is_relative_to(destination, path):
+                    raise ValueError(f"The restore points in {destination} need their own directory; "
+                                     f"--{other_kind} also uses {path}")
+
+
 def validate_unique_routine_endpoints(saved: dict) -> None:
     """Require one declaration per cadence identity, including paused routines."""
     seen = set()
@@ -50,8 +84,7 @@ def validate_unique_routine_endpoints(saved: dict) -> None:
             continue
         namespace = "scrub" if kind == "scrub" else "sync"
         for spec in declarations:
-            if (not isinstance(spec, (list, tuple)) or len(spec) != (4 if kind == "scrub" else 3)
-                    or any(not isinstance(part, str) for part in spec)):
+            if not _valid_shape(kind, spec):
                 continue  # Leave malformed declaration reporting to each caller.
             first, second = _endpoints(kind, spec)
             identity = (namespace, first, second)
@@ -65,7 +98,9 @@ def validate_configured_storage_specs(config) -> None:
     validate_sync_specs(config.sync_specs)
     validate_backup_specs(config.backup_specs)
     validate_scrub_specs(config.scrub_specs)
-    validate_unique_routine_endpoints({field: getattr(config, field) for field in SPEC_FIELDS.values()})
+    saved = {field: getattr(config, field) for field in SPEC_FIELDS.values()}
+    validate_unique_routine_endpoints(saved)
+    validate_restore_point_destinations(saved)
 
 
 def routine_identity(kind: str, spec: list[str]) -> str:
@@ -81,8 +116,7 @@ def validate_routine(value: object) -> dict:
         raise ValueError("Invalid storage routine fields")
     kind, spec = value["kind"], value["spec"]
     if (not isinstance(kind, str) or kind not in SPEC_FIELDS or type(value["paused"]) is not bool
-            or not isinstance(spec, list) or len(spec) != (4 if kind == "scrub" else 3)
-            or any(not isinstance(field, str) for field in spec)):
+            or not isinstance(spec, list) or not _valid_shape(kind, spec)):
         raise ValueError("Invalid storage routine declaration")
     for path in spec[:2]:
         if (not path or len(path) > 512 or not os.path.isabs(path) or path == "/"
@@ -94,6 +128,9 @@ def validate_routine(value: object) -> dict:
         validate_scrub_specs([spec])
         if _path_is_relative_to(spec[0], spec[1]):
             raise ValueError("Parity storage cannot equal or contain its scrub root")
+    elif kind == "backup":
+        validate_backup_specs([spec])
+        spec = [*spec[:3], *parse_backup_options(spec[3:]).fields()]
     else:
         validate_sync_specs([spec])
     return {"kind": kind, "spec": list(spec), "paused": value["paused"]}
@@ -131,6 +168,7 @@ def configured_routines(saved: dict, paused: set[str]) -> list[dict]:
             if row["kind"] != "scrub":
                 if _disjoint_prefix_index(parity, row["spec"][1] + "/") is None:
                     raise ValueError("Mirror destinations cannot overlap parity storage")
+    validate_restore_point_destinations(saved)
     return rows
 
 
@@ -218,12 +256,16 @@ def validate_routine_history(value: object, identities: set[str]) -> dict:
 def routine_effect(value: dict) -> str:
     row = value["after"] or value["before"]
     if value["action"] == "run":
+        keep = restore_points_kept(row["kind"], row["spec"])
         effect = ("Run one full verification and staged repair, retain originals, update parity and record findings. "
                   if row["kind"] == "scrub" else
+                  f"Add a dated restore point, then delete the oldest ones beyond {keep}. "
+                  if keep else
                   "Mirror the source to the destination, including replacement and deletion of destination files; this is not a versioned backup. ")
         return effect + "Ignore this routine's cadence and retry delay for this run only; keep its paused state. Preserve all mount and integrity guards. Record completion/retry history."
     return ("Save only the reviewed storage declaration and paused state; do not copy files or run PAR2 now. "
             "Active mirrors can replace and delete destination content on a later scheduled run. "
+            "Backups with restore points delete the oldest ones beyond the number kept. "
             "Active scrubs perform scheduled verification/repair and daily parity maintenance. "
             "Pause skips both scrub verification and parity maintenance; it retains integrity protections for mirrors. "
             "Removal retains files, parity, findings, completion history and logs. Removing a scrub also stops mirror safeguards based on its findings; pause keeps those protections. "

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from lib.task_utils import validate_frequency, validate_sync_paths
+from lib.task_utils import MAX_RESTORE_POINTS, parse_backup_options, validate_frequency, validate_sync_paths
 from lib.setup_rules.storage import validate_samba_share_name
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
@@ -69,9 +69,11 @@ def configuration_inventory(saved: dict) -> dict:
             specs_for_kind = _specs(saved, key)
             total += len(specs_for_kind)
             for spec in specs_for_kind[:max(0, MAX_ROUTINES - len(routines))]:
-                if not isinstance(spec, list) or len(spec) != 3:
+                if not isinstance(spec, list) or len(spec) != 3 and (kind == "sync" or len(spec) < 3):
                     raise ValueError("Invalid mirror declaration")
-                routines.append(dict(zip(("source", "destination", "interval"), spec), kind=kind))
+                options = parse_backup_options(spec[3:])
+                routines.append(dict(zip(("source", "destination", "interval"), spec), kind=kind,
+                                     keep=options.keep, include_git=options.include_git))
         result = {"available": True, "version": 1, "samba_enabled": enabled,
                   "shares": shares, "omitted_shares": max(0, len(specs) - MAX_SHARES),
                   "routines": routines, "omitted_routines": max(0, total - MAX_ROUTINES)}
@@ -104,10 +106,14 @@ def validate_inventory(value: object) -> dict:
             raise ValueError("Invalid share username")
         _count(share["omitted_users"])
     for routine in value["routines"]:
-        if not isinstance(routine, dict) or set(routine) != {"kind", "source", "destination", "interval"}:
+        if not isinstance(routine, dict) or set(routine) != {
+                "kind", "source", "destination", "interval", "keep", "include_git"}:
             raise ValueError("Invalid mirror inventory")
         if routine["kind"] not in ("backup", "sync"):
             raise ValueError("Invalid mirror kind")
+        if (type(routine["keep"]) is not int or not 0 <= routine["keep"] <= MAX_RESTORE_POINTS
+                or type(routine["include_git"]) is not bool):
+            raise ValueError("Invalid backup options")
         validate_sync_paths(_path(routine["source"]), _path(routine["destination"]), resolve=False)
         validate_frequency(_text(routine["interval"], 32))
     return value

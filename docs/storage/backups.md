@@ -1,33 +1,77 @@
-# Generic path backups
+# Backups
 
-Use `--backup SOURCE DESTINATION INTERVAL` for a recurring path mirror. It is
-deliberately independent of Samba: the destination may be a local directory,
-a directory on an additional mounted block device, or a mounted filesystem
-managed outside Basaltwater.
+Use `--backup SOURCE DESTINATION INTERVAL` to copy a directory on a schedule.
+Add `keep=N` to keep dated restore points, so an unwanted change or deletion
+can be undone.
 
 ```bash
 basaltw setup server_dev 192.168.0.41 agent \
-  --backup /srv/agent-workspace /srv/backups/agent-workspace daily \
-  --backup /srv/gogs /srv/backups/gogs daily \
-  --scrub /srv/backups /srv/backups.par2 10% weekly
+  --backup /home/agent/repos /srv/backups/repos daily keep=14 git=include \
+  --backup /srv/gogs /srv/backups/gogs daily
 ```
 
-Backup jobs use the existing root-owned `storage-ops.service` and hourly
-timer. `--backup` is a semantic label for an rsync mirror, so it has the same
-interval choices and mount checks as `--sync`. When the destination is a
-declared `--storage-mount`, the job checks that exact mount and skips copying
-while that disk is absent. Other available jobs continue. It does not create snapshots,
-retention points, or an automatic restore workflow.
+| Declaration | Result |
+| --- | --- |
+| With `keep=N` | A new dated copy on each run. The oldest beyond `N` are deleted. |
+| Without `keep=N` | One mirror. Changes and deletions reach it on the next run. |
+| With `git=include` | `.git` directories are copied. **They are skipped otherwise**, which leaves out commits that were never pushed. |
 
-For parity protection, add a matching `--scrub` job. Parity metadata should be
-stored on reliable storage separate from the data when possible. A mirror and
-parity are useful layers, but neither is a substitute for an independent
-off-host copy.
+Intervals are `hourly`, `daily`, `weekly`, `biweekly`, `monthly` and
+`bimonthly`. The destination can be a local directory, a mounted disk or a
+network mount. A missing mount stops that backup and leaves the others running.
 
-Open scrub findings do not pause the entire backup. Affected paths are preserved
-on the destination while other files continue copying, with a completion warning.
-If the findings report is unavailable, the backup copies new files and preserves
-all existing destination content until a later scheduled run can read it again.
+A copy on the same machine does not protect against losing the machine. Keep
+another copy on a different host.
+
+## Restore points
+
+Each restore point is an ordinary directory named by its UTC time:
+
+```text
+/srv/backups/repos/2026-01-14T020013Z/
+/srv/backups/repos/2026-01-15T020009Z/
+```
+
+Copy files back from the one you want:
+
+```bash
+rsync -a /srv/backups/repos/2026-01-14T020013Z/website/ ~/repos/website/
+```
+
+- Unchanged files take no extra space. They are hard links shared between
+  restore points, so **copy a file out before editing it**. An edit in place
+  changes every restore point that shares the file.
+- A directory with a dated name is complete. Interrupted copies have names that
+  start with `.incomplete-`, and the next run reuses their files.
+- If the disk fills up, lower `keep=N`. The next run deletes the extra restore
+  points before it copies.
+- Files keep their owner and permissions, so an account that can delete the
+  original can delete the copy too.
+
+The destination must be an empty directory used only for this backup, on a
+filesystem with hard links such as ext4, XFS or Btrfs. To change an existing
+mirror to restore points, choose a new destination, then delete the mirror once
+the first restore point is complete. A mirror refuses to run in a directory of
+restore points because it would delete them.
+
+`--scrub` cannot cover restore points: it would report every deleted one as
+missing files. Use it on the source, or put the backup on a Btrfs disk to have
+its checksums detect damage.
+
+## Mirrors and parity
+
+```bash
+  --backup /srv/gogs /srv/backups/gogs daily \
+  --scrub /srv/backups/gogs /srv/parity/gogs 10% weekly
+```
+
+Parity can repair a damaged file and does not replace a second copy. Store it on
+a different disk when possible.
+
+Open scrub findings do not pause the entire backup. A mirror leaves the affected
+paths unchanged, and a restore point takes them from the previous one, with a
+completion warning. If the findings report is unavailable, a mirror only adds
+new files and no restore points are deleted until a later run can read it.
 
 ## Additional VM storage
 
@@ -42,7 +86,7 @@ basaltw setup server_dev 192.168.0.41 agent \
   --storage backup-data bulk-lvm 256G \
   --storage-mount backup-data /srv/backups ext4 empty \
   --no-disk-ssd backup-data --disk-discard backup-data --disk-backup backup-data \
-  --backup /srv/agent-workspace /srv/backups/agent-workspace daily
+  --backup /srv/agent-workspace /srv/backups/agent-workspace daily keep=14 git=include
 ```
 
 The mount declaration is fail-closed: setup will not silently write to the
@@ -50,7 +94,7 @@ root filesystem if the expected device is absent. The destination remains a
 normal path, so the same backup declaration also works with a separately
 managed mount, a local disk, or a future storage provider. The disk backup flag
 controls whether Proxmox includes the data disk in a VM-level backup; it does
-not schedule the file-level mirror declared by `--backup`.
+not schedule the file-level copy declared by `--backup`.
 
 VM disk identities in `/var/lib/basaltwater/vm-storage.json` are checkpointed
 after each completed cache or mount, retaining prior identities if a later
@@ -67,11 +111,12 @@ It stops the application and captures SQLite, attachments, secrets, and the
 matching executable together. Mirror completed archives off-host with
 `--backup`; do not mirror its live data directory as a recovery snapshot.
 
-Rsync mirrors are file-level copies. Do not assume that copying a live database
+These are file-level copies. Do not assume that copying a live database
 produces a transactionally consistent backup. For Gogs or another Git service,
 use its application-level export or a coordinated stop/snapshot procedure for
 recovery-grade backups; use `--backup` for repositories, LFS objects, static
-configuration, and other paths where a mirror is appropriate.
+configuration, and other ordinary files. A repository copied during a commit
+can hold an incomplete object. Check a restored one with `git fsck`.
 
 Inspect operations with:
 

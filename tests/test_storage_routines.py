@@ -62,6 +62,9 @@ class RoutineContractTests(unittest.TestCase):
             {"scrub_specs": [["/a", "/parity", "10%", "weekly"]], "backup_specs": [["/source", "/parity/sub", "daily"]]},
             {"sync_specs": [["/a/../b", "/c", "daily"]]},
             {"scrub_specs": [["/a", "/", "10%", "weekly"]]},
+            {"sync_specs": [["/a", "/b", "daily", "keep=7"]]},
+            {"backup_specs": [["/a", "/b", "daily", "keep=0"]]},
+            {"backup_specs": [["/a", "/b/a", "daily", "keep=7"]], "scrub_specs": [["/b", "/parity", "10%", "weekly"]]},
         ]
         for saved in bad:
             with self.subTest(saved=saved), self.assertRaises(ValueError):
@@ -113,6 +116,10 @@ class RoutineContractTests(unittest.TestCase):
         plan = operation_plan(policy(), 1000, "data.routine", value)
         self.assertEqual(plan["mode"], "approve")
         self.assertIn("replacement and deletion", operation_plan(policy(), 1000, "data.routine", action(row(), run=True))["effect"])
+        backup = {**row("backup"), "spec": [*row()["spec"], "git=include", "keep=7"]}
+        reviewed = operation_plan(policy(), 1000, "data.routine", action(backup, run=True))
+        self.assertIn("delete the oldest ones beyond 7", reviewed["effect"])
+        self.assertEqual(validate_routine_action(action(backup, run=True))["before"]["spec"][3:], ["keep=7", "git=include"])
         for invalid in (
             {**value, "argv": ["sh"]}, action(), action(row(), row()),
             action(row(), row("backup")), action(after=row(), run=True),

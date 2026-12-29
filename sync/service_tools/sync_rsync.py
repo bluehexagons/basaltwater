@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../
 from lib.logging_utils import get_service_logger, log_event
 from lib.progress_utils import ProgressTracker, ProgressMessage
 from lib.task_utils import (
-    check_path_on_smb_mount, configured_storage_mounts, ensure_directory,
+    BackupOptions, check_path_on_smb_mount, configured_storage_mounts, ensure_directory,
     needs_mount_check, unavailable_sync_subtrees,
     validate_configured_storage_mounts, validate_sync_paths,
 )
@@ -36,6 +36,7 @@ from lib.mount_utils import validate_smb_connectivity
 from lib.runtime_config import RuntimeConfig
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
+from sync.service_tools.restore_points import CopyFailed, create_restore_point, refuse_mirror_over_restore_points
 from sync.service_tools.scrub_findings import QUARANTINE_DIR
 
 if TYPE_CHECKING:
@@ -251,7 +252,13 @@ def _protected_paths(source: str, destination: str, paths: tuple[str, ...]) -> t
     return tuple(protected)
 
 
-def _copy_new_conflicts(source: str, destination: str, protected: tuple[str, ...]) -> tuple[str, ...]:
+def _skipped_names(include_git: bool) -> list[str]:
+    """Names left out at any depth."""
+    return [*([] if include_git else ['.git']), '.rsync-partial', QUARANTINE_DIR]
+
+
+def _copy_new_conflicts(source: str, destination: str, protected: tuple[str, ...],
+                        include_git: bool = False) -> tuple[str, ...]:
     """Skip source directories blocked by existing destination files or links."""
     excluded = set(protected)
     conflicts: list[str] = []
@@ -264,7 +271,7 @@ def _copy_new_conflicts(source: str, destination: str, protected: tuple[str, ...
             relative = os.path.relpath(os.path.join(root, name), source)
             # Pruning each excluded ancestor also avoids walking unavailable
             # nested mounts while preparing conservative copy mode.
-            if relative in excluded or name in {'.git', '.rsync-partial', QUARANTINE_DIR}:
+            if relative in excluded or name in _skipped_names(include_git):
                 dirs.remove(name)
                 continue
             try:
@@ -281,15 +288,23 @@ def _copy_new_conflicts(source: str, destination: str, protected: tuple[str, ...
 
 @contextmanager
 def _rsync_command(source: str, destination: str, excluded_paths: tuple[str, ...],
-                   copy_new_only: bool) -> Iterator[tuple[list[str], BinaryIO | None]]:
-    """Build filters inside the pinned mount view and retain them through exec."""
-    protected_paths = _protected_paths(source, destination, excluded_paths)
+                   copy_new_only: bool, *, include_git: bool = False,
+                   links: list[str] | None = None) -> Iterator[tuple[list[str], BinaryIO | None]]:
+    """Build filters inside the pinned mount view and retain them through exec.
+
+    ``links`` selects a new restore point instead of a mirror: the destination
+    starts empty and unchanged files become hard links into those directories.
+    """
+    # An empty destination has no conflicting ancestors of its own.
+    protected_paths = _protected_paths(source, source if links is not None else destination, excluded_paths)
     options = ['--partial-dir=.rsync-partial']
-    if not copy_new_only:
+    if links is not None:
+        options.extend(f'--link-dest={link}' for link in links)
+    elif not copy_new_only:
         options.extend(['--delete', '--delete-delay'])
-    if copy_new_only:
+    else:
         options.append('--ignore-existing')
-        protected_paths += _copy_new_conflicts(source, destination, protected_paths)
+        protected_paths += _copy_new_conflicts(source, destination, protected_paths, include_git)
     with tempfile.TemporaryFile() as filters:
         if protected_paths:
             for path in protected_paths:
@@ -301,10 +316,48 @@ def _rsync_command(source: str, destination: str, excluded_paths: tuple[str, ...
             options.extend(['--from0', '--exclude-from=-'])
         yield [
             '/usr/bin/rsync', '-av', *options, '--partial', '--mkpath',
-            '--exclude=.git', '--exclude=.rsync-partial', f'--exclude={QUARANTINE_DIR}',
+            *(f'--exclude={name}' for name in _skipped_names(include_git)),
             '--info=progress2', '--stats', '--',
             f'{source}/', f'{destination}/',
         ], filters if protected_paths else None
+
+
+def _write_worker_report(descriptor: int, unavailable: tuple[str, ...], warning: str) -> None:
+    """Write the bounded report that is kept separate from rsync output."""
+    if unavailable and not warning:
+        warning = (f"Preserved {len(unavailable)} subtree(s) on unavailable configured mounts: "
+                   f"{', '.join(unavailable[:5])}; sync incomplete, retry needed")
+    report = json.dumps({
+        'version': 2,
+        'unavailable_count': len(unavailable),
+        'sample': [path[:WORKER_SAMPLE_PATH_LIMIT] for path in unavailable[:5]],
+        # JSON escaping can expand each code point substantially.
+        # Keep human detail bounded without truncating actual filters.
+        'warning': warning[:512] + ('…' if len(warning) > 512 else ''),
+        'retry_required': bool(unavailable),
+    }, ensure_ascii=False).encode('utf-8')
+    if len(report) > WORKER_REPORT_LIMIT:
+        raise ValueError('Sync worker report exceeds size limit')
+    with os.fdopen(descriptor, 'wb') as stream:
+        stream.write(report)
+
+
+def _mark_copy_started() -> None:
+    """Tell the supervisor to switch from the preflight to the copy deadline."""
+    os.write(2, (RSYNC_STARTED_MARKER + '\n').encode('ascii'))
+
+
+def _add_restore_point(source: str, destination: str, options: BackupOptions,
+                       excluded: tuple[str, ...], *, expire: bool) -> str:
+    """Copy into a new restore point and return a warning, or an empty string."""
+    def copy(target: str, links: list[str]) -> int:
+        with _rsync_command(source, target, excluded, False, include_git=options.include_git,
+                            links=links) as (command, filters):
+            return subprocess.run(command, stdin=filters or subprocess.DEVNULL, check=False).returncode
+
+    # Expiring an earlier restore point can take as long as copying.
+    _mark_copy_started()
+    return create_restore_point(destination, options.keep, copy, skipped=excluded, expire=expire)
 
 
 def _mount_worker(report_fd: int) -> int:
@@ -329,6 +382,7 @@ def _mount_worker(report_fd: int) -> int:
         mounted_roots = frozenset(mountpoints)
 
         source, destination = request['source'], request['destination']
+        options = BackupOptions(keep=request['keep'], include_git=request['include_git'])
         config = RuntimeConfig.from_dict({
             'storage_mounts': [['', root] for root in request['mounts']],
             'smb_mounts': [[root] for root in request['smb_mounts']],
@@ -349,6 +403,7 @@ def _mount_worker(report_fd: int) -> int:
         if request['check_integrity']:
             integrity = validate_sync_integrity(
                 source, destination, config, mounted_roots=mounted_roots,
+                restore_points=bool(options.keep),
             )
         else:
             integrity = SyncIntegrity()
@@ -375,34 +430,27 @@ def _mount_worker(report_fd: int) -> int:
         excluded = tuple(dict.fromkeys([*request['excluded_paths'], *integrity.excluded_paths,
                                         *unavailable]))
         copy_new_only = request['copy_new_only'] or integrity.copy_new_only
-        warning = integrity.warning
-        if unavailable and not warning:
-            warning = (f"Preserved {len(unavailable)} subtree(s) on unavailable configured mounts: "
-                       f"{', '.join(unavailable[:5])}; sync incomplete, retry needed")
-        with _rsync_command(source, destination, excluded, copy_new_only) as (command, filters):
-            # The anonymous report is separate from rsync output and closed
-            # before exec. Bound the sample even for very long declarations.
-            report = json.dumps({
-                'version': 2,
-                'unavailable_count': len(unavailable),
-                'sample': [path[:WORKER_SAMPLE_PATH_LIMIT] for path in unavailable[:5]],
-                # JSON escaping can expand each code point substantially.
-                # Keep human detail bounded without truncating actual filters.
-                'warning': warning[:512] + ('…' if len(warning) > 512 else ''),
-                'retry_required': bool(unavailable),
-            }, ensure_ascii=False).encode('utf-8')
-            if len(report) > WORKER_REPORT_LIMIT:
-                raise ValueError('Sync worker report exceeds size limit')
-            with os.fdopen(report_fd, 'wb') as stream:
-                stream.write(report)
+        if options.keep:
+            warning = _add_restore_point(source, destination, options, excluded,
+                                         expire=not (copy_new_only or unavailable))
+            _write_worker_report(report_fd, unavailable, '; '.join(filter(None, (integrity.warning, warning))))
+            return 0
+        refuse_mirror_over_restore_points(source, destination)
+        with _rsync_command(source, destination, excluded, copy_new_only,
+                            include_git=options.include_git) as (command, filters):
+            # The report closes before exec replaces this process.
+            _write_worker_report(report_fd, unavailable, integrity.warning)
             # No extra supervisor: rsync retains the parent's private session,
             # pipes and deadline, and this namespace for its entire traversal.
             if filters is not None:
                 # JSON has been fully consumed. Rsync closes nonstandard FDs
                 # during startup, so give it the anonymous NUL filters on stdin.
                 os.dup2(filters.fileno(), 0)
-            os.write(2, (RSYNC_STARTED_MARKER + '\n').encode('ascii'))
+            _mark_copy_started()
             os.execv(command[0], command)
+    except CopyFailed as exc:
+        print(f'{exc}. The next attempt reuses the files already copied.', file=sys.stderr)
+        return exc.returncode if exc.returncode > 0 else 1
     except Exception as exc:
         print(f'Sync mount worker refused to run: {exc}', file=sys.stderr)
         return 1
@@ -411,7 +459,7 @@ def _mount_worker(report_fd: int) -> int:
 
 def _start_rsync(source: str, destination: str, config: SetupConfig | RuntimeConfig,
                  excluded_paths: tuple[str, ...], copy_new_only: bool,
-                 initial_setup: bool, check_integrity: bool,
+                 initial_setup: bool, check_integrity: bool, options: BackupOptions,
                  report: BinaryIO) -> subprocess.Popen[str]:
     """Transfer declarations, never credentials, to a namespace-isolated worker."""
     request = {
@@ -422,6 +470,7 @@ def _start_rsync(source: str, destination: str, config: SetupConfig | RuntimeCon
         'setup_username': config.username if initial_setup else None,
         'excluded_paths': excluded_paths, 'copy_new_only': copy_new_only,
         'check_integrity': check_integrity,
+        'keep': options.keep, 'include_git': options.include_git,
     }
     # A regular anonymous file avoids argv limits and pipe writes that could
     # block outside the output reader's deadline for large exclusion reports.
@@ -448,6 +497,7 @@ def run_rsync_with_notifications(
     initial_setup: bool = False,
     check_integrity: bool = False,
     precautions: SyncPrecautions | None = None,
+    options: BackupOptions = BackupOptions(),
 ) -> int:
     """Run rsync and send notifications on completion or failure.
     
@@ -461,7 +511,8 @@ def run_rsync_with_notifications(
         initial_setup: Prepare directories and probe SMB within the private namespace
         check_integrity: Read scrub findings inside the supervised private worker
         precautions: Optional collector for worker warnings and incomplete mount coverage
-        
+        options: Restore points to keep and whether to copy ``.git``
+
     Returns:
         Exit code (0 for success, non-zero for failure)
     """
@@ -510,7 +561,7 @@ def run_rsync_with_notifications(
         validate_sync_paths(source, destination, resolve=False)
         report = tempfile.TemporaryFile()
         process = _start_rsync(source, destination, config, excluded_paths, copy_new_only,
-                               initial_setup, check_integrity, report)
+                               initial_setup, check_integrity, options, report)
         
         # Collect output for stats parsing
         stdout_lines = deque(maxlen=4096)

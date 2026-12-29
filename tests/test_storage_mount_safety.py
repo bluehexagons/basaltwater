@@ -74,7 +74,7 @@ class StorageMountSafetyTests(unittest.TestCase):
         config = {'backup_specs': [[str(self.source), str(self.destination), 'daily']],
                   'storage_mounts': [['data', str(self.source / 'disk')]]}
 
-        def partial(_source, _destination, _logger, *, config, precautions):
+        def partial(_source, _destination, _logger, *, config, precautions, options):
             precautions.warning = 'Preserved unavailable configured mounts: disk'
             precautions.retry_required = True
             return True, 'Sync transferred available paths; mount coverage is incomplete and requires retry'

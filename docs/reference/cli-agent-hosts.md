@@ -178,7 +178,7 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 | `--repo GIT_URL` | Clone an HTTPS repository below the selected agent workspace; repeatable |
 | `--git-lfs` / `--no-git-lfs` | Install Git LFS, initialize it for the target user, and do so before every requested repository clone; the opt-out clears a saved choice |
 | `--agent-workspace PATH` | Set the repository clone root; defaults to the target user's `~/repos` and may use a verified named-disk mount |
-| `--backup SOURCE DESTINATION INTERVAL` | Configure a generic rsync-backed path mirror through the existing storage-ops service; repeatable |
+| `--backup SOURCE DESTINATION INTERVAL [keep=N] [git=include]` | Copy a directory on a schedule; `keep=N` adds dated restore points in place of one mirror; `.git` is skipped unless included; repeatable. See [Backups](../storage/backups.md) |
 
 On VM targets with agent features selected, guest UFW manages TCP ports 80,
 443, 8080, and 8081 by default. Repeat `--web-port` for additional development

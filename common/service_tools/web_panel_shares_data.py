@@ -23,9 +23,12 @@ from common.service_tools import web_panel_share_actions as shares
 from common.service_tools import web_panel_routine_actions as routines
 from lib.samba_accounts import HEX_REVISION
 from lib.setup_rules.storage import validate_samba_share_name
+from lib.storage_routines import restore_points_kept
 
 VIEWS = {"overview": "Overview", "shares": "Samba shares", "routines": "Backups & sync", "scrubs": "Scrubs & findings"}
 SEARCH_LIMIT = 200
+MIRROR_NOTICE = ('<p class="data-notice">A sync, or a backup without restore points, is one mirror: changes and deletions '
+                 'reach the destination on the next run. A backup with restore points keeps earlier versions until they expire.</p>')
 STATUS_LABELS = {
     "unavailable": "Report unavailable", "never_scanned": "No full scan recorded",
     "incomplete": "Last full scan incomplete", "findings": "Unresolved findings",
@@ -248,11 +251,13 @@ def _overview(snapshot: dict, visible: set[str]) -> str:
     if "routines" in visible:
         count = (str(sum(row["kind"] != "scrub" for row in rows)) if control.get("available") else
                  str(len(inventory["routines"]) + inventory["omitted_routines"]) if inventory.get("available") else "Unknown")
-        description = "Mirrors can replace and delete destination files. No versions are retained."
+        kept = sum(restore_points_kept(row["kind"], row["spec"]) > 0 for row in rows)
+        description = ("Mirrors can replace and delete destination files. "
+                       + (f"{kept} backup{'s keep' if kept != 1 else ' keeps'} dated restore points." if kept else "No versions are retained."))
         mirrors = [routines.history_entry(control, row) for row in rows if row["kind"] != "scrub"]
         if mirrors and all(entry is not None for entry in mirrors):
             recorded = sum(entry is not None and entry["cadence_at"] is not None for entry in mirrors)
-            description = f"Recorded completions for {recorded} of {len(mirrors)} mirrors. " + description
+            description = f"Recorded completions for {recorded} of {len(mirrors)} routines. " + description
         summaries.append(("routines", count, description))
     if "scrubs" in visible:
         count = (str(sum(row["kind"] == "scrub" for row in rows)) if control.get("available") else
@@ -329,15 +334,18 @@ def _routines(inventory: dict) -> str:
     body = render_heading("Backups & sync", "data", heading_id="routines-heading")
     if not inventory.get("available"):
         return body + _inventory_notice()
-    body += '<p class="data-notice">These are recurring rsync mirrors. A backup declaration does not create snapshots or retained versions. Changes and deletions can propagate to the destination.</p>'
+    body += MIRROR_NOTICE
     if not inventory["routines"]:
         body += '<p class="empty">No backup or sync routines configured in the saved setup.</p>'
     else:
         body += '<ul class="data-list">'
         for routine in inventory["routines"]:
-            kind = "Backup mirror" if routine["kind"] == "backup" else "Sync mirror"
+            kind = routines.KINDS[routine["kind"]]
             body += f'<li class="event"><div class="event-head"><h3>{html.escape(routine["source"])}</h3><span class="badge">{kind}</span></div>'
-            body += _facts([("Destination", routine["destination"]), ("Interval", routine["interval"])]) + '</li>'
+            facts = [("Destination", routine["destination"]), ("Interval", routine["interval"])]
+            if routine["kind"] == "backup":
+                facts.append(("Keeps", routines.kept_copies(routine["keep"])))
+            body += _facts(facts) + '</li>'
         body += '</ul>'
     if inventory["omitted_routines"]:
         body += f'<p class="data-notice">{inventory["omitted_routines"]} additional routines omitted from this snapshot.</p>'
@@ -349,7 +357,7 @@ def _managed_routines(control: dict, query: dict, csrf: str, *, controls: bool, 
     scrub = query["view"] == "scrubs"
     body = render_heading("Scrub tasks" if scrub else "Backups & sync", "data", heading_id="routine-list-heading")
     body += ('<p class="data-notice">Active scrubs verify and attempt staged repair on their full scan interval, and maintain parity daily. Pausing skips both while retaining mirror safeguards for open findings.</p>' if scrub else
-             '<p class="data-notice">These are recurring rsync mirrors. A backup declaration does not create snapshots or retained versions. Changes and deletions can propagate to the destination.</p>')
+             MIRROR_NOTICE)
     if controls and not review:
         body += routines.render_editor(control, query, csrf, submitted)
     elif submitted is not None:

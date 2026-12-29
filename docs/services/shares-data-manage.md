@@ -63,7 +63,7 @@ Start with **Overview → Set up a data task** for common defaults:
 | Template | Interval | Parity |
 | --- | --- | --- |
 | Daily sync | Daily mirror | — |
-| Weekly backup mirror | Weekly mirror, without retained versions | — |
+| Weekly backup | Weekly dated copy; keeps four | — |
 | Weekly integrity check | Weekly full scan; daily parity maintenance when active | 10% |
 | Monthly archive check | Monthly full scan; daily parity maintenance when active | 10% |
 
@@ -80,14 +80,15 @@ its interval, paused schedule and parity settings, with the reason editing is
 unavailable and a link to controller setup. Refresh after resolving the reason
 to enter directories and review it.
 
-Choose **Add backup mirror**, **Add sync mirror** or **Add scrub task**.
+Choose **Add backup**, **Add sync mirror** or **Add scrub task**.
 Enter absolute directories, an interval and schedule state; scrubs also take
 1%–100% parity redundancy. New routines default to paused. **Edit routine**
 changes a saved declaration. Saving updates configuration and the timer without
 immediately copying files or running PAR2.
 
-Both backup and sync declarations are **rsync mirrors**: replacement and deletion
-can propagate to the destination. They provide no snapshots or retained versions.
+A backup keeps the number of [dated restore points](../storage/backups.md) you
+choose, and the oldest ones are deleted as new ones arrive. A sync, or a backup
+that keeps 0, is a **mirror**: replacements and deletions reach the destination.
 Mounts must already be declared. Use controller setup to provision rsync/unshare
 for active mirrors or PAR2 for active scrubs; the editor does not install tools.
 

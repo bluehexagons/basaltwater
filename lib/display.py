@@ -605,8 +605,8 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
 
     if config.backup_specs:
         print(f"Backup Jobs: {len(config.backup_specs)} job(s)")
-        for source, dest, interval in config.backup_specs:
-            print(f"  - {source} → {dest} ({interval})")
+        for source, dest, interval, *options in config.backup_specs:
+            print(f"  - {source} → {dest} ({', '.join([interval, *options])})")
     
     if config.scrub_specs:
         print(f"Scrub Jobs: {len(config.scrub_specs)} job(s)")

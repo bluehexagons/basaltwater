@@ -11,7 +11,7 @@ recovery. For applications that store data on a host, see
 | [Storage operations](storage-operations.md) | Rsync mirrors, par2 protection, schedules, and operation locks |
 | [Host storage maintenance](host-maintenance.md) | Setup/deployment headroom checks and guarded native cache budgets |
 | [Shares & Data panel](../services/shares-data.md) | Browse managed share access, recurring copies and scrub findings |
-| [Generic path backups](backups.md) | Recurring path mirrors and mounted destinations |
+| [Backups](backups.md) | Dated restore points, recurring mirrors and mounted destinations |
 | [Samba shares](samba-shares.md) | Authenticated shares, access changes, removals, and SMB mounts |
 | [Managed Syncthing](syncthing.md) | Private file exchange, relays, administration, and recovery |
 | [Scrub recovery](scrub-recovery.md) | Inspect and recover parity scrub findings |

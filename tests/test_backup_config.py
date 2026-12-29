@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import shlex
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -10,7 +12,8 @@ from lib.arg_parser import add_setup_arguments, create_setup_argument_parser
 from lib.config import SetupConfig
 from lib.runtime_config import RuntimeConfig
 from lib.setup_common import prepare_validated_runtime_config
-from lib.task_utils import get_all_storage_paths
+from lib.storage_routines import validate_configured_storage_specs
+from lib.task_utils import BackupOptions, get_all_storage_paths, parse_backup_options
 from lib.setup_rules.storage import validate_backup_specs
 from remote_setup import config_from_remote_args
 
@@ -39,6 +42,43 @@ class BackupConfigTest(unittest.TestCase):
         command = " ".join(config.to_setup_command())
         self.assertIn("--backup /srv/workspace /srv/backups/workspace daily", command)
         validate_backup_specs(config.backup_specs)
+
+    def test_options_reach_both_generated_commands_and_saved_state(self) -> None:
+        spec = ["/srv/workspace", "/mnt/storage/backups/workspace", "daily", "keep=14", "git=include"]
+        parser = create_setup_argument_parser("setup", for_remote=False)
+        args = parser.parse_args(["target", "agent", "--backup", *spec])
+        config = SetupConfig.from_args(args, "server_dev")
+        self.assertEqual(config.backup_specs, [spec])
+        validate_backup_specs(config.backup_specs)
+        self.assertIn(" ".join(["--backup", *spec]), " ".join(config.to_setup_command()))
+        remote = create_setup_argument_parser("target setup", for_remote=True).parse_args(
+            shlex.split(" ".join(config.to_remote_args())))
+        self.assertEqual(remote.backup_specs, [spec])
+        self.assertEqual(RuntimeConfig.from_setup_config(config).to_dict()["backup_specs"], [spec])
+
+    def test_options_are_checked(self) -> None:
+        path = ["/srv/a", "/srv/b", "daily"]
+        self.assertEqual(parse_backup_options([]), BackupOptions())
+        self.assertEqual(parse_backup_options(["git=include", "keep=7"]).fields(), ["keep=7", "git=include"])
+        for spec in (path[:2], [*path, "keep=0"], [*path, "keep=1001"], [*path, "keep=07"], [*path, "keep=1", "keep=2"],
+                     [*path, "git=yes"], [*path, "weekly"], ["/srv/a", "/srv/a/b", "daily", "keep=7"]):
+            with self.subTest(spec=spec), self.assertRaises(ValueError):
+                validate_backup_specs([spec])
+
+    def test_restore_points_need_their_own_directory(self) -> None:
+        backup = ["/srv/a", "/srv/backups/a", "daily", "keep=7"]
+        def check(**specs) -> None:
+            validate_configured_storage_specs(SimpleNamespace(**{
+                "sync_specs": None, "backup_specs": [backup], "scrub_specs": None, **specs}))
+        check(sync_specs=[["/srv/backups/a", "/mnt/replica", "daily"]],
+              scrub_specs=[["/srv/a", "/srv/parity", "10%", "weekly"]])
+        for specs in ({"scrub_specs": [["/srv/backups", "/srv/parity", "10%", "weekly"]]},
+                      {"scrub_specs": [["/srv/a", "/srv/backups/a/parity", "10%", "weekly"]]},
+                      {"sync_specs": [["/srv/c", "/srv/backups", "daily"]]},
+                      {"backup_specs": [backup, ["/srv/c", "/srv/backups/a/c", "daily"]]}):
+            with self.subTest(specs=specs), self.assertRaisesRegex(ValueError, "need their own directory"):
+                check(**specs)
+        check(backup_specs=[backup[:3]], scrub_specs=[["/srv/backups", "/srv/parity", "10%", "weekly"]])
 
     def test_runtime_keeps_backup_jobs_separate_but_executes_them_with_sync(self) -> None:
         runtime = RuntimeConfig(

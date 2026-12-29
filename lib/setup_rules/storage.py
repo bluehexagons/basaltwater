@@ -8,6 +8,7 @@ import re
 from typing import TYPE_CHECKING, Any, Callable, Optional, cast
 
 from lib.plugin_registry import resolve_validator
+from lib.task_utils import parse_backup_options
 from lib.validation import (
     validate_database_path,
     validate_filesystem_path,
@@ -39,9 +40,13 @@ def validate_sync_specs(sync_specs: Optional[list[list[str]]]) -> None:
 
 
 def validate_backup_specs(backup_specs: Optional[list[list[str]]]) -> None:
-    """Validate semantic backup specs using the existing rsync spec parser."""
+    """Validate backup paths and schedules with the mirror parser, then their options."""
 
-    validate_sync_specs(backup_specs)
+    for spec in backup_specs or []:
+        if len(spec) < 3:
+            raise ValueError("--backup requires SOURCE DESTINATION INTERVAL [keep=N] [git=include]")
+        validate_sync_specs([spec[:3]])
+        parse_backup_options(spec[3:])
 
 
 def validate_scrub_specs(scrub_specs: Optional[list[list[str]]]) -> None:

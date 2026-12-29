@@ -13,18 +13,18 @@ from common.service_tools.web_panel_admin import _review_url, _timestamp
 from common.service_tools.web_panel_templates import render_heading
 from lib.privilege_client import exchange
 from lib.samba_accounts import HEX_ID, HEX_REVISION
-from lib.task_utils import VALID_FREQUENCIES
+from lib.task_utils import MAX_RESTORE_POINTS, VALID_FREQUENCIES, BackupOptions, parse_backup_options
 from lib.storage_routines import (
     SPEC_FIELDS, configured_routines, routine_effect, routine_identity, routine_label,
     validate_routine_action, validate_routine_snapshot,
 )
 
-KINDS = {"backup": "Backup mirror", "sync": "Sync mirror", "scrub": "Scrub task"}
+KINDS = {"backup": "Backup", "sync": "Sync mirror", "scrub": "Scrub task"}
 ROUTINE_TEMPLATES = {
     "daily-sync": {"kind": "sync", "interval": "daily", "title": "Daily sync",
                    "description": "Mirror a working directory to another disk each day."},
-    "weekly-backup": {"kind": "backup", "interval": "weekly", "title": "Weekly backup mirror",
-                      "description": "Keep a weekly second copy on a separate disk. This mirror does not retain versions."},
+    "weekly-backup": {"kind": "backup", "interval": "weekly", "title": "Weekly backup", "keep": "4",
+                      "description": "Keep four weekly restore points on a separate disk. Unchanged files take no extra space."},
     "weekly-scrub": {"kind": "scrub", "interval": "weekly", "redundancy": "10%", "title": "Weekly integrity check",
                      "description": "Verify files weekly with 10% repair parity, maintained daily when active."},
     "monthly-scrub": {"kind": "scrub", "interval": "monthly", "redundancy": "10%", "title": "Monthly archive check",
@@ -77,8 +77,7 @@ def parse_fields(values: dict[str, list[str]], action: str) -> dict[str, str]:
         expected = {"op", "kind", "original", "revision"}
         if fields.get("op") == "save":
             expected |= {"first", "second", "interval", "paused"}
-            if fields.get("kind") == "scrub":
-                expected.add("redundancy")
+            expected |= {"scrub": {"redundancy"}, "backup": {"keep", "git"}}.get(fields.get("kind", ""), set())
         if (set(fields) != expected or fields.get("op") not in {"save", "remove", "pause", "resume", "run"}
                 or fields.get("kind") not in KINDS):
             raise ValueError("Invalid routine action")
@@ -91,6 +90,18 @@ def parse_fields(values: dict[str, list[str]], action: str) -> dict[str, str]:
         if set(fields) != expected or fields["view"] not in {"routines", "scrubs"} or any(len(value) > 128 for value in fields.values()):
             raise ValueError("Invalid routine request")
     return fields
+
+
+def _backup_fields(fields: dict[str, str]) -> list[str]:
+    """Turn the backup form into declaration options."""
+    keep, git = fields["keep"].strip() or "0", fields["git"]
+    if not keep.isascii() or not keep.isdecimal() or int(keep) > MAX_RESTORE_POINTS or git not in {"0", "1"}:
+        raise ValueError(f"Choose 0 to {MAX_RESTORE_POINTS} restore points and whether to copy .git directories")
+    return BackupOptions(int(keep), git == "1").fields()
+
+
+def kept_copies(keep: int) -> str:
+    return f"{keep} dated restore point{'s' if keep != 1 else ''}" if keep else "One mirror, no earlier versions"
 
 
 def confirmation_for(value: dict) -> str:
@@ -134,7 +145,8 @@ class PanelRoutines:
             if fields["paused"] not in {"0", "1"}:
                 raise ValueError("Choose an active or paused schedule")
             after = {"kind": kind, "paused": fields["paused"] == "1", "spec": [fields["first"], fields["second"],
-                *([fields["redundancy"]] if kind == "scrub" else []), fields["interval"]]}
+                *([fields["redundancy"]] if kind == "scrub" else []), fields["interval"],
+                *(_backup_fields(fields) if kind == "backup" else [])]}
         elif operation in {"pause", "resume"}:
             after = {**before, "paused": operation == "pause"}
         value = validate_routine_action({"action": "run" if operation == "run" else "change", "before": before,
@@ -179,12 +191,16 @@ class PanelRoutines:
 
 def row_facts(row: dict) -> str:
     first, second, *rest = row["spec"]
+    interval = rest[1] if row["kind"] == "scrub" else rest[0]
     pairs = [("Kind", KINDS[row["kind"]]), ("Scrub root" if row["kind"] == "scrub" else "Source", first),
              ("Parity directory" if row["kind"] == "scrub" else "Destination", second),
-             ("Full scan interval" if row["kind"] == "scrub" else "Interval", rest[-1]),
+             ("Full scan interval" if row["kind"] == "scrub" else "Interval", interval),
              ("Schedule", "Paused" if row["paused"] else "Active")]
     if row["kind"] == "scrub":
         pairs.append(("Redundancy", rest[0]))
+    elif row["kind"] == "backup":
+        options = parse_backup_options(rest[1:])
+        pairs += [("Keeps", kept_copies(options.keep)), (".git directories", "Copied" if options.include_git else "Skipped")]
     return '<dl class="job-facts">' + ''.join(f'<div><dt>{label}</dt><dd>{html.escape(text)}</dd></div>' for label, text in pairs) + '</dl>'
 
 
@@ -196,6 +212,8 @@ def render_draft(fields: dict) -> str:
              ("Schedule", {"1": "Paused", "0": "Active"}.get(fields["paused"], fields["paused"]))]
     if scrub:
         pairs.append(("Redundancy", fields["redundancy"]))
+    elif fields["kind"] == "backup":
+        pairs += [("Restore points to keep", fields["keep"]), (".git directories", "Copied" if fields["git"] == "1" else "Skipped")]
     return ('<section class="event" aria-labelledby="routine-draft">'
             + render_heading("Unsaved routine draft", "data", heading_id="routine-draft")
             + '<p>Editing is unavailable or the snapshot changed. Copy this draft, refresh and review the current routine before editing again.</p>'
@@ -218,12 +236,17 @@ def render_editor(control: dict, query: dict, csrf: str, submitted: dict | None 
         choices = [f'<a class="refresh-link" href="{html.escape(editor_url(kind), quote=True)}#routine-editor">Add {KINDS[kind].lower()} →</a>' for kind in kinds]
         choices.append('<a class="refresh-link" href="/shares-data#data-setup">Browse paused templates →</a>')
         return '<div class="routine-actions">' + ''.join(choices) + '</div>'
-    fields = ({"first": selected["spec"][0], "second": selected["spec"][1], "interval": selected["spec"][-1],
-               "paused": "1" if selected["paused"] else "0", "redundancy": selected["spec"][2] if kind == "scrub" else ""} if selected else
-              {"first": "", "second": "", "interval": "weekly" if kind == "scrub" else "daily", "paused": "1", "redundancy": "10%"})
+    options = parse_backup_options(selected["spec"][3:]) if selected and kind == "backup" else BackupOptions(keep=7)
+    fields = {"first": "", "second": "", "interval": "weekly" if kind == "scrub" else "daily", "paused": "1", "redundancy": "10%",
+              "keep": str(options.keep), "git": "1" if options.include_git else "0"}
+    if selected:
+        fields.update(first=selected["spec"][0], second=selected["spec"][1], paused="1" if selected["paused"] else "0",
+                      interval=selected["spec"][3 if kind == "scrub" else 2])
+        if kind == "scrub":
+            fields["redundancy"] = selected["spec"][2]
     template = ROUTINE_TEMPLATES.get(query.get("template")) if not selected else None
     if template and template["kind"] == kind:
-        fields.update({key: template[key] for key in ("interval", "redundancy") if key in template})
+        fields.update({key: template[key] for key in ("interval", "redundancy", "keep") if key in template})
     if submitted:
         fields.update({key: submitted[key] for key in fields if key in submitted})
     escape = html.escape
@@ -241,12 +264,17 @@ def render_editor(control: dict, query: dict, csrf: str, submitted: dict | None 
 <p>Use absolute directory paths without a trailing slash or <code>..</code>. Mounts must already be configured and available.</p>'''
     if kind == "scrub":
         body += f'<label for="routine-redundancy">Parity redundancy</label><input id="routine-redundancy" name="redundancy" required maxlength="64" value="{escape(fields["redundancy"], quote=True)}" aria-describedby="routine-parity-help"><p id="routine-parity-help">For example, 10%. Parity uses additional disk space. Choose a separate directory; it cannot contain the scrub root or overlap another parity directory.</p>'
+    elif kind == "backup":
+        body += f'''<label for="routine-keep">Restore points to keep</label><input id="routine-keep" name="keep" type="number" min="0" max="{MAX_RESTORE_POINTS}" required value="{escape(fields['keep'], quote=True)}" aria-describedby="routine-keep-help">
+<p id="routine-keep-help">Each run adds a dated copy and deletes the oldest beyond this number. Unchanged files are shared between copies. Use 0 for a single mirror without earlier versions. Restore points need an empty directory of their own on a Linux filesystem.</p>
+<label for="routine-git">.git directories</label><select id="routine-git" name="git"><option value="0"{' selected' if fields['git'] != '1' else ''}>Skip</option><option value="1"{' selected' if fields['git'] == '1' else ''}>Copy</option></select>
+<p>Skipped repositories lose commits that were never pushed. A repository copied during a commit can need repair with <code>git fsck</code>.</p>'''
     body += '</fieldset><fieldset class="routine-step"><legend>2. Set the schedule</legend>'
     intervals = ''.join(f'<option value="{frequency}"{" selected" if fields["interval"] == frequency else ""}>{frequency.capitalize()}</option>' for frequency in VALID_FREQUENCIES)
     body += f'''<label for="routine-interval">{'Full scan interval' if kind == 'scrub' else 'Interval'}</label><select id="routine-interval" name="interval" aria-describedby="routine-interval-help">{intervals}</select>
 <p id="routine-interval-help">Biweekly means every 14 days; bimonthly means every 60 days. The hourly timer checks which routines are due.{' Active scrubs also maintain parity daily.' if kind == 'scrub' else ''}</p>
 <label for="routine-paused">Schedule</label><select id="routine-paused" name="paused"><option value="1"{' selected' if fields['paused'] == '1' else ''}>Paused</option><option value="0"{' selected' if fields['paused'] == '0' else ''}>Active</option></select>
-<p>Saving does not run the routine now. {'An active scrub verifies files, attempts staged repair while retaining originals, and maintains parity.' if kind == 'scrub' else 'Active mirrors can replace and delete destination files. Neither mirror kind retains versions.'} Required tools must be provisioned through controller setup before activation or a manual run.</p>
+<p>Saving does not run the routine now. {'An active scrub verifies files, attempts staged repair while retaining originals, and maintains parity.' if kind == 'scrub' else 'Mirrors replace and delete destination files to match the source. Restore points keep earlier versions.'} Required tools must be provisioned through controller setup before activation or a manual run.</p>
 <p>Keep it paused to test a single run before enabling the schedule.</p></fieldset>
 <div class="routine-actions"><button>Review routine change</button><a href="/shares-data?view={view_for(kind)}">Cancel edit</a></div></form></section>'''
     return body
@@ -301,12 +329,12 @@ def render_history(control: dict, row: dict) -> str:
     entry = history_entry(control, row)
     if entry is None:
         return '<p class="data-notice">Routine history unavailable. Configuration and pause state do not establish completion.</p>'
-    label = "Scan cadence marker" if row["kind"] == "scrub" else "Last completed mirror"
+    label = "Scan cadence marker" if row["kind"] == "scrub" else "Last completed copy"
     body = f'<p class="event-meta">{label}: {_timestamp(entry["cadence_at"]) if entry["cadence_at"] is not None else "Not recorded"}</p>'
     if row["kind"] == "scrub":
         body += '<p class="event-meta">A scan cadence marker can record initial deferral. Check Task health for the last recorded full scan.</p>'
         body += f'<p class="event-meta">Last completed parity maintenance: {_timestamp(entry["parity_at"]) if entry["parity_at"] is not None else "Not recorded"}</p>'
-    for key, label in (("retry", "Full scan" if row["kind"] == "scrub" else "Mirror"), ("parity_retry", "Parity maintenance")):
+    for key, label in (("retry", "Full scan" if row["kind"] == "scrub" else "Copy"), ("parity_retry", "Parity maintenance")):
         if retry := entry[key]:
             body += f'<p class="data-notice">{label} retry delay: {retry["failures"]} consecutive failure(s); failed {_timestamp(retry["failed_at"])}, retry after {_timestamp(retry["retry_after"])}. A run once request overrides this delay.</p>'
     return body
