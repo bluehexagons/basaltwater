@@ -25,6 +25,10 @@ def package_digest(package: Path, *, selected_ns: int | None = None) -> str:
     mounts = _mounts()
     if not _local(str(package), mounts) or any(Path(m).is_relative_to(package) for m in mounts):
         raise ValueError("Mounted or remote Codex package")
+    root = package.lstat()
+    if (not stat.S_ISDIR(root.st_mode) or root.st_uid != os.geteuid()
+            or selected_ns is not None and root.st_ctime_ns > selected_ns):
+        raise ValueError("Unverified Codex package directory")
     digest = hashlib.sha256()
     remaining = 2 * 1024**3
     entries = 0
@@ -54,6 +58,9 @@ def package_digest(package: Path, *, selected_ns: int | None = None) -> str:
                 digest.update(hashlib.file_digest(stream, "sha256").digest())
                 if os.fstat(stream.fileno()).st_ctime_ns != info.st_ctime_ns:
                     raise ValueError("Codex package file changed")
+    after = package.lstat()
+    if not os.path.samestat(root, after) or root.st_ctime_ns != after.st_ctime_ns:
+        raise ValueError("Codex package changed during verification")
     return digest.hexdigest()
 
 

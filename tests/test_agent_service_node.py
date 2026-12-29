@@ -214,6 +214,18 @@ class ServiceRetentionTests(unittest.TestCase):
         self.assertEqual(self.clean()[self.root.name]["status"], "deferred")
         self.assertTrue(self.old.exists())
 
+    def test_linked_unit_pins_exact_release_and_unavailable_unit_defers(self):
+        external = self.root / "external.service"
+        external.write_text(f"ExecStart={self.old}/bin/node")
+        external.chmod(0o644)
+        (self.units / "example.service").symlink_to(external)
+        rows = self.clean(False)
+        self.assertIn("Pinned", rows[self.old.name]["reason"])
+        self.assertEqual(rows[self.other.name]["status"], "preview")
+        external.unlink()
+        self.assertEqual(self.clean()[self.other.name]["status"], "deferred")
+        self.assertTrue(self.other.exists())
+
     def test_process_view_must_be_complete(self):
         proc = self.root / "proc"
         process = proc / "1"

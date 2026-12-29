@@ -46,9 +46,19 @@ def _pinned(path: Path) -> bool:
                 candidate = Path(directory) / name
                 info = candidate.lstat()
                 if stat.S_ISLNK(info.st_mode):
-                    if candidate.resolve().is_relative_to(path):
+                    resolved = candidate.resolve()
+                    if resolved.is_relative_to(path):
                         return True
-                    continue
+                    if resolved == Path("/dev/null") or root == "/usr/local/bin":
+                        continue
+                    if any(resolved.is_relative_to(base) for base in _CONFIG if base != "/usr/local/bin"):
+                        continue  # Already scanned under its canonical configuration root.
+                    # A unit can be linked into systemd from another directory.
+                    # Never recurse into arbitrary linked directory trees.
+                    candidate = resolved
+                    info = candidate.lstat()
+                    if not stat.S_ISREG(info.st_mode) or info.st_uid != _OWNER or info.st_mode & 0o022:
+                        raise ValueError("Cannot verify linked service configuration")
                 if stat.S_ISDIR(info.st_mode):
                     continue
                 if root == "/usr/local/bin" and not name.startswith("basaltwater-"):
