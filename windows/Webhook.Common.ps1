@@ -11,7 +11,7 @@ function Protect-NativeWebhook([string]$Value) {
     } finally { $secret.Dispose() }
 }
 
-function Read-NativeWebhookTarget([string]$Protected) {
+function Unprotect-NativeWebhook([string]$Protected) {
     if ($Protected -notmatch '\A[0-9a-f]{2,20000}\z') { throw 'Invalid protected webhook link.' }
     try {
         $secret = ConvertTo-SecureString $Protected -ErrorAction Stop
@@ -19,11 +19,15 @@ function Read-NativeWebhookTarget([string]$Protected) {
     $pointer = [IntPtr]::Zero
     try {
         $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secret)
-        return ConvertTo-NativeWebhookTarget ([Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer))
+        return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
     } finally {
         if ($pointer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
         $secret.Dispose()
     }
+}
+
+function Read-NativeWebhookTarget([string]$Protected) {
+    return ConvertTo-NativeWebhookTarget (Unprotect-NativeWebhook $Protected)
 }
 
 function Read-NativeWebhookTargets([string]$Protected) {
@@ -47,6 +51,20 @@ function ConvertTo-NativeWebhookTarget([string]$Value) {
         if ($Matches.ContainsKey(2)) { $digest = $Matches[2] }
     }
     return @{ Url = $uri.GetLeftPart([UriPartial]::Query); Token = $token; CaHash = $digest }
+}
+
+function Test-NativeLanPanel($Target) {
+    # A token-only Basaltwater panel link to a private address, as on Linux
+    # senders. First contact relies on the LAN; later deliveries use the pin.
+    $uri = [uri]$Target.Url; $address = $null
+    if (-not $Target.Token -or $Target.CaHash -or $uri.Scheme -ne 'https' -or $uri.Query -or
+        $uri.AbsolutePath -cne '/api/v1/notifications' -or
+        $uri.HostNameType -notin @([UriHostNameType]::IPv4, [UriHostNameType]::IPv6) -or
+        -not [Net.IPAddress]::TryParse($uri.DnsSafeHost, [ref]$address)) { return $false }
+    $bytes = $address.GetAddressBytes()
+    if ($bytes.Count -eq 16) { return ($bytes[0] -band 0xfe) -eq 0xfc -and -not $address.ScopeId }
+    return $bytes[0] -eq 10 -or ($bytes[0] -eq 172 -and ($bytes[1] -band 0xf0) -eq 16) -or
+        ($bytes[0] -eq 192 -and $bytes[1] -eq 168)
 }
 
 function Send-NativeSetupWebhook($State, [ValidateSet('complete','failed','restart-required')][string]$Outcome) {
@@ -90,6 +108,16 @@ function Send-NativeSetupWebhook($State, [ValidateSet('complete','failed','resta
         try {
             $target = Read-NativeWebhookTarget $link
             $reason = 'other'
+            if (Test-NativeLanPanel $target) {
+                $hash = [Basaltwater.WindowsWebhook]::EnrollPanelCa($target.Url)
+                if ($hash) {
+                    # The caller saves State, so later runs require this CA.
+                    $target.CaHash = $hash
+                    $links[$index - 1] = Protect-NativeWebhook ((Unprotect-NativeWebhook $link) + '.ca-sha256=' + $hash)
+                    $State.ProtectedWebhook = $links -join ','
+                    Write-Host "  ${label}: saved the panel's private CA for later deliveries."
+                }
+            }
             $response = [Basaltwater.WindowsWebhook]::Send($target.Url, $target.Token, $target.CaHash, $id, $payload)
             if ($response -ge 200 -and $response -lt 300) {
                 Write-Host "  $label delivered."

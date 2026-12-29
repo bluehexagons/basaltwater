@@ -1,5 +1,6 @@
 // Windows setup sends one bounded request with certificate trust scoped to this receiver.
 using System;
+using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Security;
@@ -60,17 +61,75 @@ namespace Basaltwater {
             catch (Exception failure) { throw new PanelCaException(failure); }
         }
 
+        // First contact with a private LAN panel, using the rules in lib/notification_trust.py.
+        // Returns the CA file hash to pin, or "" when normal delivery should decide.
+        // These handshakes carry neither the bearer token nor an event.
+        public static string EnrollPanelCa(string url) {
+            var receiver = new Uri(url);
+            using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10))) {
+                var unknownIssuer = false;
+                var selfIssued = false;
+                try {
+                    Handshake(receiver, (certificate, chain, errors) => {
+                        // Never try to fix an expired or mismatched certificate.
+                        unknownIssuer = certificate != null && chain != null && chain.ChainStatus.Length != 0 &&
+                            errors == SslPolicyErrors.RemoteCertificateChainErrors && chain.ChainStatus.All(status =>
+                                (status.Status & ~(X509ChainStatusFlags.UntrustedRoot | X509ChainStatusFlags.PartialChain)) == 0);
+                        selfIssued = certificate != null && certificate.SubjectName.Name == certificate.IssuerName.Name;
+                        return true;
+                    }, deadline.Token);
+                } catch (Exception) { return ""; } // Delivery reports connection and TLS failures.
+                if (!unknownIssuer) return "";
+                byte[] bytes;
+                try { bytes = DownloadPanelCa(receiver, false, deadline.Token); }
+                catch (Exception failure) {
+                    // Delivery still accepts a valid self-signed receiver without a panel CA.
+                    if (selfIssued) return "";
+                    throw new PanelCaException(failure);
+                }
+                try {
+                    using (var root = ParsePanelCa(bytes))
+                        Handshake(receiver, (certificate, chain, errors) =>
+                            ValidateCertificate(certificate, chain, errors, root), deadline.Token);
+                } catch (Exception failure) { throw new PanelCaException(failure); }
+                return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            }
+        }
+
+        private static void Handshake(Uri receiver, Func<X509Certificate2, X509Chain, SslPolicyErrors, bool> validate,
+            CancellationToken cancellation) {
+            using (var client = new TcpClient(receiver.HostNameType == UriHostNameType.IPv6
+                ? AddressFamily.InterNetworkV6 : AddressFamily.InterNetwork)) {
+                client.ConnectAsync(receiver.DnsSafeHost, receiver.Port, cancellation).AsTask().GetAwaiter().GetResult();
+                using (var stream = new SslStream(client.GetStream())) {
+                    stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions {
+                        TargetHost = receiver.DnsSafeHost,
+                        RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
+                            validate(certificate as X509Certificate2, chain, errors)
+                    }, cancellation).GetAwaiter().GetResult();
+                }
+            }
+        }
+
         private static X509Certificate2 ReadPanelCa(Uri receiver, string hash, CancellationToken cancellation) {
+            var bytes = DownloadPanelCa(receiver, true, cancellation);
+            if (!string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), hash, StringComparison.OrdinalIgnoreCase))
+                throw new CryptographicException("Panel CA hash mismatch.");
+            return ParsePanelCa(bytes);
+        }
+
+        private static byte[] DownloadPanelCa(Uri receiver, bool allowProxy, CancellationToken cancellation) {
             var caUrl = new UriBuilder("http", receiver.Host, 8442, "/basaltwater-ca.crt").Uri;
-            using (var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            using (var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = allowProxy })
             using (var client = new HttpClient(handler) { MaxResponseContentBufferSize = 64 * 1024 })
             using (var response = client.GetAsync(caUrl, cancellation).GetAwaiter().GetResult()) {
                 response.EnsureSuccessStatusCode();
-                var bytes = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
-                if (!string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), hash, StringComparison.OrdinalIgnoreCase))
-                    throw new CryptographicException("Panel CA hash mismatch.");
-                return X509Certificate2.CreateFromPem(Encoding.ASCII.GetString(bytes));
+                return response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
             }
+        }
+
+        private static X509Certificate2 ParsePanelCa(byte[] bytes) {
+            return X509Certificate2.CreateFromPem(Encoding.ASCII.GetString(bytes));
         }
 
         private static bool ValidateCertificate(X509Certificate2 certificate, X509Chain suppliedChain,

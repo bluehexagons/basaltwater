@@ -134,7 +134,7 @@ A `failed` result had no HTTP response. Its `Reason` tells you what to check:
 | `name-resolution` | The receiver's host name did not resolve. |
 | `connection` | The receiver refused or closed the connection. |
 | `certificate` | The TLS handshake or certificate check failed. |
-| `panel-ca` | The panel CA on port 8442 was unavailable or did not match the link. |
+| `panel-ca` | The panel CA on port 8442 was unavailable, or did not match the link or the panel's certificate. |
 | `timeout` | The receiver did not respond within 10 seconds. |
 | `other` | None of the above applied. |
 
@@ -149,6 +149,13 @@ its verified CA hash to authenticate a private panel. The sender fetches the
 public CA from port 8442 and checks its hash before the HTTPS request. See the
 [panel sender setup](../services/notifications.md#2-configure-each-sender) for
 how to confirm the hash. Redirects are rejected, and bearer links require HTTPS.
+
+A panel link without a CA hash still works when its address is a private IP.
+Setup [enrolls the panel CA](../services/notifications.md#enroll-on-a-trusted-lan)
+on first use and saves its hash with the link, so later deliveries require that
+CA. This first contact relies on the LAN, so use a link with a verified hash on
+shared networks. An expired certificate or one for another address is never
+enrolled. After the panel CA changes, pass the new link once.
 
 During native tool setup, each qualifying result gets one delivery attempt per
 destination with a 10-second timeout per attempt. A failed delivery is reported
