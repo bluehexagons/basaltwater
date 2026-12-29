@@ -1047,6 +1047,10 @@ def run_standalone_cachyos_update(
         )
         return 1
 
+    # Load these before pacman can replace the running Python's standard library.
+    from common.cachyos_cleanup import print_pending_package_configs
+    from common.cachyos_reboot import print_reboot_notice
+
     base_cmd = ["pacman"] if os.geteuid() == 0 else ["sudo", "pacman"]
     # Only unattended output is classified; prompts keep the user's language.
     env = untranslated_environment() if noconfirm else None
@@ -1088,6 +1092,8 @@ def run_standalone_cachyos_update(
             )
         else:
             print("✓ CachyOS upgrade completed.")
+        print_pending_package_configs()
+        print_reboot_notice()
         return 0
 
     if noconfirm:

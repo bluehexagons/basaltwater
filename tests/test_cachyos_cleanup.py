@@ -397,6 +397,25 @@ class PendingPackageConfigTests(unittest.TestCase):
         cleanup.report_pending_package_configs(SimpleNamespace(dry_run=True))
         self.assertEqual(capture.call_count, 3)
 
+    @patch.object(cleanup, "is_dry_run", return_value=False)
+    @patch.object(cleanup, "run_captured")
+    @patch("builtins.print")
+    def test_regenerated_mirror_lists_are_separate_from_files_needing_review(self, output, capture, dry_run):
+        mirrors = "/etc/pacman.d/mirrorlist.pacnew\n/etc/pacman.d/cachyos-v4-mirrorlist.pacnew\n"
+        capture.side_effect = [subprocess.CompletedProcess([], 0, mirrors, ""),
+                               subprocess.CompletedProcess([], 0, mirrors + "/etc/pacman.conf.pacnew\n"
+                                                           "/etc/pacman.d/mirrorlist.pacsave\n", "")]
+        cleanup.report_pending_package_configs(SimpleNamespace(dry_run=False))
+        self.assertEqual(output.call_count, 1)
+        self.assertIn("2 packaged copies", output.call_args.args[0])
+        self.assertNotIn("WARNING", output.call_args.args[0])
+        output.reset_mock()
+        cleanup.report_pending_package_configs(SimpleNamespace(dry_run=False))
+        text = "\n".join(call.args[0] for call in output.call_args_list)
+        self.assertIn("2 package configuration files need review", text)
+        self.assertIn("/etc/pacman.d/mirrorlist.pacsave", text)
+        self.assertIn("do not overwrite yours", text)
+
 
 class T3CacheTests(unittest.TestCase):
     def test_managed_web_logs_preserve_current_logs_database_and_links(self):

@@ -43,6 +43,10 @@
   `.pacorig` files visible in a read-only scan of pacman's package database.
   Use `sudo pacdiff --output` to inspect the package database as root.
   See the [pacdiff manual](https://man.archlinux.org/man/pacdiff.8.en).
+  Mirror list `.pacnew` files are counted separately because
+  `cachyos-rate-mirrors` maintains the live lists. Merge
+  `/etc/pacman.conf.pacnew` by hand. The packaged file can omit your CachyOS
+  repositories, so overwriting yours would drop them.
 - `--repo` clones only a missing repository. An existing destination must be a
   Git repository with the requested origin and must be writable by you; setup
   does not delete or repair conflicting directories.

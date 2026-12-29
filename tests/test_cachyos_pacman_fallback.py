@@ -483,6 +483,47 @@ class RetryAndStandaloneTests(unittest.TestCase):
         self.assertIn("gpg_verified", text)
         self.assertIn("[DRY-RUN] Would run: sudo pacman --config <temporary-pacman.conf> -Syyu", text)
 
+    def test_standalone_success_reports_follow_up_and_classifies_untranslated_output(self):
+        for noconfirm in (False, True):
+            with self.subTest(noconfirm=noconfirm), tempfile.TemporaryDirectory() as tmp:
+                conf, _, _, _ = _write_fixture_pacman_tree(Path(tmp))
+                parsed = fallback.load_pacman_config(str(conf), architecture="x86_64", require_root_owned=False)
+                with patch("lib.cachyos.is_cachyos", return_value=True), \
+                        patch("lib.cachyos._no_new_privs", return_value=False), \
+                        patch.object(fallback.os, "geteuid", return_value=1000), \
+                        patch.object(fallback.shutil, "which", return_value="/usr/bin/pacman"), \
+                        patch.object(fallback, "load_pacman_config", return_value=parsed), \
+                        patch.object(fallback, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run_mock, \
+                        patch("common.cachyos_cleanup.print_pending_package_configs") as configs, \
+                        patch("common.cachyos_reboot.print_reboot_notice") as restart, \
+                        patch("sys.stdout", new_callable=io.StringIO):
+                    self.assertEqual(
+                        fallback.run_standalone_cachyos_update(no_fallback=True, noconfirm=noconfirm), 0)
+                configs.assert_called_once_with()
+                restart.assert_called_once_with()
+                env = run_mock.call_args.kwargs["env"]
+                if noconfirm:
+                    self.assertEqual(env["LC_ALL"], "C")
+                else:
+                    self.assertIsNone(env)  # Prompts keep the user's language.
+
+    def test_standalone_failure_skips_follow_up_advice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conf, _, _, _ = _write_fixture_pacman_tree(Path(tmp))
+            parsed = fallback.load_pacman_config(str(conf), architecture="x86_64", require_root_owned=False)
+            with patch("lib.cachyos.is_cachyos", return_value=True), \
+                    patch("lib.cachyos._no_new_privs", return_value=False), \
+                    patch.object(fallback.os, "geteuid", return_value=1000), \
+                    patch.object(fallback.shutil, "which", return_value="/usr/bin/pacman"), \
+                    patch.object(fallback, "load_pacman_config", return_value=parsed), \
+                    patch.object(fallback, "run", return_value=subprocess.CompletedProcess([], 1, "", "")), \
+                    patch("common.cachyos_cleanup.print_pending_package_configs") as configs, \
+                    patch("common.cachyos_reboot.print_reboot_notice") as restart, \
+                    patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(fallback.run_standalone_cachyos_update(no_fallback=True), 1)
+        configs.assert_not_called()
+        restart.assert_not_called()
+
     def test_standalone_rejects_non_cachyos_and_no_new_privs(self):
         with patch("lib.cachyos.is_cachyos", return_value=False), \
                 patch("sys.stdout", new_callable=io.StringIO) as out:

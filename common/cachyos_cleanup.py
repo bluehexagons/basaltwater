@@ -49,6 +49,8 @@ _ENVIRONMENT = {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}
 # Pacman downloads into a private directory owned by DownloadUser, then moves
 # finished files into the cache. An interrupted transaction leaves it behind.
 _DOWNLOAD_DIRECTORY = re.compile(r"download-[A-Za-z0-9]{6}")
+_MIRRORLIST_BACKUP = re.compile(r"/etc/pacman\.d/[A-Za-z0-9_-]*mirrorlist\.pacnew")
+_PACMAN_CONF_BACKUP = "/etc/pacman.conf.pacnew"
 
 
 @dataclass(frozen=True)
@@ -353,10 +355,25 @@ def cleanup_cachyos_packages(config: SetupConfig) -> None:
     _cleanup_packages(config, pressure=False)
 
 
+def split_package_configs(output: str) -> tuple[list[str], int]:
+    """Separate files needing review from regenerated mirror list backups.
+
+    cachyos-rate-mirrors rewrites the mirror lists, so every mirror list
+    package update leaves a .pacnew that needs no merge.
+    """
+    paths = [line for line in output.splitlines() if line]
+    review = [path for path in paths if not _MIRRORLIST_BACKUP.fullmatch(path)]
+    return review, len(paths) - len(review)
+
+
 def report_pending_package_configs(config: SetupConfig) -> None:
     """Report pacman configuration backups without editing them."""
     if config.dry_run or is_dry_run():
         return
+    print_pending_package_configs()
+
+
+def print_pending_package_configs() -> None:
     try:
         result = run_captured(["/usr/bin/pacdiff", "--output", "--pacmandb", "--nocolor"],
                               env=_ENVIRONMENT, timeout=30, max_bytes=128 * 1024)
@@ -366,11 +383,16 @@ def report_pending_package_configs(config: SetupConfig) -> None:
     if result.returncode or (result.stderr or "").strip():
         print("  WARNING: Package configuration check was incomplete. Inspect with `sudo pacdiff --output`.")
         return
-    paths = (result.stdout or "").splitlines()
-    if paths:
-        print(f"  WARNING: {len(paths)} package configuration files need review. Inspect with `sudo pacdiff --output`.")
-        for path in paths[:10]:
+    review, mirrorlists = split_package_configs(result.stdout or "")
+    if review:
+        print(f"  WARNING: {len(review)} package configuration files need review. Inspect with `sudo pacdiff --output`.")
+        for path in review[:10]:
             print(f"    {path!r}")
+        if _PACMAN_CONF_BACKUP in review:
+            print("    The packaged pacman.conf can omit your CachyOS repositories. Merge changes; do not overwrite yours.")
+    if mirrorlists:
+        print(f"  Mirror lists: {mirrorlists} packaged copies are pending. "
+              "cachyos-rate-mirrors maintains the live lists, so these need no merge.")
 
 
 def recover_cachyos_package_space(config: SetupConfig) -> None:

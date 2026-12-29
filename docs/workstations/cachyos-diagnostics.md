@@ -145,7 +145,9 @@ python3 scripts/cachyos_update.py
 
 Add `--noconfirm` for non-interactive upgrades or `--no-fallback` to skip
 temporary mirror fallback (with `--check-only --no-fallback`, only each
-repository's primary mirror is checked).
+repository's primary mirror is checked). After a successful upgrade the command
+lists pending package configuration files and prints the same
+[restart advice](cachyos-refresh.md#system-restart-notices) as setup.
 
 To inspect the local sync timestamps and top mirror entries manually:
 
