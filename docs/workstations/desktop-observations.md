@@ -96,7 +96,7 @@ every application change, prove focus or establish semantic target validity.
 
 | Backend | `coordinate_space` | Input geometry and origin |
 | --- | --- | --- |
-| Debian XFCE/XRDP | `desktop` | `geometry` is the full desktop; `image_origin` is the window offset or `[0, 0]`. A token for a window also checks its identity, placement and active state before injection. |
+| Debian XFCE/XRDP | `desktop` | `geometry` is the full desktop; `image_origin` is the window offset or `[0, 0]`. Window capture never changes focus and is [refused when another application covers it](desktop-automation.md). A token for a window also checks its identity, placement and active state before injection. |
 | CachyOS KDE Plasma | `monitor` | `geometry` is the selected monitor; `image_origin` is the crop offset or `[0, 0]`. The backend applies portal logical scaling. |
 | Windows 11 | `window` or `monitor` | Window input uses the outer-window dimensions and window-relative pixels, with image origin `[0, 0]`; desktop placement is separate. A monitor capture cannot authorize window input. |
 

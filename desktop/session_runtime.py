@@ -277,9 +277,10 @@ def window_manager_ready() -> bool:
     return re.search(r"window id # 0x[1-9a-fA-F][0-9a-fA-F]*", value) is not None
 
 
-def window_ids(property_name: str = "_NET_CLIENT_LIST_STACKING") -> list[str]:
+def window_ids(property_name: str = "_NET_CLIENT_LIST_STACKING", *, fallback: bool = True) -> list[str]:
     """Read typed WM metadata; unavailable properties never prove absence."""
-    properties = (property_name, "_NET_CLIENT_LIST") if property_name == "_NET_CLIENT_LIST_STACKING" else (property_name,)
+    properties = ((property_name, "_NET_CLIENT_LIST") if fallback and property_name == "_NET_CLIENT_LIST_STACKING"
+                  else (property_name,))
     for candidate in properties:
         try:
             value = run_tool(["xprop", "-root", candidate], timeout=3)
@@ -302,6 +303,44 @@ def window_ids(property_name: str = "_NET_CLIENT_LIST_STACKING") -> list[str]:
     raise RuntimeError(
         f"Desktop window metadata unavailable ({', '.join(properties)}); inspect the window manager"
     )
+
+
+def windows_above(window: dict[str, Any]) -> list[dict[str, Any]]:
+    """List visible windows drawn over this one. Only a stacking list can establish that order."""
+    ids = window_ids(fallback=False)
+    if window["id"] not in ids:
+        raise RuntimeError("Window closed or changed during capture; list windows again")
+    left, top = window["origin"]
+    right, bottom = left + window["geometry"][0], top + window["geometry"][1]
+    above = []
+    for window_id in ids[ids.index(window["id"]) + 1:]:
+        try:
+            other = window_details(window_id)
+            hints = run_tool(["xprop", "-id", window_id, "_NET_FRAME_EXTENTS", "_GTK_FRAME_EXTENTS",
+                              "WM_TRANSIENT_FOR"], timeout=3)
+        except RuntimeError:
+            if window_is_gone(window_id):
+                continue
+            raise
+        if not other["visible"]:
+            continue
+        # The client area excludes decorations and can include an invisible GTK shadow.
+        frame = [0, 0, 0, 0]
+        for name, sign in (("_NET_FRAME_EXTENTS", 1), ("_GTK_FRAME_EXTENTS", -1)):
+            match = re.search(rf"^{name}\(CARDINAL\) = (\d+), (\d+), (\d+), (\d+)$", hints, re.MULTILINE)
+            if match:
+                frame = [size + sign * int(value) for size, value in zip(frame, match.groups())]
+        x, y = other["origin"]
+        width, height = other["geometry"]
+        if (x - frame[0] < right and x + width + frame[1] > left
+                and y - frame[2] < bottom and y + height + frame[3] > top):
+            parent = re.search(r"^WM_TRANSIENT_FOR\(WINDOW\): window id # (0x[0-9a-fA-F]+)$", hints, re.MULTILINE)
+            # Some toolkits, including Tk, publish no PID but still name a dialog's parent.
+            same_application = (window["pid"] is not None and other["pid"] == window["pid"]
+                                or parent is not None and int(parent[1], 16) == int(window["id"], 16))
+            above.append({"id": other["id"], "title": other["title"], "same_application": same_application,
+                          "system_window": other["system_window"]})
+    return above
 
 
 def window_details(window_id: str) -> dict[str, Any]:
@@ -719,11 +758,21 @@ class DesktopSession:
                         "on screen before capture. If its minimum size is too large, "
                         "hide editor panels or use a larger desktop resolution."
                     )
+                # Read the screen instead of raising the window: a person may be
+                # using another one, and taking focus would hide a lost focus.
+                above = windows_above(window)
+                hidden_by = [other for other in above
+                             if not other["system_window"] and not other["same_application"]]
+                if hidden_by:
+                    raise ValueError(
+                        f"Window is covered by {hidden_by[-1]['title']!r} ({hidden_by[-1]['id']}). Capture does not "
+                        "raise windows. Inspect the covering window, or use 'window focus' if taking focus is in scope."
+                    )
             # Refuse overwrite and symlinks; create a private file before capture.
             fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             os.close(fd)
             try:
-                options = ["--window", window["id"]] if window else []
+                options = ["--autoselect", ",".join(map(str, window["origin"] + window["geometry"]))] if window else []
                 run_tool(["scrot", "--overwrite", *options, str(output)])
                 from desktop.evidence import capture_digest
                 with os.fdopen(os.open(output, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as captured:
@@ -735,7 +784,7 @@ class DesktopSession:
                 expected = desktop_geometry
                 if window:
                     after = window_details(window["id"])
-                    if after != window:
+                    if after != window or windows_above(window) != above:
                         raise RuntimeError("Window changed during capture; take a new screenshot")
                     expected = window["geometry"]
                 if captured_geometry != expected:
@@ -755,7 +804,8 @@ class DesktopSession:
                     "coordinate_space": "desktop", "image_origin": window["origin"] if window else [0, 0],
                     "image_geometry": captured_geometry,
                     "artifact_sha256": artifact_digest, "last_input": self.last_input,
-                    "window": window, "output": str(output), "captured_at": datetime.now(timezone.utc).isoformat()}
+                    "window": window, **({"overlaid_by": above} if window and above else {}),
+                    "output": str(output), "captured_at": datetime.now(timezone.utc).isoformat()}
         if action == "handoff":
             process = subprocess.Popen(
                 ["/usr/bin/python3", str(Path(__file__).with_name("handoff.py"))],

@@ -303,7 +303,88 @@ class DesktopControlTests(unittest.TestCase):
             self.assertEqual(result["geometry"], [1280, 720])
             self.assertEqual(result["image_geometry"], [640, 480])
             self.assertEqual(result["window"]["origin"], [10, 20])
-            tool.assert_called_once_with(["scrot", "--overwrite", "--window", "0x123", str(path)])
+            tool.assert_called_once_with(["scrot", "--overwrite", "--autoselect", "10,20,640,480", str(path)])
+            self.assertNotIn("overlaid_by", result)
+
+    def stacked(self, *windows):
+        """Serve window metadata for a stacking order listed from bottom to top."""
+        rows = {window["id"]: {"pid": None, "system_window": False, "visible": True, "identity": window["id"],
+                               "class": "", "hints": "", **window} for window in windows}
+
+        def output(argv, **kwargs):
+            if argv[0] == "scrot":
+                x, y, width, height = map(int, argv[argv.index("--autoselect") + 1].split(","))
+                Path(argv[-1]).write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + struct.pack(">II", width, height))
+                return ""
+            if argv[:2] == ["xprop", "-root"]:
+                return f"{argv[2]}(WINDOW): window id # " + ", ".join(rows)
+            return rows[argv[2]]["hints"]
+
+        self.enterContext(patch.object(runtime, "run_tool", side_effect=output))
+        self.enterContext(patch.object(runtime, "window_details", side_effect=lambda window_id: {
+            key: value for key, value in rows[window_id].items() if key != "hints"}))
+        return rows
+
+    def capture(self, window):
+        path = self.home / f"{window}.png"
+        return self.session.handle({"action": "screenshot", "generation": self.session.generation,
+                                    "window": window, "output": str(path)})
+
+    def test_covered_window_is_refused_without_raising_it(self):
+        target = {"id": "0x1", "title": "Game", "pid": 7, "origin": [100, 100], "geometry": [200, 200]}
+        cover = {"id": "0x2", "title": "Notes", "pid": 8, "origin": [299, 299], "geometry": [50, 50]}
+        for label, covering in (
+            ("one pixel", cover), ("no process ID", {**cover, "pid": None}),
+            ("title bar only", {**cover, "origin": [100, 320], "hints": "_NET_FRAME_EXTENTS(CARDINAL) = 5, 5, 29, 5"}),
+        ):
+            with self.subTest(label):
+                self.stacked(target, covering)
+                with self.assertRaisesRegex(ValueError, r"covered by 'Notes' \(0x2\)"):
+                    self.capture("0x1")
+                self.assertFalse((self.home / "0x1.png").exists())
+                self.assertFalse(any(call.args[0][0] in ("wmctrl", "xdotool", "scrot")
+                                     for call in runtime.run_tool.call_args_list))
+
+    def test_window_beside_below_hidden_or_with_only_a_shadow_does_not_cover(self):
+        target = {"id": "0x1", "title": "Game", "origin": [100, 100], "geometry": [200, 200]}
+        other = {"id": "0x2", "title": "Notes", "origin": [100, 100], "geometry": [200, 200]}
+        for index, windows in enumerate((
+            ({**other, "id": "0x3"}, target), (target, {**other, "origin": [300, 100]}),
+            (target, {**other, "visible": False}),
+            (target, {**other, "origin": [280, 100], "hints": "_GTK_FRAME_EXTENTS(CARDINAL) = 20, 20, 20, 20"}),
+        )):
+            with self.subTest(index):
+                self.stacked(*windows)
+                result = self.capture("0x1")
+                self.assertEqual(result["image_geometry"], [200, 200])
+                self.assertNotIn("overlaid_by", result)
+                (self.home / "0x1.png").unlink()
+
+    def test_own_dialogs_and_panels_are_captured_and_named(self):
+        self.stacked(
+            {"id": "0x1", "title": "Editor", "pid": 7, "origin": [0, 0], "geometry": [200, 200]},
+            {"id": "0x2", "title": "Save", "pid": 7, "origin": [10, 10], "geometry": [50, 50]},
+            {"id": "0x3", "title": "Find", "origin": [10, 10], "geometry": [50, 50],
+             "hints": "WM_TRANSIENT_FOR(WINDOW): window id # 0x1"},
+            {"id": "0x4", "title": "panel", "pid": 9, "system_window": True, "origin": [0, 0], "geometry": [200, 20]})
+        self.assertEqual([(row["title"], row["same_application"]) for row in self.capture("0x1")["overlaid_by"]],
+                         [("Save", True), ("Find", True), ("panel", False)])
+
+    def test_window_that_appears_during_capture_discards_the_image(self):
+        target = {"id": "0x1", "title": "Game", "origin": [0, 0], "geometry": [200, 200], "pid": 7}
+        self.stacked(target)
+        appeared = [{"id": "0x2", "title": "Notes", "same_application": False, "system_window": False}]
+        with patch.object(runtime, "windows_above", side_effect=[[], appeared]), \
+                self.assertRaisesRegex(RuntimeError, "Window changed"):
+            self.capture("0x1")
+        self.assertFalse((self.home / "0x1.png").exists())
+
+    @patch.object(runtime, "run_tool", side_effect=lambda argv, **kwargs: (
+        "_NET_CLIENT_LIST(WINDOW): window id # 0x1, 0x2" if argv[2] == "_NET_CLIENT_LIST" else f"{argv[2]}:  not found."))
+    def test_creation_order_is_not_accepted_as_stacking_order(self, tool):
+        self.assertEqual(runtime.window_ids(), ["0x1", "0x2"])
+        with self.assertRaisesRegex(RuntimeError, "metadata unavailable"):
+            runtime.windows_above({"id": "0x1", "origin": [0, 0], "geometry": [1, 1], "pid": None})
 
     @patch.object(runtime, "window_ids", return_value=["0x123"])
     @patch.object(runtime, "window_details", return_value={"visible": False})
@@ -377,7 +458,8 @@ xwininfo: Window id: 0x123 "Editor"
     @patch.object(runtime, "capture_window")
     @patch.object(runtime, "window_details")
     @patch.object(runtime, "run_tool")
-    def test_window_move_during_capture_discards_image(self, tool, details, selected):
+    @patch.object(runtime, "windows_above", return_value=[])
+    def test_window_move_during_capture_discards_image(self, above, tool, details, selected):
         selected.return_value = {"id": "0x123", "origin": [10, 20], "geometry": [640, 480], "visible": True}
         details.return_value = {**selected.return_value, "origin": [30, 40]}
         with tempfile.TemporaryDirectory() as directory:

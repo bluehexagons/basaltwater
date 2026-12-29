@@ -33,6 +33,14 @@ the entire client area to fit on screen; clipped windows fail with placement
 guidance. Hide oversized editor panels or use a larger resolution when a
 window's minimum height prevents it from fitting. Recapture before more input.
 
+Window capture reads the screen and never raises a window or changes focus.
+If another application's window covers any part of the target, the capture is
+refused and names the covering window. Inspect that window, or use
+`desktop window focus` when taking focus is in scope. Dialogs of the same
+application and desktop panels stay in the image and are listed under
+`overlaid_by` in the reply and capture receipt. Notifications and menus are not
+managed windows, so inspect the image for them.
+
 ## Inspect and act
 
 ```bash

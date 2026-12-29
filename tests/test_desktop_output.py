@@ -1086,7 +1086,9 @@ class BoundCaptureTests(unittest.TestCase):
 
     def test_debian_target_probe_cannot_inject_after_desktop_stops(self):
         window = {"id": "0x123", "origin": [0, 0], "geometry": [10, 20], "identity": "window"}
-        def active_after_stop(*args):
+        def active_after_stop(*args, **kwargs):
+            if args != ("_NET_ACTIVE_WINDOW",):
+                return [window["id"]]
             self.debian.process.poll.return_value = 0
             return [window["id"]]
         with patch.object(runtime, "capture_window", return_value=window), \
