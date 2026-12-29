@@ -21,7 +21,11 @@ MODULES = Path("/usr/lib/modules")
 LOCAL_DATABASE = Path("/var/lib/pacman/local")
 PROC_STAT = Path("/proc/stat")
 REBOOT_MARKER = Path("/run/reboot-required")
+CPU_INFO = Path("/proc/cpuinfo")
+NVIDIA_MODULE_VERSION = Path("/sys/module/nvidia/version")
 CORE_PACKAGES = ("glibc", "systemd")
+MICROCODE_PACKAGES = {"AuthenticAMD": "amd-ucode", "GenuineIntel": "intel-ucode"}
+_NVIDIA_LIBRARIES = re.compile(r"nvidia(?:-[0-9]+xx)?-utils")
 
 
 @dataclass(frozen=True)
@@ -45,24 +49,56 @@ def _read(path: Path, limit: int = 65536) -> str:
     return read_regular_file(str(path), max_bytes=limit, label="Reboot evidence").decode("utf-8")
 
 
-def _install_time(package: str) -> int:
+def _package_records(pattern: str) -> list[tuple[str, str]]:
     """Read locale-independent ALPM metadata without a package-manager process."""
-    validate_arch_package_name(package)
-    matches = []
-    for path in LOCAL_DATABASE.glob(package + "-*/desc"):
+    records = []
+    for path in LOCAL_DATABASE.glob(pattern + "-*/desc"):
         if path.parent.is_symlink():
             raise ValueError("Symlinked package metadata")
         text = _read(path)
         names = re.findall(r"^%NAME%\n([^\n]+)$", text, re.M)
-        if names != [package]:
-            continue
-        dates = re.findall(r"^%INSTALLDATE%\n([0-9]+)$", text, re.M)
-        if len(dates) != 1:
-            raise ValueError("Missing package installation time")
-        matches.append(int(dates[0]))
+        if len(names) == 1:
+            records.append((names[0], text))
+    return records
+
+
+def _install_time(package: str) -> int:
+    validate_arch_package_name(package)
+    matches = [text for name, text in _package_records(package) if name == package]
     if len(matches) != 1:
         raise ValueError("Missing or ambiguous installed package metadata")
-    return matches[0]
+    dates = re.findall(r"^%INSTALLDATE%\n([0-9]+)$", matches[0], re.M)
+    if len(dates) != 1:
+        raise ValueError("Missing package installation time")
+    return int(dates[0])
+
+
+def _microcode_package() -> str | None:
+    """Return this processor's installed microcode package, if there is one."""
+    try:
+        vendor = re.search(r"^vendor_id\s*:\s*(\S+)$", _read(CPU_INFO, 4 * 1024 * 1024), re.M)
+    except (OSError, ValueError, UnicodeError):
+        return None
+    package = MICROCODE_PACKAGES.get(vendor[1]) if vendor else None
+    # Virtual machines and minimal installs do not need microcode.
+    return package if package and any(LOCAL_DATABASE.glob(package + "-*/desc")) else None
+
+
+def _nvidia_mismatch() -> bool:
+    """Compare the loaded NVIDIA module with the libraries that must match it."""
+    try:
+        loaded = _read(NVIDIA_MODULE_VERSION, 256).strip()
+    except FileNotFoundError:
+        return False  # The proprietary or open NVIDIA module is not loaded.
+    versions = []
+    for name, text in _package_records("nvidia*-utils"):
+        if _NVIDIA_LIBRARIES.fullmatch(name):
+            versions += re.findall(r"^%VERSION%\n(?:[0-9]+:)?([^\n]+)-[^-\n]+$", text, re.M)
+    if not versions:
+        return False  # Libraries installed outside pacman cannot be compared.
+    if not loaded or len(versions) != 1:
+        raise ValueError("Ambiguous NVIDIA driver version")
+    return loaded != versions[0]
 
 
 def collect_reboot_notice() -> RebootNotice:
@@ -80,7 +116,15 @@ def collect_reboot_notice() -> RebootNotice:
     except OSError:
         unknown.append("the system reboot marker could not be inspected")
 
+    try:
+        if _nvidia_mismatch():
+            reasons.append("the loaded NVIDIA driver does not match its installed libraries")
+    except (OSError, ValueError, UnicodeError):
+        unknown.append("the loaded NVIDIA driver could not be compared with its libraries")
+
     packages = list(CORE_PACKAGES)
+    if microcode := _microcode_package():
+        packages.append(microcode)
     modules_present = False
     release = platform.release()
     if not re.fullmatch(r"[A-Za-z0-9_+-][A-Za-z0-9_.+-]{0,127}", release):
@@ -133,6 +177,10 @@ def report_reboot_notice(config: SetupConfig) -> None:
     if config.dry_run or is_dry_run():
         print("  Would check CachyOS kernel/core-package restart signals at completion")
         return
+    print_reboot_notice()
+
+
+def print_reboot_notice() -> None:
     notice = collect_reboot_notice()
     print("  " + notice.summary())
     if notice.reasons:

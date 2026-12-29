@@ -310,8 +310,11 @@ refresh, using its existing target-side record and root setup runner; see
 Successful setup and refresh print best-effort restart advice without rebooting
 the workstation. Checks look for an existing reboot-required marker, missing
 modules for the running kernel, and local package installation times newer than
-this boot for that kernel, `glibc`, and `systemd`. An unused alternative kernel
-alone does not trigger the package check. Install times also cover reinstalls,
+this boot for that kernel, `glibc`, `systemd`, and the processor's microcode
+package when installed. An unused alternative kernel alone does not trigger the
+package check. With an NVIDIA module loaded, a different installed
+`nvidia-utils` version also recommends a restart, because new applications
+cannot use the GPU until the two match. Install times also cover reinstalls,
 so this is a conservative recommendation rather than proof that rebooting is
 mandatory. Missing or unreadable metadata is reported as unknown or incomplete;
 absence of a detected signal does not override CachyOS or firmware notices.

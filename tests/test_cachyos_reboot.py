@@ -22,8 +22,11 @@ class RebootNoticeTests(unittest.TestCase):
         self.database = self.root / "packages"
         self.proc_stat = self.root / "stat"
         self.marker = self.root / "reboot-required"
+        self.cpu_info = self.root / "cpuinfo"
+        self.nvidia = self.root / "nvidia-version"
         for name, value in (("MODULES", self.modules), ("LOCAL_DATABASE", self.database),
-                            ("PROC_STAT", self.proc_stat), ("REBOOT_MARKER", self.marker)):
+                            ("PROC_STAT", self.proc_stat), ("REBOOT_MARKER", self.marker),
+                            ("CPU_INFO", self.cpu_info), ("NVIDIA_MODULE_VERSION", self.nvidia)):
             stack.enter_context(patch.object(reboot, name, value))
         stack.enter_context(patch.object(reboot.platform, "release", return_value="6.19-fixture"))
         stack.enter_context(patch.object(reboot.time, "time", return_value=1000))
@@ -35,11 +38,11 @@ class RebootNoticeTests(unittest.TestCase):
         for package in (*reboot.CORE_PACKAGES, "linux-cachyos"):
             self.package(package, 50)
 
-    def package(self, name, installed):
-        directory = self.database / (name + "-1.0-1")
+    def package(self, name, installed, version="1.0-1"):
+        directory = self.database / f"{name}-{version}"
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / "desc"
-        path.write_text(f"%NAME%\n{name}\n\n%INSTALLDATE%\n{installed}\n")
+        path.write_text(f"%NAME%\n{name}\n\n%VERSION%\n{version}\n\n%INSTALLDATE%\n{installed}\n")
         return path
 
     def test_no_signal_is_limited_to_inspected_booted_kernel_and_core_packages(self):
@@ -58,6 +61,41 @@ class RebootNoticeTests(unittest.TestCase):
                 self.assertEqual(notice.reasons, (f"{name} was installed or updated after this boot",))
                 self.assertFalse(notice.unknown)
                 self.package(name, 50)
+
+    def test_microcode_counts_only_for_this_processor_when_installed(self):
+        for vendor, package, other in (("AuthenticAMD", "amd-ucode", "intel-ucode"),
+                                       ("GenuineIntel", "intel-ucode", "amd-ucode")):
+            with self.subTest(vendor=vendor):
+                self.cpu_info.write_text(f"processor\t: 0\nvendor_id\t: {vendor}\n\n"
+                                         f"processor\t: 1\nvendor_id\t: {vendor}\n")
+                self.assertEqual(reboot.collect_reboot_notice(), reboot.RebootNotice((), (), True))
+                self.package(other, 200)
+                self.assertEqual(reboot.collect_reboot_notice(), reboot.RebootNotice((), (), True))
+                self.package(package, 200)
+                self.assertEqual(reboot.collect_reboot_notice().reasons,
+                                 (f"{package} was installed or updated after this boot",))
+                for name in (package, other):
+                    directory = self.database / f"{name}-1.0-1"
+                    (directory / "desc").unlink()
+                    directory.rmdir()
+
+    def test_nvidia_libraries_must_match_the_loaded_module(self):
+        self.package("nvidia-utils", 50, "2:570.10.01-3")
+        self.assertFalse(reboot.collect_reboot_notice().reasons)
+        self.nvidia.write_text("570.10.01\n")
+        self.assertEqual(reboot.collect_reboot_notice(), reboot.RebootNotice((), (), True))
+        self.nvidia.write_text("565.77\n")
+        self.assertEqual(reboot.collect_reboot_notice().reasons,
+                         ("the loaded NVIDIA driver does not match its installed libraries",))
+        self.package("nvidia-470xx-utils", 50, "470.1-1")
+        notice = reboot.collect_reboot_notice()
+        self.assertFalse(notice.reasons)
+        self.assertEqual(notice.unknown, ("the loaded NVIDIA driver could not be compared with its libraries",))
+
+    def test_nvidia_libraries_outside_pacman_are_not_compared(self):
+        self.nvidia.write_text("565.77\n")
+        self.package("nvidia-container-utils", 50, "1.0-1")
+        self.assertEqual(reboot.collect_reboot_notice(), reboot.RebootNotice((), (), True))
 
     def test_removed_running_kernel_modules_remain_a_signal_with_partial_evidence(self):
         current = self.modules / "6.19-fixture"
