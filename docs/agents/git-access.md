@@ -65,12 +65,10 @@ A private GitHub repository configured on a setup target needs all of these:
 --repo https://github.com/example/private-project.git
 ```
 
-Supported sources are `--git-auth active`, `--git-auth-file PATH`,
+Supported sources are `--git-auth-file PATH`,
 `--git-auth-token TOKEN`, `--git-auth-credential NAME`,
 `--agent-auth-file gh PATH`, or the interactive token prompt. Select exactly
-one. The active source seeds the active account's token from `hosts.yml` or
-asks the controller's GitHub CLI for its stored token. Run setup as the
-controller user to access that user's keyring.
+one when credentials are needed. No profile copies the controller login.
 GitHub CLI logins with expiring OAuth credentials stay on the machine where
 you sign in. For a publishing VM, sign in on the VM from **Git & credentials**.
 If setup itself needs private repository access, seed a per-VM token with
@@ -103,8 +101,7 @@ A missing credential stops setup before target changes. A matching
 Alternatively, use `--git-auth-token TOKEN` for transient command-line input,
 or put a one-line token in a protected file and use `--git-auth-file PATH`.
 Direct token values are omitted from saved setups and summaries, but your shell
-and process list may still expose them. Explicit sources replace the profile's
-active-controller-auth default without requiring controller-local `gh`.
+and process list may still expose them.
 
 Basaltwater stages tokens directly as a private `hosts.yml` entry, avoiding
 `gh auth login --with-token` and its classic-token scope requirements. Fine-grained
@@ -215,7 +212,7 @@ It retains the empty managed directory to avoid removing a concurrent replacemen
 | Symptom | Check |
 | --- | --- |
 | Private GitHub clone fails | `gh` selection, one auth source, token repository access, and `--git-access` |
-| Active GitHub source is missing | Install and authenticate `gh` on the controller, or use a protected file |
+| Old GitHub source rejected | Remove `--git-auth active` and sign in on the VM or supply a dedicated token |
 | Self-hosted authentication fails | Exact origin scheme/host/port, matching workspace credential name, and server account permissions |
 | Private CA fails | Source path, SSH host-key enrollment, non-interactive remote access, and the origin match |
 | Git LFS fails while Git works | Confirm `--git-lfs` and that the same managed origin covers the LFS URL |

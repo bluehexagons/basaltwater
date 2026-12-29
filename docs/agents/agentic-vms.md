@@ -27,8 +27,7 @@ of each privilege posture.
 
 These agent profiles require an explicit provider selection. When Codex is selected,
 they default to target-owned Codex subscription login. GitHub
-authentication is separate: `agent_code_vm` defaults to `--git-auth active`,
-while the other profiles require an explicit GitHub source. Claude and OpenCode
+authentication always requires an explicit source or target sign-in. Claude and OpenCode
 credentials are never copied implicitly. See [provider authentication
 defaults](agent-authentication.md#credential-sources) for independent overrides.
 
@@ -112,7 +111,7 @@ for the supported actions, service allowlists, recovery path, and policy rules.
 ## A fully capable coding VM with a linked approval panel
 
 `agent_code_vm` is the complete graphical profile. It includes T3 Code,
-RDP, read-write Git, active GitHub auth, and GitHub CLI.
+RDP, read-write Git and GitHub CLI.
 Select providers explicitly with `--codex`, `--claude`, `--opencode`, or
 `--antigravity`. Selected Codex gets target-owned login. Add OpenCode and Playwright when the project
 needs those tools. This example includes approvals in the web panel and also

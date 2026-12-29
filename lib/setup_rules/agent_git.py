@@ -70,7 +70,7 @@ def validate_github_auth_sources(config: Any) -> None:
     sources = [
         getattr(config, field, None)
         for field in (
-            "git_auth_source", "git_auth_file", "git_auth_token", "git_auth_credential"
+            "git_auth_file", "git_auth_token", "git_auth_credential"
         )
     ]
     if sum(value is not None for value in sources) > 1 or (
@@ -78,9 +78,7 @@ def validate_github_auth_sources(config: Any) -> None:
         and any(value is not None for value in sources)
     ):
         raise ValueError("GitHub credentials must use exactly one GitHub auth source")
-    source, path, token, credential = sources
-    if source is not None and source != "active":
-        raise ValueError("--git-auth accepts active or none")
+    path, token, credential = sources
     if path is not None:
         validate_filesystem_path(path)
     if token is not None:
@@ -162,7 +160,7 @@ def validate_agent_git_settings(config: Any) -> None:
         validate_no_control_characters(username, "Git credential username")
         if urlparse(origin).hostname == "github.com":
             raise ValueError(
-                "GitHub credentials must use --git-auth or --agent-auth-file gh"
+                "GitHub credentials must use --git-auth-file or --agent-auth-file gh"
             )
         if origin in seen_credential_origins:
             raise ValueError(f"Duplicate --git-credential origin: {origin}")
@@ -194,8 +192,7 @@ def validate_agent_git_settings(config: Any) -> None:
                 validate_filesystem_path(spec[1], must_exist=True)
 
     github_auth_requested = bool(
-        getattr(config, "git_auth_source", None)
-        or getattr(config, "git_auth_file", None)
+        getattr(config, "git_auth_file", None)
         or getattr(config, "git_auth_token", None)
         or getattr(config, "git_auth_credential", None)
     )
@@ -256,7 +253,7 @@ def validate_agent_git_settings(config: Any) -> None:
         seen_auth_tools.add(tool)
         if tool == "gh" and github_auth_requested:
             raise ValueError(
-                "GitHub credentials must use either --git-auth/--git-auth-file "
+                "GitHub credentials must use either --git-auth-file, --git-auth-token, --git-auth-credential "
                 "or --agent-auth-file gh, not both"
             )
         if tool == "gh" and git_host != "github.com":

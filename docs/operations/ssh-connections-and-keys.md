@@ -157,11 +157,13 @@ local setup without an SSH connection has no remote peer to verify.
 routed Wi-Fi, VPN or management network needs an additional `--ssh-access-source`
 for its observed address or trusted subnet.
 
-When setup copies the target host's root-authorized keys into a login
-account, it preserves existing entries and publishes the file with mode `0600`
-under a user-owned `.ssh` directory with mode `0700`. Symlinked paths,
-hard-linked key files and writable home directories fail the merge. Correct
-the reported ownership or path before rerunning setup.
+Setup leaves each existing account's authorized keys alone. Earlier versions
+merged root's authorized keys into the login account. Review both accounts
+and remove retired grants individually after verifying a replacement login.
+On new VMs cloud-init installs the selected guest public key for root and
+for the setup account if it creates one. For a separately created account
+(including a delayed home mount), enroll the intended public key separately
+before using that account for remote operations.
 
 On a server with active UFW, source-restricted setup also requires a `deny` or
 `reject` incoming default. Setup checks that policy before changing rules and

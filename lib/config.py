@@ -587,7 +587,6 @@ class SetupConfig:
     git_author_name: MaybeStr = None
     git_author_email: MaybeStr = None
     git_identity_source: MaybeStr = None
-    git_auth_source: MaybeStr = None
     git_auth_file: MaybeStr = None
     git_auth_token: MaybeStr = None
     git_auth_credential: MaybeStr = None
@@ -1381,7 +1380,6 @@ class SetupConfig:
             'refresh_packages',
             'copy_agent_keys',
             'copy_agent_config',
-            'git_auth_source',
             'git_auth_file',
             'git_auth_token',
             'git_ca_pems',
@@ -1527,16 +1525,8 @@ class SetupConfig:
             data['enable_rdp'] = system_defaults.default_enable_rdp
         if 'git_access' not in data or data.get('git_access') is None:
             data['git_access'] = system_defaults.default_git_access
-        if (
-            not data.get('disable_git_auth')
-            and not data.get('git_auth_file')
-            and not data.get('git_auth_token')
-            and not data.get('git_auth_credential')
-            and not _has_agent_auth_file(data.get('agent_auth_files'), 'gh')
-            and 'gh' in (data.get('agent_tools') or system_defaults.default_agent_tools)
-            and 'gh' not in (data.get('agent_tools_removed') or [])
-        ):
-            data['git_auth_source'] = system_defaults.default_git_auth_source
+        # Ignore legacy controller-login selection on saved setups.
+        data.pop('git_auth_source', None)
         if (
             not data.get('disable_agent_auth')
             and not _has_agent_auth_file(data.get('agent_auth_files'), 'codex')
@@ -1780,23 +1770,6 @@ class SetupConfig:
         git_auth_file = _optional_str_arg(args, 'git_auth_file')
         git_auth_token = _optional_str_arg(args, 'git_auth_token')
         git_auth_credential = _optional_str_arg(args, 'git_auth_credential')
-        git_auth_source = (
-            None
-            if (
-                disable_git_auth
-                or git_auth_file is not None
-                or git_auth_token is not None
-                or git_auth_credential is not None
-            )
-            else (
-                raw_git_auth_source
-                or (
-                    system_type_definition.default_git_auth_source
-                    if "gh" in (agent_tools or []) and not _has_agent_auth_file(agent_auth_files, 'gh')
-                    else None
-                )
-            )
-        )
         raw_agent_auth_source = _optional_str_arg(args, 'agent_auth_source')
         disable_agent_auth = raw_agent_auth_source == 'none'
         agent_auth_source = (
@@ -2050,8 +2023,7 @@ class SetupConfig:
             browser_automation=browser_automation,
             disable_browser_automation=disable_browser_automation,
             copy_agent_keys=bool(
-                git_auth_source
-                or git_auth_file
+                git_auth_file
                 or git_auth_token
                 or git_auth_credential
                 or agent_auth_files
@@ -2063,7 +2035,6 @@ class SetupConfig:
             git_author_name=_optional_str_arg(args, 'git_author_name'),
             git_author_email=_optional_str_arg(args, 'git_author_email'),
             git_identity_source=_optional_str_arg(args, 'git_identity_source'),
-            git_auth_source=git_auth_source,
             git_auth_file=git_auth_file,
             git_auth_token=git_auth_token,
             git_auth_credential=git_auth_credential,

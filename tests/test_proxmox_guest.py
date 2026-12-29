@@ -200,17 +200,17 @@ class TestGuestSshKeyResolution(unittest.TestCase):
             file_obj.write("ssh-ed25519 AAAA...\n")
         return private_key
 
-    def test_prefers_matching_preferred_key(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            preferred = self._write_identity(tmp, "preferred")
-            default_dir = os.path.join(tmp, "home")
-            os.makedirs(os.path.join(default_dir, ".ssh"))
-            self._write_identity(os.path.join(default_dir, ".ssh"), "id_ed25519")
-
-            self.assertEqual(
-                resolve_guest_ssh_key(preferred, home=default_dir),
-                preferred,
-            )
+    def test_implicit_identity_skips_node_key_and_aliases(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            directory = os.path.join(home, ".ssh")
+            os.mkdir(directory)
+            node = self._write_identity(directory, "id_ed25519")
+            alias = os.path.join(home, "node")
+            os.link(node, alias)
+            for path in (node, alias):
+                self.assertIsNone(resolve_guest_ssh_key(home=home, node_key=path))
+            guest = self._write_identity(directory, "id_ecdsa")
+            self.assertEqual(resolve_guest_ssh_key(home=home, node_key=alias), guest)
 
     def test_falls_back_to_default_identity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -328,12 +328,6 @@ def _add_agent_auth_parser(subparsers) -> None:
         help="Controller-local credential file",
     )
     auth_source.add_argument(
-        "--active",
-        dest="agent_auth_active",
-        action="store_true",
-        help="Use active controller GitHub credentials (only --tool gh)",
-    )
-    auth_source.add_argument(
         "--interactive",
         dest="agent_auth_interactive",
         action="store_true",

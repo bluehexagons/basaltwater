@@ -370,11 +370,13 @@ class SetupLoginTests(unittest.TestCase):
         parser = create_setup_argument_parser('test')
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             parser.parse_args(['vm.example', 'agent', '--agent-auth', 'active'])
-        for tool in ('codex', 'claude', 'opencode'):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            parser.parse_args(['vm.example', 'agent', '--git-auth', 'active'])
+        for tool in ('codex', 'claude', 'opencode', 'gh'):
             with self.subTest(tool=tool), patch.object(agent_auth, '_read_credential') as read, patch.object(agent_auth, '_run_remote_script') as remote:
-                with self.assertRaisesRegex(ValueError, 'only for gh'):
+                with self.assertRaisesRegex(ValueError, 'choose exactly one'):
                     agent_auth.set_agent_credential(host='vm.example', username='agent', tool=tool,
-                                                   ssh_key=None, source=None, use_active=True)
+                                                   ssh_key=None, source=None)
                 read.assert_not_called()
                 remote.assert_not_called()
 
@@ -387,7 +389,7 @@ class SetupLoginTests(unittest.TestCase):
                 config = SetupConfig.from_args(args, 'agent_code_vm')
                 validate_agent_git_settings(config)
                 self.assertEqual(config.agent_auth_source, None if tool == 'codex' else 'login')
-                self.assertEqual(config.git_auth_source, None if tool == 'gh' else 'active')
+                self.assertIsNone(config.git_auth_credential)
 
     def test_explicit_login_combines_with_other_provider_files_only(self):
         parser = create_setup_argument_parser('test')
@@ -408,7 +410,7 @@ class SetupLoginTests(unittest.TestCase):
             config = SetupConfig.from_args(parser.parse_args(['vm.example', 'agent', '--agent-tool', 'codex', *options]), 'agent_code_vm')
             validate_agent_git_settings(config)
             self.assertIsNone(config.agent_auth_source)
-            self.assertEqual(config.git_auth_source, 'active')
+            self.assertFalse(config.copy_agent_keys)
             restored = SetupConfig.from_dict(config.host, config.system_type, config.to_dict())
             self.assertIsNone(restored.agent_auth_source)
 

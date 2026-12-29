@@ -132,12 +132,12 @@ setup handoff. The guest user joins `sudo`, but receives an unrestricted
 managed `NOPASSWD` rule only when `--nopasswd` is explicit. This also lets a
 rerun enable or remove that rule without depending on its previous state.
 Existing-only reconciliation of a saved VM uses its established SSH access and
-does not require the matching `.pub` file to remain on the controller. `--key`
-is optional: Basaltwater first uses a matching key
-associated with the registered Proxmox host, then the local
-`~/.ssh/id_ed25519`, `id_ecdsa`, or `id_rsa` key.
-If the Proxmox node key and guest key differ, pass `--provision-key` for the
-node and `--key` for the guest. A registered host without a key retains
+does not require the matching `.pub` file to remain on the controller. Use
+`--provision-key` for the node and `--key` for the guest. Without a guest
+key, setup tries local `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa` identities,
+skipping the configured node key path and its aliases. Explicitly select
+a guest key if none qualifies. OpenSSH defaults or duplicate files can
+still refer to the same identity. Compare public fingerprints. A registered host without a key retains
 OpenSSH's default identities and SSH configuration; a guest `--key` does not
 replace that host policy. Use `--provision-key` for an explicit node-key override.
 VM image downloads and cloud-init snippets are

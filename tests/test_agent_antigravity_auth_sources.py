@@ -286,7 +286,7 @@ class AntigravityAuthSourceReportingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported agent auth tool: antigravity"):
             set_agent_credential(
                 host="target", username="agent", tool="antigravity",
-                ssh_key=None, source="/fixture", use_active=False,
+                ssh_key=None, source="/fixture",
             )
         parser = argparse.ArgumentParser()
         add_agent_subparser(parser.add_subparsers())

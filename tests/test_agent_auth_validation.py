@@ -108,7 +108,7 @@ class AgentAuthValidationTests(unittest.TestCase):
             system_type="server_dev",
             agent_tools=["gh"],
             git_access="read",
-            git_auth_source="active",
+            git_auth_credential="sample",
             agent_auth_files=[["gh", "/run/secrets/hosts.yml"]],
         )
 

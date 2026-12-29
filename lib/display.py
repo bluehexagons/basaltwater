@@ -508,8 +508,7 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
     if config.agent_config_source:
         print("Agent config source: active user")
     if (
-        config.git_auth_source
-        or config.git_auth_file
+        config.git_auth_file
         or config.git_auth_token
         or config.git_auth_credential
     ):

@@ -254,7 +254,7 @@ class TestHostedFlagParsing(unittest.TestCase):
             "--agent-tool", "opencode",
             "--web-interface", "t3code",
             "--git-access", "read-write",
-            "--git-auth", "active",
+            "--git-auth-credential", "guest",
             "--agent-auth", "login",
             "--agent-config", "active",
             "--repo", "https://github.com/user/one.git",
@@ -263,7 +263,7 @@ class TestHostedFlagParsing(unittest.TestCase):
         self.assertEqual(args.agent_tools, ["gh", "codex", "claude", "opencode"])
         self.assertEqual(args.web_interfaces, ["t3code"])
         self.assertEqual(args.git_access, "read-write")
-        self.assertEqual(args.git_auth_source, "active")
+        self.assertEqual(args.git_auth_credential, "guest")
         self.assertEqual(args.agent_auth_source, "login")
         self.assertEqual(args.agent_config_source, "active")
         self.assertEqual(args.agent_repos, [

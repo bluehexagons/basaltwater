@@ -118,10 +118,9 @@ Notes:
 
   The VM setup user is created only after this blank disk is mounted. This is
   available for new VMs only; it does not migrate `/home` on an existing VM.
-- Provisioned VMs automatically use a matching key from the registered
-  Proxmox host or the local `~/.ssh/id_ed25519`, `id_ecdsa`, or `id_rsa`
-  identity. Use `--key PATH` when the guest should use a different identity;
-  the matching `PATH.pub` is installed by cloud-init for the SSH handoff when
+- Select a guest identity with `--key PATH`. Setup otherwise checks the local
+  `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa` identities, skipping the configured
+  node key. The matching `PATH.pub` is installed by cloud-init for the SSH handoff when
   a new VM is created. Existing-only reconciliation of a saved VM does not
   require that public-key file to remain on the controller.
 - Provisioned VMs keep fixed memory by default while retaining the VirtIO balloon

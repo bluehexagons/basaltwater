@@ -165,16 +165,14 @@ one of `--codex`, `--claude`, or `--opencode`.
 Combine these flags to select multiple providers. The general `--agent-tool`
 selector also accepts comma-separated lists; use `--no-agent-tool` to remove a default. The
 `agent_code_vm` profile additionally defaults to T3 Code, RDP, T3
-pairing, read-write Git, active GitHub auth, and target-owned login when Codex is selected. It
+pairing, read-write Git and target-owned login when Codex is selected. It
 does not assume a management network; add `--lan-access`, `--access-source`, or service-specific
 source flags explicitly. Node.js is installed automatically because T3 Code
 requires it. Playwright remains available explicitly with
 `--browser-automation playwright` for SSH-only and standalone-agent browser
 automation. Go, Python, and other project runtimes remain optional. Use
-`--agent-config active`, `--git-auth active`, or the specified-file credential
-options when the control plane should transfer selected settings or
-credentials. Active GitHub auth can use the controller's `gh auth token`
-command when the token is stored in the controller's keyring. Codex subscription
+`--agent-config active` for selected settings and `--git-auth-credential NAME`
+for a dedicated per-VM token. GitHub sign-in stays on its original machine. Codex subscription
 login uses a device code through `--agent-auth login`,
 without a controller Codex installation. Claude Code and OpenCode imports
 use file-backed credentials. Use

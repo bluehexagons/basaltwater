@@ -332,7 +332,7 @@ Authentication defaults are independent for each provider:
 | Provider | Default on agent VM profiles | Override |
 | --- | --- | --- |
 | Codex | Target-owned subscription login | `--agent-auth none`, explicit `--agent-auth-file codex PATH`, or `agent auth login --method api-key` |
-| GitHub CLI | Active GitHub credentials on `agent_code_vm`; unselected on the other Debian agent profiles | `--git-auth active\|none`, `--git-auth-file PATH`, `--git-auth-token TOKEN`, `--git-auth-credential NAME`, or interactive token input |
+| GitHub CLI | No automatic credential import | `--git-auth-file PATH`, `--git-auth-token TOKEN`, `--git-auth-credential NAME`, or interactive token input |
 | Claude Code | Native sign-in by the account holder on the target | Explicit `--agent-auth-file claude PATH` for files authorized for transfer |
 | OpenCode | No automatic credential import | `--agent-auth-file opencode PATH`, or authenticate on the target |
 
@@ -341,7 +341,7 @@ Codex login and another provider's file import can be combined:
 ```bash
 basaltw setup agent_vm HOST USER --codex --opencode \
   --agent-auth login --agent-auth-file opencode /run/secrets/opencode.json \
-  --git-access read --git-auth active
+  --git-access read --git-auth-credential agent-1-github
 ```
 
 A file overrides only its provider's default. An explicit Codex login and
@@ -349,17 +349,14 @@ Codex file import together are rejected. Removing Codex from the selected
 tools disables its default login. `--agent-auth none` controls Codex login;
 it does not disable explicitly selected provider files or GitHub credentials.
 
-### Active GitHub credentials
+### Moving off controller logins
 
-`--git-auth active` reads GitHub credentials from the invoking controller user,
-or the original user under `sudo`. Coding-agent active credential copying has
-been removed, including `agent auth set --active` for Codex, Claude, and
-OpenCode; that rotation option is limited to `--tool gh`.
-
-For `gh`, Basaltwater uses the selected `hosts.yml` token. If GitHub CLI stores
-the token in an operating-system keyring, Basaltwater asks the authenticated
-controller-local `gh` command for it. This GitHub-specific flow is independent
-of Codex subscription authorization.
+Remove `--git-auth active` and `agent auth set --active` from older automation.
+Setup and rotation no longer read the controller's active GitHub login or
+keyring. Sign in on the target or supply a dedicated per-VM credential.
+Use `--git-auth none` to clear a saved source. Existing target credentials
+stay in place. After verifying the replacement, revoke superseded tokens at
+GitHub and check other machines that shared them.
 
 ### Specified files
 
@@ -380,12 +377,11 @@ Named workspace credentials support a separate classic or fine-grained token
 per VM. Use `basaltw credentials set vm-1-github --service github --destination vm-1.example` for a hidden prompt, then
 `--git-auth-credential vm-1-github`. Only the name persists on the controller;
 each rerun resolves its token from the selected workspace. `--git-auth-token
-TOKEN` is transient command-line input. Both override GitHub's active-auth
-profile default and use the same private `hosts.yml` payload as token files.
+TOKEN` is transient command-line input. Both use the same private `hosts.yml` payload as token files.
 See [Git access](git-access.md) for examples and token permission guidance.
 
 Do not combine sources for GitHub. GitHub authentication
-must come from exactly one of `--git-auth`, `--git-auth-file`,
+must come from exactly one of `--git-auth-file`,
 `--git-auth-token`, `--git-auth-credential`, `--agent-auth-file gh`, or the
 interactive token prompt.
 
@@ -432,7 +428,7 @@ Use `agent auth set` for every other intentional replacement:
 basaltw agent auth status 192.168.0.41 agent-1 --json
 basaltw agent auth set 192.168.0.41 agent-1 \
   --tool codex --file /run/secrets/agent-1/codex-auth.json
-basaltw agent auth set 192.168.0.41 agent-1 --tool gh --active
+basaltw agent auth set 192.168.0.41 agent-1 --tool gh --file /run/secrets/agent-1/token
 ```
 
 Status reports installation, presence, ownership, permissions, age, and safe
@@ -444,7 +440,7 @@ replacing a credential.
 
 | Tool | Guidance |
 | --- | --- |
-| `gh` | A `hosts.yml` with an embedded token is portable. A keyring-only file is not; use authenticated `gh` on the source controller or a protected token file. |
+| `gh` | A `hosts.yml` with an embedded token is portable. For a keyring-only login, sign in on the target or supply a dedicated token file. |
 | Codex | `auth.json` is file-backed, but ChatGPT OAuth state is renewable per machine. Do not use copies concurrently. Prefer independent login or a dedicated automation credential. |
 | Claude Code | Sign in natively on each target for Claude.ai subscriptions. The file importer remains available for files authorized for transfer under the applicable terms. [Anthropic credential rules](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) |
 | OpenCode | The JSON file can be copied, but use separate provider identities when independent revocation and audit are required. |

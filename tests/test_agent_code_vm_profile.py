@@ -52,7 +52,7 @@ class AgentCodeVMProfileTests(unittest.TestCase):
     def test_profile_survives_remote_argument_roundtrip_and_step_composition(self):
         config = self.profile()
         self.assertEqual(config.selected_agent_tools(), ["codex"])
-        self.assertIsNone(config.git_auth_source)
+        self.assertFalse(config.copy_agent_keys)
         parser = argparse.ArgumentParser()
         add_setup_arguments(parser, for_remote=True)
         args = parser.parse_args(shlex.split(" ".join(config.to_remote_args())))

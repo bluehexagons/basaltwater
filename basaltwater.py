@@ -1543,7 +1543,7 @@ def _patch_preserve_keys(args: argparse.Namespace) -> set[str]:
         and not getattr(args, "git_auth_file", None)
         and not getattr(args, "git_auth_token", None)
     ):
-        preserve_keys.update({"git_auth_source", "disable_git_auth"})
+        preserve_keys.add("disable_git_auth")
     if (
         not getattr(args, "agent_auth_source", None)
         and not getattr(args, "agent_auth_files", None)

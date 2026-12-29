@@ -680,7 +680,6 @@ class TestSetupConfigToDict(unittest.TestCase):
     def test_to_dict_excludes_transient_agent_sources(self):
         config = self._make_config(
             agent_tools=['gh', 'codex'],
-            git_auth_source='active',
             git_auth_file='/tmp/hosts.yml',
             agent_auth_source='active',
             agent_auth_files=[['codex', '/tmp/auth.json']],

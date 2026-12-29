@@ -24,7 +24,7 @@ terminal. Unattended setup reports the required login command. Daily and
 boot maintenance continue to renew the target's own file-backed session.
 Credential pulling is removed; do not share rotating subscription tokens
 between VMs. `auth set` remains for explicit file imports for other tools,
-including `--tool gh --active` or a protected `--file`.
+including `--tool gh --file PATH` for a dedicated token.
 
 Managed GitHub requests use the owning account's available credentials by
 default. Check the target account and workspace before fixing a missing or

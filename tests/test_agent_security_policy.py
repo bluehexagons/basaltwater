@@ -586,7 +586,7 @@ class TestCodexSecurityPolicySteps(unittest.TestCase):
         )
         self.assertLess(
             labels.index("Configuring agent user security"),
-            labels.index("Copying SSH keys to user"),
+            labels.index("Generating SSH key for user"),
         )
 
     def test_policy_runs_before_t3_code_starts(self):

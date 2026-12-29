@@ -23,7 +23,6 @@ from typing import Optional, Callable
 from urllib.parse import urlsplit
 
 from lib.agent.auth import OPENCODE_AUTH_ENVIRONMENT
-from lib.agent.github import environment as github_environment
 from lib.antigravity_auth_sources import (
     ANTIGRAVITY_AUTH_ENVIRONMENT,
     ANTIGRAVITY_AUTH_ENVIRONMENT_PREFIXES,
@@ -970,9 +969,8 @@ def _github_active_host_settings(entry: str) -> str:
     return host_header + "".join(selected)
 
 
-def _require_portable_github_auth(entry: str, diagnostic: str = "") -> None:
-    if (re.search(r"(?m)^\s*(?:refreshable_oauth_token|'refreshable_oauth_token'|\"refreshable_oauth_token\")\s*:", entry)
-            or "as a result of an expected refresh" in diagnostic):
+def _require_portable_github_auth(entry: str) -> None:
+    if re.search(r"(?m)^\s*(?:refreshable_oauth_token|'refreshable_oauth_token'|\"refreshable_oauth_token\")\s*:", entry):
         raise ValueError("This GitHub CLI login uses expiring credentials. Sign in directly on the target VM or seed its own "
                          "token with --git-auth-credential or --git-auth-file.")
 
@@ -982,20 +980,6 @@ def _github_token_entry(token: str, host: str) -> str:
     if not normalized or any(character.isspace() for character in normalized):
         raise ValueError("GitHub token must be a non-empty single-line value")
     return f"{host}:\n    oauth_token: {json.dumps(normalized)}\n    git_protocol: https\n"
-
-
-def _github_entry_with_token(entry: Optional[str], token: str, host: str) -> str:
-    """Add a retrieved token without discarding host identity metadata."""
-    if entry is None:
-        return _github_token_entry(token, host)
-
-    normalized = token.strip()
-    if not normalized or any(character.isspace() for character in normalized):
-        raise ValueError("GitHub token must be a non-empty single-line value")
-    header, *fields = entry.splitlines(keepends=True)
-    indentation = fields[0][:len(fields[0]) - len(fields[0].lstrip())] if fields else "    "
-    token_line = f"{indentation}oauth_token: {json.dumps(normalized)}\n"
-    return header + token_line + "".join(line for line in fields if not line.lstrip().startswith("oauth_token:"))
 
 
 def _github_auth_payload_from_file(source: str, host: str) -> bytes:
@@ -1017,72 +1001,13 @@ def _github_auth_payload_from_file(source: str, host: str) -> bytes:
     return entry.encode("utf-8")
 
 
-def _github_auth_payload_from_active(hosts_path: str, host: str) -> bytes:
-    """Read active GitHub auth, including tokens held by gh's keyring."""
-    hosts_file = Path(hosts_path).expanduser().absolute()
-    original = ""
-    entry: Optional[str] = None
-    if os.path.lexists(hosts_file):
-        original = _github_host_entry_from_validated_path(str(hosts_file), host) or ""
-        if original:
-            entry = _github_active_host_settings(original)
-            if _github_entry_has_token(entry):
-                _require_portable_github_auth(original)
-                return entry.encode("utf-8")
-
-    if os.geteuid() == 0 and os.environ.get("SUDO_USER") not in {None, "", "root"}:
-        _require_portable_github_auth(original)
-        raise ValueError("Read the active GitHub CLI login as the controller user without sudo, or seed the VM with "
-                         "--git-auth-credential or --git-auth-file.")
-    gh_path = shutil.which("gh")
-    if not gh_path:
-        _require_portable_github_auth(original)
-        raise ValueError(
-            "Active GitHub credentials are not available in hosts.yml and gh is "
-            "not installed; use --git-auth-file PATH or --interactive to provide "
-            "a token file"
-        )
-    env = github_environment(hosts_file.parents[2])
-    try:
-        result = subprocess.run(
-            [gh_path, "auth", "token", "--hostname", host],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=20,
-            env=env,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ValueError(
-            "gh could not read the active GitHub token; use --git-auth-file PATH "
-            "or --interactive to provide a token file"
-        ) from exc
-    if result.returncode != 0:
-        _require_portable_github_auth(original)
-        raise ValueError(
-            "gh could not read the active GitHub token; authenticate gh or use "
-            "--git-auth-file PATH"
-        )
-    _require_portable_github_auth("", result.stderr)
-    return _github_entry_with_token(entry, result.stdout, host).encode("utf-8")
-
-
-def _github_host_entry_from_validated_path(hosts_path: str, host: str) -> Optional[str]:
-    source = _credential_source_path(hosts_path, "GitHub CLI hosts file")
-    with open(source, encoding="utf-8") as file_obj:
-        return _github_host_entry_from_lines(file_obj.readlines(), host)
-
-
-def _stage_github_auth(config: SetupConfig, payload_dir: str, local_home: str) -> None:
+def _stage_github_auth(config: SetupConfig, payload_dir: str) -> None:
     if config.git_auth_token:
         payload = _github_token_entry(config.git_auth_token, config.git_host).encode("utf-8")
     elif config.git_auth_file:
         payload = _github_auth_payload_from_file(config.git_auth_file, config.git_host)
     else:
-        payload = _github_auth_payload_from_active(
-            os.path.join(local_home, ".config", "gh", "hosts.yml"),
-            config.git_host,
-        )
+        raise ValueError("GitHub credential staging requires an explicit token or file")
     destination = os.path.join(payload_dir, "secrets", "gh", "hosts.yml")
     _copy_existing_path_value(payload, destination)
     print("  Staged GitHub CLI credentials")
@@ -1299,10 +1224,10 @@ def prepare_agent_payload(config: SetupConfig, payload_dir: str) -> None:
     if config.copy_agent_config:
         _stage_active_agent_config(config, payload_dir, local_home)
 
-    if config.git_auth_source or config.git_auth_file or config.git_auth_token:
+    if config.git_auth_file or config.git_auth_token:
         if config.git_host != "github.com" or "gh" not in config.selected_agent_tools():
             raise ValueError("GitHub auth requires --gh and --git-host github.com")
-        _stage_github_auth(config, payload_dir, local_home)
+        _stage_github_auth(config, payload_dir)
 
     for tool, source in config.agent_auth_files or []:
         if tool == "gh":
@@ -1473,14 +1398,8 @@ def _apply_hosted_proxmox_defaults(
 
     if not config.ssh_key:
         config.ssh_key = resolve_guest_ssh_key(
-            registered_host_key,
-            home=_local_user_home(),
+            home=_local_user_home(), node_key=config.hosted_key,
         )
-        # Keep the saved-host fallback visible to validation when no local
-        # public key can be inspected.  The resulting error identifies the
-        # missing guest identity instead of silently provisioning keyless VMs.
-        if not config.ssh_key and registered_host_key:
-            config.ssh_key = registered_host_key
 
     # A registered host with no key deliberately uses OpenSSH's default
     # identity/configuration. Keep that policy distinct from the guest key,

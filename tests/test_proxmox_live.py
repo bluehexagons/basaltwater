@@ -42,8 +42,8 @@ To run it manually::
 
 The VM address must be reserved for the test and include its prefix length.
 Pin the node in the active workspace first. Set ``PROXMOX_TEST_GUEST_KEY``
-to a separate guest identity with a matching .pub file, or the test uses
-``PROXMOX_TEST_SSH_KEY`` or a default controller identity. Set
+to a separate guest identity with a matching .pub file. Otherwise guest
+selection skips the configured node key among local default identities. Set
 ``PROXMOX_TEST_IMAGE_STORAGE`` to choose the download staging pool.
 
 The test refuses pre-existing guest names and IDs. It cleans up a successfully
@@ -146,7 +146,7 @@ def _vm_config(host: ProxmoxHost, hostname: str, storage: str) -> SetupConfig:
     bridge = _env("PROXMOX_TEST_BRIDGE")
     if bridge is not None:
         validate_network_interface_name(bridge)
-    guest_key = _env("PROXMOX_TEST_GUEST_KEY") or resolve_guest_ssh_key(host.ssh_key)
+    guest_key = _env("PROXMOX_TEST_GUEST_KEY") or resolve_guest_ssh_key(node_key=host.ssh_key)
     if not guest_key or not _resolve_public_key_path(guest_key):
         raise ValueError("PROXMOX_TEST_GUEST_KEY requires a readable private key and .pub file")
     config = SetupConfig(
@@ -430,6 +430,7 @@ class TestLiveProxmoxSafety(unittest.TestCase):
             "PROXMOX_TEST_HOST": self.fixture.host.address,
             "PROXMOX_TEST_IP": "192.0.2.21/24",
             "PROXMOX_TEST_SSH_KEY": str(key),
+            "PROXMOX_TEST_GUEST_KEY": str(key),
         }
 
     def test_vm_fixture_passes_cidr_and_key_to_provisioning(self) -> None:

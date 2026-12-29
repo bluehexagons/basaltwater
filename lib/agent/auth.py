@@ -51,35 +51,22 @@ def _credential_source_path(path: str, label: str) -> str:
     return validate_source_path(path, label)
 
 
-def _active_source_path(tool: str) -> str:
-    from lib.setup_common import _local_user_home
-
-    if tool != "gh":
-        raise ValueError("Active credential copying is supported only for gh; use agent auth login for Codex")
-    return os.path.join(_local_user_home(), ".config", "gh", "hosts.yml")
-
-
 def _read_credential(
     tool: str,
     source: str,
     git_host: str,
     token: Optional[str],
-    *,
-    use_active: bool = False,
 ) -> bytes:
     if tool == "gh":
         if git_host != "github.com":
             raise ValueError("GitHub CLI credentials currently support only github.com")
         from lib.setup_common import (
-            _github_auth_payload_from_active,
             _github_auth_payload_from_file,
             _github_token_entry,
         )
 
         if token is not None:
             return _github_token_entry(token, git_host).encode("utf-8")
-        if use_active:
-            return _github_auth_payload_from_active(source, git_host)
         return _github_auth_payload_from_file(source, git_host)
 
     source_path = _credential_source_path(source, f"{tool} credential file")
@@ -315,29 +302,17 @@ def set_agent_credential(
     tool: str,
     ssh_key: Optional[str],
     source: Optional[str],
-    use_active: bool,
     git_host: str = "github.com",
     token: Optional[str] = None,
 ) -> int:
     if tool not in AGENT_AUTH_TOOLS:
         raise ValueError(f"Unsupported agent auth tool: {tool}")
     git_host = _validate_git_host(git_host)
-    source_count = sum(
-        value is not None
-        for value in (source, "active" if use_active else None, token)
-    )
-    if source_count != 1:
+    if (source is None) == (token is None):
         raise ValueError("choose exactly one credential source")
     if token is not None and tool != "gh":
         raise ValueError("interactive token entry is supported only for gh")
-    selected_source = _active_source_path(tool) if use_active else source
-    payload = _read_credential(
-        tool,
-        selected_source or "",
-        git_host,
-        token,
-        use_active=use_active,
-    )
+    payload = _read_credential(tool, source or "", git_host, token)
     if tool == "codex":
         metadata = inspect_codex_auth_payload(payload)
         if metadata.get("auth_mode") == "chatgpt":
@@ -395,14 +370,11 @@ def get_agent_auth_status(
 
 def run_agent_auth_set(args: Any) -> int:
     source = getattr(args, "agent_auth_file", None)
-    use_active = bool(getattr(args, "agent_auth_active", False))
     token: Optional[str] = None
     if getattr(args, "agent_auth_interactive", False):
-        choices = "active/file/token" if args.agent_auth_tool == "gh" else "file"
+        choices = "file/token" if args.agent_auth_tool == "gh" else "file"
         choice = input(f"Credential source ({choices}): ").strip().lower()
-        if choice == "active" and args.agent_auth_tool == "gh":
-            use_active = True
-        elif choice == "file":
+        if choice == "file":
             source = input("Credential file: ").strip()
         elif choice == "token" and args.agent_auth_tool == "gh":
             token = getpass.getpass("GitHub token (hidden): ").strip()
@@ -414,7 +386,6 @@ def run_agent_auth_set(args: Any) -> int:
         tool=args.agent_auth_tool,
         ssh_key=args.ssh_key,
         source=source,
-        use_active=use_active,
         git_host=args.git_host,
         token=token,
     )

@@ -1336,11 +1336,8 @@ def _add_agent_auth_arguments(parser: argparse.ArgumentParser, *, for_remote: bo
         git_auth_group.add_argument(
             "--git-auth",
             dest="git_auth_source",
-            choices=("active", "none"),
-            help=(
-                "Seed missing active GitHub CLI credentials, or none to "
-                "disable profile defaults"
-            ),
+            choices=("none",),
+            help="Clear any saved GitHub credential selection without changing the target login",
         )
         git_auth_group.add_argument(
             "--git-auth-file",

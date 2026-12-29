@@ -137,9 +137,9 @@ basaltw setup server_web 10.0.0.50 \
 
 Use `--machine unprivileged` to stay on the LXC path.
 
-Provisioned VMs automatically use a matching key from the registered Proxmox
-host or the local `~/.ssh/id_ed25519`, `id_ecdsa`, or `id_rsa` identity. Use
-`--key PATH` when the guest should use a different identity. The matching
+Use `--key PATH` for the guest. Without it, setup tries the local
+`~/.ssh/id_ed25519`, `id_ecdsa`, and `id_rsa` identities, skipping the configured
+node key. The matching
 public key is installed by cloud-init; `--provision-key` controls only SSH
 access to the Proxmox node. The target is the guest IPv4 address: bare IPv4
 uses `/24`, while `IPv4/PREFIX` selects another prefix.

@@ -33,21 +33,19 @@ class GitHubSetupTokenTests(unittest.TestCase):
         with patch("lib.system_utils.get_local_timezone", return_value="UTC"):
             return SetupConfig.from_args(self._args(*options), profile)
 
-    def test_explicit_sources_override_active_profile_default(self) -> None:
+    def test_explicit_sources_select_github_credentials(self) -> None:
         for option, field, value in (
             ("--git-auth-token", "git_auth_token", TOKEN),
             ("--git-auth-credential", "git_auth_credential", "vm-github"),
         ):
             with self.subTest(option=option):
                 config = self._config(option, value, profile="agent_code_vm")
-                self.assertIsNone(config.git_auth_source)
                 self.assertEqual(getattr(config, field), value)
                 self.assertTrue(config.copy_agent_keys)
                 validate_agent_git_settings(config)
 
     def test_cli_rejects_mixed_sources(self) -> None:
         selections = (
-            ["--git-auth", "active"],
             ["--git-auth", "none"],
             ["--git-auth-file", "/unused/token"],
             ["--git-auth-token", TOKEN],
@@ -114,7 +112,6 @@ class GitHubSetupTokenTests(unittest.TestCase):
             saved = config.to_dict()
             replay = SetupConfig.from_dict(config.host, config.system_type, saved)
             self.assertEqual(replay.git_auth_credential, "vm-github")
-            self.assertIsNone(replay.git_auth_source)
             command = " ".join(replay.to_setup_command())
             self.assertIn("--git-auth-credential vm-github", command)
             self.assertNotIn(TOKEN, command + json.dumps(saved))
@@ -211,12 +208,11 @@ class GitHubSetupTokenTests(unittest.TestCase):
                 prepare_runtime_config(config, workspace)
 
     def test_patch_replaces_or_preserves_named_source(self) -> None:
-        for options, name, source, token in (
-            ((), "vm-github", None, None),
-            (("--git-auth-token", TOKEN), None, None, TOKEN),
-            (("--git-auth", "none"), None, None, None),
-            (("--git-auth", "active"), None, "active", None),
-            (("--git-auth-file", "/unused/token"), None, None, None),
+        for options, name, token in (
+            ((), "vm-github", None),
+            (("--git-auth-token", TOKEN), None, TOKEN),
+            (("--git-auth", "none"), None, None),
+            (("--git-auth-file", "/unused/token"), None, None),
         ):
             with self.subTest(options=options):
                 cached = self._config("--git-auth-credential", "vm-github")
@@ -226,18 +222,21 @@ class GitHubSetupTokenTests(unittest.TestCase):
                     cached, new, preserve_keys=_patch_preserve_keys(args)
                 )
                 self.assertEqual(merged.git_auth_credential, name)
-                self.assertEqual(merged.git_auth_source, source)
                 self.assertEqual(merged.git_auth_token, token)
 
     def test_patch_named_source_replaces_saved_active_login(self) -> None:
-        cached = self._config("--git-access", "read", "--git-auth", "active")
+        profile = self._config("--git-access", "read", profile="agent_code_vm")
+        self.assertFalse(profile.copy_agent_keys)
+        saved = dict(profile.to_dict(), git_auth_source="active")
+        cached = SetupConfig.from_dict(profile.host, profile.system_type, saved)
+        self.assertFalse(cached.copy_agent_keys)
+        self.assertNotIn("git_auth_source", cached.to_dict())
         options = ("--git-access", "read", "--git-auth-credential", "vm-github")
         new = self._config(*options)
         merged = merge_setup_configs(
             cached, new, preserve_keys=_patch_preserve_keys(self._args(*options))
         )
         self.assertEqual(merged.git_auth_credential, "vm-github")
-        self.assertIsNone(merged.git_auth_source)
         validate_agent_git_settings(merged)
 
 

@@ -168,9 +168,9 @@ status in T3. Setup sends no model prompt.
 
 ### Credential seeding and config copy
 
-- `--git-auth`, `--git-auth-file`, `--git-auth-token`, and `--git-auth-credential` seed only a missing selected GitHub host entry, preserve target-managed credentials on rerun, and run `gh auth setup-git`. Named workspace references persist on the controller; token values and staged payloads do not enter setup history.
+- `--git-auth-file`, `--git-auth-token`, and `--git-auth-credential` seed only a missing selected GitHub host entry, preserve target-managed credentials on rerun, and run `gh auth setup-git`. Named workspace references persist on the controller; token values and staged payloads do not enter setup history.
 - `--agent-auth login` retains or renews target Codex auth and starts device authorization when needed in a terminal. Unattended setup fails clearly when authorization is required.
-- Explicit `--agent-auth-file TOOL PATH` seeds that provider's missing credentials without requiring the tool on the controller. For OpenCode this only applies before a database exists. Other providers retain their defaults. A Codex file also replaces refresh-required auth when the staged source is unambiguously current. Coding-agent active copying is removed. `--git-auth active` remains GitHub-specific and requires controller `gh` only when its token is keyring-backed.
+- Explicit `--agent-auth-file TOOL PATH` seeds that provider's missing credentials without requiring the tool on the controller. For OpenCode this only applies before a database exists. Other providers retain their defaults. A Codex file also replaces refresh-required auth when the staged source is unambiguously current. No profile imports the active controller login.
 - `--agent-config active` copies selected controller files. Review the
   [provider settings exclusions](../agents/agent-authentication.md#non-secret-agent-configuration)
   before using it. Config copying preserves existing directory permissions,

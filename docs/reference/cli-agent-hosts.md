@@ -87,7 +87,7 @@ For a headless T3 Code VM without selecting a broader profile, use
 service, and native pairing commands. When the HTTPS web panel is configured
 for the coding account, its **T3 Code** card offers browser and app pairing.
 Provider credentials remain opt-in through the normal
-`--git-auth` and `--agent-auth` options.
+`--git-auth-credential` and `--agent-auth` options.
 When setup selects GitHub CLI alongside the T3 web service, it upgrades apt
 packages below T3's supported GitHub CLI version. See
 [server-side Git checks](../agents/t3-providers.md#server-side-git-checks).
@@ -108,7 +108,7 @@ basaltw setup agent_code_vm 10.0.0.11 agentuser \
   --opencode --lan-access
 ```
 
-The profile supplies T3 Code, RDP, read-write Git, active GitHub auth,
+The profile supplies T3 Code, RDP, read-write Git, GitHub CLI,
 and target-owned Codex subscription login when Codex is selected. The example
 uses `--lan-access`, while a narrower deployment can use
 `--access-source` or the service-specific source flags. Setup uses hidden
@@ -167,7 +167,7 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 | `--git-credential HTTPS_ORIGIN USERNAME` | Configure target-user Git and Git LFS authentication for one non-GitHub HTTPS origin using the matching workspace credential; repeatable |
 | `--git-ca-certificate HTTPS_ORIGIN SOURCE` | Trust a local PEM path or retrieve one from an authenticated `ssh://USERNAME@HOST/ABSOLUTE_PATH` source, scoped only to one managed Git HTTPS origin; repeatable |
 | `--no-git-credentials` | Remove all Basaltwater-managed Git HTTPS credentials, helper configuration, and private CA files from the target user |
-| `--git-auth active\|none` | Seed missing active GitHub CLI host credentials, or disable a profile auth default |
+| `--git-auth none` | Clear the saved GitHub credential selection and retain the target login |
 | `--git-auth-file PATH` | Seed a missing selected-host `hosts.yml` entry or one-line GitHub token from a controller-local file |
 | `--git-auth-token TOKEN` | Seed missing GitHub credentials with a classic or fine-grained access token; token is transient and omitted from saved commands |
 | `--git-auth-credential NAME` | Resolve a GitHub token from the named workspace credential; save only the name for controller reruns |
@@ -195,6 +195,5 @@ read-write`; `none` is the public/unauthenticated repository mode.
 Choose one GitHub source. For a separate fine-grained token per VM, enter it
 with `basaltw credentials set vm-1-github --service github --destination vm-1.example`, then pass
 `--git-auth-credential vm-1-github`. The name is a local reference, not a GitHub
-username. Explicit token and credential sources override active-auth profile
-defaults. Prefer a saved credential or protected token file over a token in
+username. All profiles leave controller logins on the controller. Prefer a saved credential or protected token file over a token in
 shell history and process arguments. See [Git access](../agents/git-access.md).

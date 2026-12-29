@@ -987,42 +987,23 @@ def _resolve_public_key_path(ssh_key: Optional[str]) -> Optional[str]:
 
 
 def resolve_guest_ssh_key(
-    *preferred_keys: Optional[str],
-    home: Optional[str] = None,
+    *, home: Optional[str] = None, node_key: Optional[str] = None,
 ) -> Optional[str]:
-    """Find a private key and matching public key for VM cloud-init.
-
-    Hosted VM setup needs the public half of an SSH identity in cloud-init,
-    while the subsequent regular setup uses the private half.  Prefer keys
-    already associated with the Proxmox connection, then follow the standard
-    OpenSSH identity names used by regular setup.
-    """
-    candidates: list[str] = []
-    seen: set[str] = set()
-    for key in preferred_keys:
-        if not key:
-            continue
-        candidate = os.path.abspath(os.path.expanduser(key))
-        if candidate not in seen:
-            candidates.append(candidate)
-            seen.add(candidate)
-
+    """Find a conventional guest identity without implicitly selecting a node key."""
     ssh_dir = os.path.join(os.path.expanduser(home or "~"), ".ssh")
+    node = os.path.expanduser(node_key) if node_key else None
     for identity_name in ("id_ed25519", "id_ecdsa", "id_rsa"):
         candidate = os.path.join(ssh_dir, identity_name)
-        if candidate not in seen:
-            candidates.append(candidate)
-            seen.add(candidate)
-
-    for candidate in candidates:
         try:
             if not os.path.isfile(candidate) or not os.access(candidate, os.R_OK):
+                continue
+            if node and (os.path.realpath(candidate) == os.path.realpath(node)
+                         or os.path.exists(node) and os.path.samefile(candidate, node)):
                 continue
         except OSError:
             continue
         if _resolve_public_key_path(candidate):
             return candidate
-
     return None
 
 

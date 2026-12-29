@@ -254,7 +254,7 @@ class TestAgentPayloadPreparation(unittest.TestCase):
                 system_type='server_dev',
                 install_gh=True,
                 git_access='read-write',
-                git_auth_source='active',
+                git_auth_file=os.path.join(gh_config_dir, 'hosts.yml'),
                 copy_agent_keys=True,
             )
             responses = [
@@ -351,7 +351,7 @@ class TestAgentPayloadPreparation(unittest.TestCase):
                 install_codex=True,
                 install_claude=True,
                 install_opencode=True,
-                git_auth_source='active',
+                git_auth_file=os.path.join(gh_config_dir, 'hosts.yml'),
                 agent_auth_files=[
                     ['codex', os.path.join(codex_dir, 'auth.json')],
                     ['claude', os.path.join(claude_dir, '.credentials.json')],

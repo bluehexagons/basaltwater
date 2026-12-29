@@ -319,7 +319,7 @@ class TestValidateAgentGitSettings(unittest.TestCase):
     def test_github_credentials_require_git_access_policy(self):
         with self.assertRaisesRegex(ValueError, "require --git-access"):
             validate_agent_git_settings(
-                self._make_config(git_auth_source="active")
+                self._make_config(git_auth_credential="sample")
             )
 
     def test_github_credentials_require_gh(self):
@@ -328,7 +328,7 @@ class TestValidateAgentGitSettings(unittest.TestCase):
                 self._make_config(
                     agent_tools=["codex"],
                     git_access="read",
-                    git_auth_source="active",
+                    git_auth_credential="sample",
                 )
             )
 
@@ -338,7 +338,7 @@ class TestValidateAgentGitSettings(unittest.TestCase):
                 self._make_config(
                     git_access="read",
                     git_host="gitlab.com",
-                    git_auth_source="active",
+                    git_auth_credential="sample",
                 )
             )
 

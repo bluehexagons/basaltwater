@@ -269,12 +269,10 @@ def run_interactive_setup(args: Any, system_type: str) -> None:
     ):
         auth_choice = _prompt_choice(
             "GitHub credential source",
-            ("none", "active", "file", "token"),
+            ("none", "file", "token"),
             "none",
         )
-        if auth_choice == "active":
-            args.git_auth_source = "active"
-        elif auth_choice == "file":
+        if auth_choice == "file":
             args.git_auth_file = _prompt("GitHub hosts.yml or token file")
         elif auth_choice == "token":
             args.git_auth_token = getpass.getpass("GitHub token (hidden): ").strip()

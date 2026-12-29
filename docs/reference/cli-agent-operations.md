@@ -289,10 +289,8 @@ python3 basaltwater.py agent auth login 10.0.0.10 agent --method api-key
 ```
 
 `auth set` accepts a controller-local file or interactive source selection.
-Only `--tool gh` accepts `--active`; it can retrieve a keyring-backed
-token through the controller's `gh auth token`. Codex, Claude Code, and
-OpenCode active credential copying has been removed. GitHub
-input is filtered to `github.com` and is installed with an atomic mode-`0600`
+For GitHub, enter a token at the hidden prompt or select a protected file.
+Rotation never reads the controller login or keyring. GitHub input is filtered to `github.com` and is installed with an atomic mode-`0600`
 replacement. Status reports installation, credential file metadata, safe Codex
 refresh and cached-token dates, the GitHub authentication check, and the names
 of selected Claude environment overrides. Pass `--tool antigravity` to inspect

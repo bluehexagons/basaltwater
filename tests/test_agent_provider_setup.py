@@ -135,13 +135,13 @@ class ProviderSetupTests(unittest.TestCase):
             self.assertTrue(overrides.keys().isdisjoint(stream.call_args.kwargs["env"]))
             self.assertTrue(all(os.environ[k] == v for k, v in overrides.items()))
 
-    def test_active_github_host_token_does_not_bypass_expiry_check(self) -> None:
+    def test_explicit_github_host_token_does_not_bypass_expiry_check(self) -> None:
         hosts = self.home / "hosts.yml"
         hosts.write_text("github.com:\n    user: example\n    oauth_token: private-fixture\n"
                          "    users:\n        example:\n            refreshable_oauth_token: private-fixture\n")
         hosts.chmod(0o600)
         with self.assertRaisesRegex(ValueError, "expiring credentials") as error:
-            setup_common._github_auth_payload_from_active(str(hosts), "github.com")
+            setup_common._github_auth_payload_from_file(str(hosts), "github.com")
         self.assertNotIn("private-fixture", str(error.exception))
 
     def test_codex_install_checks_real_binary_even_with_shell_function(self) -> None:

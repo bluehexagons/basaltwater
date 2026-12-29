@@ -223,7 +223,7 @@ class DiagnosticRedactionTests(unittest.TestCase):
         with patch.object(agent_auth, "_run_remote_script", return_value=failed), redirect_stdout(output):
             self.assertEqual(agent_auth.set_agent_credential(
                 host="vm.example", username="operator", tool="gh", ssh_key=None,
-                source=None, use_active=False, token=secret,
+                source=None, token=secret,
             ), 1)
             with self.assertRaisesRegex(RuntimeError, "exit code 1") as raised:
                 agent_auth.get_agent_auth_status(
