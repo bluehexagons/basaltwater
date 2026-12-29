@@ -61,18 +61,24 @@ distro cleanup or update tools. AUR build caches, including Shelly's, stay intac
 
 - **Package downloads:** retain the newest two complete cached versions per
   package and architecture, the currently installed version, and any archive
-  accessed or modified within 14 days. Only recognized, root-owned regular
+  downloaded, accessed or modified within 14 days. The download date is when
+  the file arrived in this cache, not the build date pacman copies from the
+  mirror. Only recognized, root-owned regular
   archives and their signatures directly in `/var/cache/pacman/pkg` are
   eligible. Setup previews without sudo, then rechecks candidates before removal.
-  Package transaction locks defer cleanup. Private download directories,
-  partial downloads, symlinks, custom cache locations, and AUR build trees are
+  Package transaction locks defer cleanup. Partial downloads beside the
+  archives, symlinks, custom cache locations, and AUR build trees are
   preserved. Partial files do not count toward retention. Multiple archive
   formats of the same package version count as one version. Packages are never
   uninstalled, including orphaned packages.
+- **Interrupted downloads:** remove a `download-XXXXXX` directory that an
+  interrupted pacman transaction left in the cache once it and all of its files
+  have been idle for the same period. Directories containing anything other
+  than regular files are preserved.
 - **Low-space package recovery:** when `/var/cache/pacman/pkg` has less than
   2 GiB available or fewer than 10,000 free inodes, the early pass retains one
-  complete cached version per package and architecture, any archive accessed
-  or modified within seven days, and every currently installed version. It uses
+  complete cached version per package and architecture, any archive downloaded,
+  accessed or modified within seven days, and every currently installed version. It uses
   the same path, ownership, transaction-lock and identity checks and stops
   selecting archives when capacity recovers. Already selected signatures
   finish with their archives.
@@ -148,8 +154,8 @@ sudo /usr/bin/bash scripts/cachyos-cleanup/install.sh --compact-packages
 Compact cleanup keeps the newest complete download per package and
 architecture. It keeps two for the boot, kernel, firmware and graphics
 families listed in `_ROLLBACK_PACKAGE`. It also preserves installed versions,
-the 14-day access and modification window, partial downloads and linked
-files. For an immediate package-only pass after installation, run
+the 14-day window, partial downloads and linked files, and removes the same
+interrupted downloads. For an immediate package-only pass after installation, run
 `sudo /usr/bin/python3 -I /usr/local/lib/basaltwater-cachyos-cleanup/common/cachyos_cleanup.py --compact --apply --json`.
 
 To stop future runs for this account, use

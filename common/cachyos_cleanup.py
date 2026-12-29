@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import stat
 import subprocess
@@ -45,6 +46,9 @@ _INVENTORY_LIMIT = 1024 * 1024
 _ARCHIVE = re.compile(r"([A-Za-z0-9@_+.:-]+)\.pkg\.tar(?:\.(?:zst|xz|gz|bz2|lrz|lzo|lz4|lz|Z))?")
 _ARCHIVE_VERSION = re.compile(r"(?:[0-9]+:)?[A-Za-z0-9@_+.]+")
 _ENVIRONMENT = {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}
+# Pacman downloads into a private directory owned by DownloadUser, then moves
+# finished files into the cache. An interrupted transaction leaves it behind.
+_DOWNLOAD_DIRECTORY = re.compile(r"download-[A-Za-z0-9]{6}")
 
 
 @dataclass(frozen=True)
@@ -72,6 +76,16 @@ def _cache_available() -> bool:
         if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != 0 or metadata.st_mode & 0o022:
             raise RuntimeError("Pacman cache cleanup requires a root-owned directory without group/other write access")
     return True
+
+
+def _last_used(info: os.stat_result) -> float:
+    """Date an archive by its arrival here, not by its age on the mirror.
+
+    Pacman sets both atime and mtime to the server's Last-Modified time, and
+    noatime mounts (CachyOS's default) never advance atime afterwards. Only
+    ctime records when the finished download was moved into this cache.
+    """
+    return max(info.st_atime, info.st_mtime, info.st_ctime)
 
 
 def _package_transaction_active() -> bool:
@@ -136,6 +150,95 @@ def _surplus_archives(keep: int, *, compact: bool = False) -> list[PackageArchiv
     return surplus
 
 
+def _eligible_archives(surplus: list[PackageArchive], cutoff: float) -> dict[Path, Archive]:
+    """Select idle surplus archives and signatures, keeping installed versions."""
+    if not surplus:
+        return {}
+    try:
+        query = run_captured(["/usr/bin/pacman", "-Q"], env=_ENVIRONMENT, timeout=30, max_bytes=_INVENTORY_LIMIT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("Installed package inventory failed or exceeded its limits; no archives were removed") from exc
+    if query.returncode or strip_pacman_sync_db_stderr(query.stderr or "") or not (query.stdout or "").strip():
+        raise RuntimeError("Cannot inspect installed package versions; no archives were removed")
+    installed = {}
+    for line in (query.stdout or "").splitlines():
+        fields = line.split()
+        if len(fields) != 2 or fields[0] in installed:
+            raise RuntimeError("Unrecognized pacman package inventory; no archives were removed")
+        installed[validate_arch_package_name(fields[0])] = fields[1]
+    eligible: dict[Path, Archive] = {}
+    for archive in surplus:
+        version = installed.get(archive.package, "")
+        if (version.removeprefix("0:") == archive.version.removeprefix("0:")
+                or (":" not in archive.version and version.split(":", 1)[-1] == archive.version)):
+            continue  # Retain the installed version even after a downgrade.
+        if _last_used(archive.info) >= cutoff:
+            continue
+        eligible[archive.path] = archive
+        signature = archive.path.with_suffix(archive.path.suffix + ".sig")
+        try:
+            info = signature.lstat()
+        except FileNotFoundError:
+            continue
+        if (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+                and _last_used(info) < cutoff):
+            eligible[signature] = Archive(signature, info)
+    return eligible
+
+
+def _download_owners() -> set[int]:
+    owners = {0}
+    try:
+        owners.add(pwd.getpwnam("alpm").pw_uid)
+    except KeyError:
+        pass
+    return owners
+
+
+def _interrupted_downloads(cutoff: float) -> list[Archive]:
+    """Find private download directories left by an interrupted transaction."""
+    owners = _download_owners()
+    stale = []
+    for path in PACKAGE_CACHE.iterdir():
+        if not _DOWNLOAD_DIRECTORY.fullmatch(path.name):
+            continue
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISDIR(info.st_mode) and info.st_uid in owners and _last_used(info) < cutoff:
+            stale.append(Archive(path, info))
+    return stale
+
+
+def _remove_interrupted_download(directory: Archive, cutoff: float) -> int | None:
+    """Remove one flat, idle download directory. Return its size, or None if kept."""
+    try:
+        descriptor = os.open(directory.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(descriptor)
+        if (info.st_dev, info.st_ino) != (directory.info.st_dev, directory.info.st_ino):
+            return None
+        names = os.listdir(descriptor)
+        size = 0
+        for name in names:
+            entry = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+            # A download directory holds only partial and finished files.
+            if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1 or _last_used(entry) >= cutoff:
+                return None
+            size += entry.st_size
+        for name in names:
+            os.unlink(name, dir_fd=descriptor)
+        directory.path.rmdir()
+        return size
+    except OSError:
+        return None  # Changed during inspection; a later run can retry.
+    finally:
+        os.close(descriptor)
+
+
 def prune_package_cache(
     *, dry_run: bool, pressure: bool = False, compact: bool = False, summary: dict[str, object] | None = None,
 ) -> int:
@@ -179,44 +282,16 @@ def prune_package_cache(
         return 0
     keep = PRESSURE_KEEP_VERSIONS if pressure else KEEP_VERSIONS
     age = PRESSURE_MIN_AGE_DAYS if pressure else MIN_AGE_DAYS
-    surplus = _surplus_archives(keep, compact=compact)
-    if not surplus:
+    cutoff = time.time() - age * 86400
+    interrupted = _interrupted_downloads(cutoff)
+    eligible = _eligible_archives(_surplus_archives(keep, compact=compact), cutoff)
+    if not eligible and not interrupted:
         report("  Pacman cache: no old surplus downloads to prune")
         if summary is not None:
             free, low = capacity()
             summary.update(reclaimed_bytes=0, archive_count=0, free_bytes=free, disk_pressure=low or False,
                            warnings=[])
         return 0
-    try:
-        query = run_captured(["/usr/bin/pacman", "-Q"], env=_ENVIRONMENT, timeout=30, max_bytes=_INVENTORY_LIMIT)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError("Installed package inventory failed or exceeded its limits; no archives were removed") from exc
-    if query.returncode or strip_pacman_sync_db_stderr(query.stderr or "") or not (query.stdout or "").strip():
-        raise RuntimeError("Cannot inspect installed package versions; no archives were removed")
-    installed = {}
-    for line in (query.stdout or "").splitlines():
-        fields = line.split()
-        if len(fields) != 2 or fields[0] in installed:
-            raise RuntimeError("Unrecognized pacman package inventory; no archives were removed")
-        installed[validate_arch_package_name(fields[0])] = fields[1]
-    cutoff = time.time() - age * 86400
-    eligible: dict[Path, Archive] = {}
-    for archive in surplus:
-        version = installed.get(archive.package, "")
-        if (version.removeprefix("0:") == archive.version.removeprefix("0:")
-                or (":" not in archive.version and version.split(":", 1)[-1] == archive.version)):
-            continue  # Retain the installed version even after a downgrade.
-        if max(archive.info.st_atime, archive.info.st_mtime) >= cutoff:
-            continue
-        eligible[archive.path] = archive
-        signature = archive.path.with_suffix(archive.path.suffix + ".sig")
-        try:
-            info = signature.lstat()
-        except FileNotFoundError:
-            continue
-        if (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
-                and max(info.st_atime, info.st_mtime) < cutoff):
-            eligible[signature] = Archive(signature, info)
     removed = 0
     removed_bytes = 0
     removed_archives: set[Path] = set()
@@ -237,26 +312,40 @@ def prune_package_cache(
         except FileNotFoundError:
             continue
         if (not stat.S_ISREG(current.st_mode) or current.st_uid != 0 or current.st_nlink != 1
-                or (current.st_dev, current.st_ino, current.st_atime_ns, current.st_mtime_ns)
-                != (archive.info.st_dev, archive.info.st_ino, archive.info.st_atime_ns, archive.info.st_mtime_ns)):
+                or (current.st_dev, current.st_ino, current.st_atime_ns, current.st_mtime_ns, current.st_ctime_ns)
+                != (archive.info.st_dev, archive.info.st_ino, archive.info.st_atime_ns, archive.info.st_mtime_ns,
+                    archive.info.st_ctime_ns)):
             continue
         archive.path.unlink()
         removed_archives.add(archive.path)
         removed += 1
         removed_bytes += current.st_size
+    abandoned = 0
+    abandoned_bytes = 0
+    for directory in [] if dry_run else interrupted:
+        if not _cache_available() or _package_transaction_active():
+            break
+        reclaimed = _remove_interrupted_download(directory, cutoff)
+        if reclaimed is not None:
+            abandoned += 1
+            abandoned_bytes += reclaimed
     count = len(eligible) if dry_run else removed
     size = sum(archive.info.st_size for archive in eligible.values()) if dry_run else removed_bytes
     versions = "one version, two for boot, kernel and graphics packages" if compact else f"{keep} versions"
     report(f"  Pacman cache: {'would remove' if dry_run else 'removed'} {count} old archive/signature files "
            f"({size:,} bytes), keeping {versions} and {age} days (plus installed versions)")
+    if interrupted:
+        # Pacman keeps these directories private, so only root can size them.
+        report(f"  Interrupted pacman downloads: would check {len(interrupted)} idle directories" if dry_run else
+               f"  Interrupted pacman downloads: removed {abandoned} idle directories ({abandoned_bytes:,} bytes)")
     if summary is not None:
         free, low = capacity()
         archive_count = sum(not archive.path.name.endswith(".sig") for archive in eligible.values()) if dry_run else sum(
             not path.name.endswith(".sig") for path in removed_archives
         )
-        summary.update(reclaimed_bytes=size, archive_count=archive_count, free_bytes=free,
+        summary.update(reclaimed_bytes=size + abandoned_bytes, archive_count=archive_count, free_bytes=free,
                        disk_pressure=low or False, warnings=[])
-    return count
+    return count + (len(interrupted) if dry_run else abandoned)
 
 
 def cleanup_cachyos_packages(config: SetupConfig) -> None:

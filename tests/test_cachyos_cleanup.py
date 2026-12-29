@@ -38,12 +38,16 @@ class PackageCleanupTests(unittest.TestCase):
         stack.enter_context(patch.object(cleanup, "is_dry_run", return_value=False))
         self.run = stack.enter_context(patch.object(cleanup, "run", return_value=SimpleNamespace(returncode=0)))
         self.capture = stack.enter_context(patch.object(cleanup, "run_captured", side_effect=self.command))
+        # Tests cannot set ctime, so it follows mtime unless a download time is given.
+        self.downloaded: dict[Path, float] = {}
         actual_lstat = Path.lstat
 
         def root_owned(path):
             info = actual_lstat(path)
+            changed = self.downloaded.get(path, info.st_mtime)
             # Simulate pacman's root-owned archives without chown or sudo.
-            return SimpleNamespace(**{key: 0 if key == "st_uid" else getattr(info, key)
+            return SimpleNamespace(st_ctime=changed, st_ctime_ns=int(changed * 10**9),
+                                   **{key: 0 if key == "st_uid" else getattr(info, key)
                                       for key in ("st_uid", "st_mode", "st_nlink", "st_dev", "st_ino", "st_size",
                                                   "st_atime", "st_mtime", "st_atime_ns", "st_mtime_ns")})
 
@@ -86,6 +90,64 @@ class PackageCleanupTests(unittest.TestCase):
         sorter = self.capture.call_args_list[0]
         self.assertEqual(sorter.args[0], [cleanup.PACSORT, "--files", "--reverse", "--null"])
         self.assertNotIn(partial.name.encode(), sorter.kwargs["input_data"])
+
+    def test_age_counts_from_the_local_download_not_the_mirror_timestamp(self):
+        # Pacman copies the server's Last-Modified time to both atime and mtime.
+        recent = self.archive("example-1.0-1-x86_64.pkg.tar.zst", age=200)
+        old = self.archive("older-1.0-1-x86_64.pkg.tar.zst", age=200)
+        signature = self.archive(old.name + ".sig", age=200)
+        self.downloaded = {recent: time.time() - 2 * 86400, old: time.time() - 20 * 86400,
+                           signature: time.time() - 2 * 86400}
+        self.assertEqual(cleanup.prune_package_cache(dry_run=False), 1)
+        self.assertTrue(recent.exists())
+        self.assertFalse(old.exists())
+        self.assertTrue(signature.exists())
+
+    def interrupted(self, name="download-a1B2c3", *, age=40):
+        directory = self.cache / name
+        directory.mkdir()
+        (directory / "example-1.0-1-x86_64.pkg.tar.zst.part").write_text("partial")
+        timestamp = time.time() - age * 86400
+        for path in (*directory.iterdir(), directory):
+            os.utime(path, (timestamp, timestamp))
+        return directory
+
+    @patch.object(cleanup, "_last_used", lambda info: info.st_mtime)
+    def test_removes_only_idle_flat_interrupted_download_directories(self):
+        old = self.interrupted()
+        recent = self.interrupted("download-Recent", age=2)
+        unrelated = self.interrupted("download-notes-personal")
+        active = self.interrupted("download-Active")
+        nested = self.interrupted("download-Nested")
+        (nested / "directory").mkdir()
+        linked = self.interrupted("download-Linked")
+        (linked / "link").symlink_to(unrelated)
+        timestamp = time.time() - 40 * 86400
+        os.utime(active / "example-1.0-1-x86_64.pkg.tar.zst.part")
+        for directory in (nested, linked, active):
+            os.utime(directory, (timestamp, timestamp))
+        alias = self.cache / "download-Alias1"
+        alias.symlink_to(unrelated)
+        kept = (recent, unrelated, active, nested, linked)
+        before = {path: sorted(entry.name for entry in path.iterdir()) for path in kept}
+        self.assertEqual(cleanup.prune_package_cache(dry_run=True), 4)
+        self.assertTrue(old.exists())
+        summary = {}
+        self.assertEqual(cleanup.prune_package_cache(dry_run=False, summary=summary), 1)
+        self.assertFalse(old.exists())
+        self.assertEqual({path: sorted(entry.name for entry in path.iterdir()) for path in kept}, before)
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual((summary["archive_count"], summary["reclaimed_bytes"]), (0, len("partial")))
+
+    @patch.object(cleanup, "_last_used", lambda info: info.st_mtime)
+    def test_interrupted_downloads_wait_for_a_new_transaction_and_keep_foreign_directories(self):
+        directory = self.interrupted()
+        with patch.object(cleanup, "_package_transaction_active", side_effect=[False, True]):
+            self.assertEqual(cleanup.prune_package_cache(dry_run=False), 0)
+        self.assertTrue(directory.exists())
+        with patch.object(cleanup, "_download_owners", return_value={12345}):
+            self.assertEqual(cleanup.prune_package_cache(dry_run=False), 0)
+        self.assertTrue(directory.exists())
 
     def test_summary_counts_archives_bytes_remaining_space_and_pressure(self):
         old = self.archive("example-1.0-1-x86_64.pkg.tar.zst", age=15)
