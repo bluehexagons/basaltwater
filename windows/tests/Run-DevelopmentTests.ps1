@@ -13,9 +13,6 @@ $temporary = Join-Path ([IO.Path]::GetTempPath()) ('basaltwater-development-test
 $savedLocal = $env:LOCALAPPDATA; $savedFnm = $env:FNM_DIR; $savedProvider = $env:BASALTWATER_PROVIDER_FIXTURE
 New-Item -ItemType Directory -Path $temporary | Out-Null
 try {
-    & (Join-Path $PSScriptRoot 'Run-DevelopmentStateTests.ps1')
-    & (Join-Path $PSScriptRoot 'Run-DevelopmentSessionTests.ps1')
-    & (Join-Path $PSScriptRoot 'Run-DiagnosticsTests.ps1')
     $env:LOCALAPPDATA = Join-Path $temporary 'profile'
     $env:FNM_DIR = Join-Path $temporary 'fnm'
     $env:BASALTWATER_PROVIDER_FIXTURE = 'provider shell value'
@@ -334,11 +331,6 @@ try {
             $drain = [Basaltwater.DevelopmentStreams]::Drain($inputStream, $bounded, 1024).GetAwaiter().GetResult()
             Assert-True ([IO.File]::ReadAllText($bounded) -ceq $payload -and -not $drain.Truncated) 'Uncapped stream content changed'
         } finally { $inputStream.Dispose() }
-    }
-    foreach ($file in @('Development.Common.ps1','Development.Process.ps1','Invoke-DevelopmentTask.ps1')) {
-        $tokens = $null; $errors = $null
-        $null = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot ('..\' + $file)), [ref]$tokens, [ref]$errors)
-        Assert-True ($errors.Count -eq 0) "PowerShell parse failed: $file $errors"
     }
     Write-Host 'Development task offline contracts passed (Scheduler/system calls mocked; no live installation).'
 } finally {

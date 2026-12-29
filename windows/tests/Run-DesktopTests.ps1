@@ -41,9 +41,6 @@ function Window-Action([string]$Generation, [string]$Identity = '42:birth:class:
 }
 New-NativeDesktopPrivateDirectory $temporary
 try {
-    & (Join-Path $PSScriptRoot 'Run-ObservationTests.ps1')
-    & (Join-Path $PSScriptRoot 'Run-WarmWorkerTests.ps1')
-    & (Join-Path $PSScriptRoot 'Run-EnvironmentTests.ps1')
     & {
         # Identity comes from the token's AuthenticationId, never group-list
         # heuristics. A new boot must invalidate stale observation identities.
@@ -76,9 +73,6 @@ try {
         try { $null=$captureCheck.Invoke($null,@($changed,$rectangle)) } catch { $caught=$_ }
         Assert-True ($null -ne $caught -and $caught.Exception.Message -match 'rectangle changed') "Capture accepted changed $field"
     }
-    & (Join-Path $PSScriptRoot 'Run-InputTransportTests.ps1')
-    & (Join-Path $PSScriptRoot 'Run-HeldInputTests.ps1')
-    & (Join-Path $PSScriptRoot 'Run-InputBacklogTests.ps1')
     # Pure event construction with a synthetic keyboard map. No user32 calls.
     $builder = [Basaltwater.Desktop.Native].GetMethod('KeyInputs', [Reflection.BindingFlags]'Static,NonPublic')
     $map = [Func[uint16,uint32]]{ param($vk)

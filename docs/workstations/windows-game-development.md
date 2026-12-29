@@ -253,7 +253,7 @@ project-owned commands and engine-launcher boundaries.
 
 ## Validate Basaltwater changes
 
-The existing native workstation test entry point includes compiler discovery,
+The native game development suites cover compiler discovery,
 workload arguments, missing tools, failure propagation, cache path validation,
 plan behavior, disk floors and saved selection recovery with mocked host calls:
 
@@ -261,7 +261,7 @@ Use an installed Python on PATH for the native argv fixture, which verifies
 PowerShell 5.1 quoting without invoking a package installer.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/Run-AgentWorkstationTests.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/Run-NativeTests.ps1 -Suite GameDevelopment,AgentWorkstation
 ```
 
 Real downloads, UAC, reboot recovery, a game build, GPU behavior and packaging

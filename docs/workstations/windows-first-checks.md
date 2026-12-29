@@ -172,7 +172,8 @@ Windows qualification can run entirely on the workstation.
 Run the offline native setup tests without changing this account's tools:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\tests\Run-AgentWorkstationTests.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\tests\Run-NativeTests.ps1 `
+    -Suite AgentWorkstation,T3Completion,WindowsRestart,Sunshine
 ```
 
 These tests use mocked package/provider commands, desktop completion, reboot
@@ -185,9 +186,8 @@ stale request rejection and dispatch failures. No live reboot was performed.
 The desktop warning is compiled, while countdown decisions are mocked; offline
 tests do not qualify live dialog interaction, locking or display scaling.
 Sunshine tests mock package and service operations; they do not install it.
-The [manual Windows workflow](../../.github/workflows/windows-manual.yml) also
-runs them with the existing native/WSL bootstrap tests and Python output-capture
-checks. A real plan on an existing Windows 11 machine verifies discovery, not
+The [manual Windows workflow](../../.github/workflows/windows-manual.yml) runs
+them with every other native suite. A real plan on an existing Windows 11 machine verifies discovery, not
 installation on a fresh PC.
 Fresh WinGet repair, UAC, package downloads, reboot recovery, provider login,
 Task Scheduler independence when refreshing inside T3, graceful desktop relaunch,
@@ -198,7 +198,9 @@ The complete native suite requires Python 3.11+ on PATH and stable PowerShell 7.
 It also runs directly on a workstation, using the local temporary directory when
 GitHub Actions' `RUNNER_TEMP` is absent. Disposable process fixtures verify native
 descendant cleanup after failure, timeout, cancellation, early parent exit and
-guardian termination; Scheduler, notifications and sleep requests remain mocked:
+guardian termination; Scheduler, notifications and sleep requests remain mocked.
+Suites run in parallel on larger hosts, and every failure is reported. Failed
+runs keep their logs in the printed directory. Pass `-Jobs 1` to run one at a time:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\tests\Run-NativeTests.ps1

@@ -214,7 +214,6 @@ try {
             Assert-Held ($caught.Exception.Message -match 'Held-input lease') 'Setup/reboot admission ignored an unsettled keyboard lease'
         } finally {$env:LOCALAPPDATA=$savedLocal}
     }
-    & (Join-Path $PSScriptRoot 'Run-HeldControlTests.ps1')
     Write-Host 'Held-input offline ownership and cleanup contracts passed (no live input).'
 } finally {
     $resolved=[IO.Path]::GetFullPath($temporary)

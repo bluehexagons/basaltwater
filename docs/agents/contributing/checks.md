@@ -68,8 +68,15 @@ Branch CI does not run the Windows tests. After you change `install.ps1`,
 gh workflow run windows-manual.yml --ref main -f suite=native
 ```
 
-- The suite stops at its first failure, which can hide later ones. Fix it and
-  run the workflow again, even if your change did not cause it.
+- On Windows 11, run the same suites before you push. The default runs up to six
+  at once, or one at a time on a small host. `-Suite` accepts names and wildcards:
+
+  ```powershell
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\tests\Run-NativeTests.ps1 -Suite Cli,Development*
+  ```
+
+- Each suite runs in its own process, and one failure does not stop the others.
+  Add a suite by creating `windows/tests/Run-NAMETests.ps1`.
 - The runner uses Windows PowerShell 5.1 and an earlier Python than branch CI.
   Calls that need Python 3.13 fail there and on Debian 12.
 - PowerShell 7 on Linux can parse the scripts and run some fixtures. Some 5.1

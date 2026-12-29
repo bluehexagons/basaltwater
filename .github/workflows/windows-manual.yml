@@ -33,26 +33,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test native workstation health checks
-        shell: powershell
-        run: .\windows\tests\Run-WorkstationHealthTests.ps1
-
-      - name: Test desktop observation and input receipts
-        shell: powershell
-        run: .\windows\tests\Run-ObservationTests.ps1
-
-      - name: Test Windows CLI result and refresh handoffs
-        shell: powershell
-        run: .\windows\tests\Run-CliTests.ps1
-
-      - name: Test managed documentation search and PR observation
-        run: python -B -m unittest tests.test_agent_skill_search tests.test_agent_pr_watch
-
-      - name: Test search on a catalog delivered by native setup
-        shell: powershell
-        run: .\windows\tests\Run-SkillInventoryTests.ps1
-
-      - name: Test Windows PowerShell setup and native jobs
+      - name: Run every native suite and report all failures
         shell: powershell
         run: .\windows\tests\Run-NativeTests.ps1
 

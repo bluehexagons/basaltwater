@@ -144,7 +144,7 @@ Target stops use `foreground-changed`, `identity-changed`, `target-unavailable`,
 Scheduler retirement must succeed before `cleanup_confirmed` becomes true.
 No captures, raw physical-input log or application assertions are inferred.
 
-Run `windows/tests/Run-HeldInputTests.ps1` in Windows PowerShell 5.1 for offline
+Run `windows/tests/Run-NativeTests.ps1 -Suite Held*` for offline
 ownership/transport coverage; it replaces all input calls and uses temporary
 state. Real SDL qualification must separately prove down/up delivery, held state
 across multiple ticks, explicit repeat, focus-loss cancellation and release after

@@ -20,33 +20,6 @@ $savedTemp = $env:TEMP
 $savedTmp = $env:TMP
 New-Item -ItemType Directory -Path $temporary | Out-Null
 try {
-    foreach ($file in @('install.ps1', 'windows\Bootstrap.Common.ps1', 'windows\AgentWorkstation.Common.ps1', 'windows\SetupOutput.Common.ps1',
-                        'windows\GameDevelopment.Common.ps1', 'windows\tests\Run-InstallerEntryTests.ps1',
-                        'windows\DevelopmentStorage.Common.ps1', 'windows\Invoke-Basaltw.ps1',
-                        'windows\Cli.Common.ps1', 'windows\Godot.Common.ps1', 'windows\tests\Run-CliTests.ps1',
-                        'windows\Enter-GameDevShell.ps1', 'windows\tests\Run-GameDevelopmentTests.ps1',
-                        'windows\tests\Run-AgentWorkstationTests.ps1', 'windows\T3Completion.Common.ps1',
-                        'windows\Complete-T3Desktop.ps1', 'windows\Start-T3Desktop.ps1',
-                        'windows\WindowsRestart.Common.ps1', 'windows\Restart-WindowsSetup.ps1',
-                        'windows\PowerShell.Common.ps1', 'windows\ShellIntegration.Common.ps1',
-                        'windows\Enter-DevelopmentShell.ps1',
-                        'windows\tests\Run-WindowsRestartTests.ps1',
-                        'windows\Sunshine.Common.ps1',
-                        'windows\tests\Run-SunshineTests.ps1', 'windows\tests\Run-T3CompletionTests.ps1')) {
-        $tokens = $null; $errors = $null
-        [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repo $file), [ref]$tokens, [ref]$errors) | Out-Null
-        Assert-True ($errors.Count -eq 0) "PowerShell syntax errors in $file`: $errors"
-    }
-    # These fixtures import helpers, compile native types and replace process
-    # environment. A child script scope does not isolate environment or loaded
-    # assemblies. Keep each fixture in its own Windows PowerShell process.
-    $testShell=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    foreach($suite in @('GameDevelopment','Cli','NativeCli','WorkstationHealth',
-        'T3Completion','WindowsRestart','Sunshine','InstallerEntry','PowerShell',
-        'ShellIntegration','Refresh','Desktop','Development','SkillInventory','WingetDownloadCache')){
-        & $testShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot ('Run-'+$suite+'Tests.ps1'))
-        if($LASTEXITCODE -ne 0){throw "Native $suite fixture failed"}
-    }
     $env:TEMP = Join-Path $temporary 'temp'
     $env:TMP = $env:TEMP
     New-Item -ItemType Directory -Path $env:TEMP | Out-Null
