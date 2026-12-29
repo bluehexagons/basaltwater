@@ -10,6 +10,7 @@ import stat
 
 from common.service_tools.web_panel_templates import render_heading
 from lib.validation import validate_filesystem_path
+from lib.vm_storage import PLACED_ROOT
 
 MOUNTINFO = "/proc/1/mountinfo"
 EXT4_SYSFS = "/sys/fs/ext4"
@@ -57,7 +58,7 @@ def _mount(line: str) -> dict | None:
     fields, filesystem = before.split(), after.split()
     if len(fields) < 6 or len(filesystem) != 3:
         raise ValueError("Invalid mount record")
-    if filesystem[0] not in LOCAL_TYPES:
+    if filesystem[0] not in LOCAL_TYPES or fields[3].startswith(PLACED_ROOT):
         return None
     if not DEVICE_ID.fullmatch(fields[2]):
         raise ValueError("Invalid mount device")

@@ -548,6 +548,8 @@ class TestCleanupHelpers(unittest.TestCase):
             stdout=(
                 '{"filesystems": [{"target": "/", "fstype": "ext4", '
                 '"children": [{"target": "/srv/data", "fstype": "xfs"}, '
+                '{"target": "/home/agent/.npm", "fstype": "xfs", '
+                '"fsroot": "/.basaltwater/home/agent/.npm"}, '
                 '{"target": "/mnt/nfs", "fstype": "nfs4"}, '
                 '{"target": "/mnt/ssh", "fstype": "fuse.sshfs"}]}]}'
             ),
@@ -567,7 +569,7 @@ class TestCleanupHelpers(unittest.TestCase):
                 "--json",
                 "--real",
                 "--output",
-                "TARGET,FSTYPE",
+                "TARGET,FSTYPE,FSROOT",
             ],
             timeout=30,
         )

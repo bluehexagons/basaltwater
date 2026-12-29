@@ -27,8 +27,9 @@ class FilesystemPanelTests(unittest.TestCase):
         (self.sysfs / "features").mkdir()
         self.enterContext(patch.multiple(filesystems, MOUNTINFO=str(self.mountinfo), EXT4_SYSFS=str(self.sysfs)))
 
-    def mount(self, kind="ext4", target="/srv/archive", options="rw", super_options="rw", source="/dev/mapper/archive"):
-        return f"32 20 253:0 / {target} {options},relatime shared:5 - {kind} {source} {super_options}\n"
+    def mount(self, kind="ext4", target="/srv/archive", options="rw", super_options="rw", source="/dev/mapper/archive",
+              root="/"):
+        return f"32 20 253:0 {root} {target} {options},relatime shared:5 - {kind} {source} {super_options}\n"
 
     def device(self, name="dm-0", count="7", first="1767225600", last="1767312000"):
         directory = self.sysfs / name
@@ -56,6 +57,13 @@ class FilesystemPanelTests(unittest.TestCase):
         self.assertNotIn("PRIVATE", json.dumps(value))
         self.assertNotIn("SECRET", json.dumps(value))
         filesystems.validate_filesystem_snapshot(value)
+
+    def test_directories_placed_on_a_data_disk_are_not_listed_as_mounts(self):
+        self.mountinfo.write_text(self.mount() + self.mount(target="/srv/view", root="/view") + self.mount(
+            target="/home/agent/.npm", root="/.basaltwater/home/agent/.npm"))
+        value = filesystems.collect_filesystem_snapshot()
+        self.assertEqual([row["target"] for row in value["mounts"]], ["/srv/archive", "/srv/view"])
+        self.assertEqual((value["omitted_mounts"], value["rejected_mounts"]), (0, 0))
 
     def test_ext4_history_is_not_health_and_timestamps_are_utc(self):
         self.device()

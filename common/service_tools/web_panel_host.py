@@ -15,6 +15,7 @@ from common.service_tools.web_panel_templates import render_heading
 from common.service_tools.web_panel_refresh import reload_section
 from lib.disk_utils import filesystem_usage_percent
 from lib.validation import validate_filesystem_path
+from lib.vm_storage import PLACED_ROOT
 
 
 # Probe only local storage: remote and arbitrary FUSE mounts can block on I/O.
@@ -150,7 +151,7 @@ def collect_filesystems() -> list[dict[str, str]]:
         # disk are intentionally excluded and do not indicate missing coverage.
         if isinstance(record, dict) and (
             record.get("fstype") == "overlay" and record.get("target") != "/"
-            or str(record.get("fsroot", "")).startswith("/.basaltwater/")
+            or str(record.get("fsroot", "")).startswith(PLACED_ROOT)
         ):
             continue
         filesystem = _filesystem(record)

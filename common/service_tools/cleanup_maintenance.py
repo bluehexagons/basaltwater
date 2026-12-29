@@ -48,6 +48,7 @@ from lib.types import BYTES_PER_MB
 from lib.streamed_process import CommandOutputLimitError, run_captured
 from lib.temporary_storage import clean_temporary_artifacts
 from lib.validation import validate_filesystem_path, validate_positive_integer
+from lib.vm_storage import PLACED_ROOT
 
 
 logger = get_service_logger('cleanup_maintenance', 'common', use_syslog=True)
@@ -495,7 +496,7 @@ def discover_local_mount_points() -> tuple[list[str], bool]:
 
     try:
         result = run_command(
-            [findmnt, "--json", "--real", "--output", "TARGET,FSTYPE"],
+            [findmnt, "--json", "--real", "--output", "TARGET,FSTYPE,FSROOT"],
             timeout=30,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -546,7 +547,9 @@ def discover_local_mount_points() -> tuple[list[str], bool]:
                 continue
             target = node.get("target")
             filesystem_type = node.get("fstype")
-            if not isinstance(target, str) or not os.path.isabs(target) or not isinstance(filesystem_type, str):
+            if str(node.get("fsroot", "")).startswith(PLACED_ROOT):
+                pass  # An alert names the data disk, not a directory on it.
+            elif not isinstance(target, str) or not os.path.isabs(target) or not isinstance(filesystem_type, str):
                 complete = False
             elif filesystem_type not in _REMOTE_FILESYSTEM_TYPES and not filesystem_type.startswith("fuse."):
                 try:
