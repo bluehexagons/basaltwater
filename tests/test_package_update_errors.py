@@ -19,6 +19,7 @@ from lib.package_update_errors import (
     has_deferred_update,
     record_deferred_update,
     strip_pacman_sync_db_stderr,
+    untranslated_environment,
 )
 from lib.remote_utils import run
 from lib.setup_report import SetupReport
@@ -113,6 +114,15 @@ class PacmanFailureClassificationTests(unittest.TestCase):
         mixed = noise + "error: could not open database\n"
         self.assertEqual(strip_pacman_sync_db_stderr(mixed), "error: could not open database")
         self.assertEqual(strip_pacman_sync_db_stderr("partial inventory"), "partial inventory")
+
+
+class UntranslatedEnvironmentTests(unittest.TestCase):
+    def test_messages_are_untranslated_without_losing_utf8_file_names(self):
+        # Pacman rejects packages with non-ASCII file names in the plain C locale.
+        with patch.dict("os.environ", {"LANG": "de_DE.UTF-8", "LC_ALL": "de_DE.UTF-8", "LANGUAGE": "de:en",
+                                       "TERM": "xterm"}, clear=True):
+            self.assertEqual(untranslated_environment(), {
+                "LANG": "de_DE.UTF-8", "LC_ALL": "C.UTF-8", "LANGUAGE": "C", "TERM": "xterm"})
 
 
 class AptFailureClassificationTests(unittest.TestCase):

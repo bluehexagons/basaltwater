@@ -1071,7 +1071,7 @@ class T3InstallTests(unittest.TestCase):
                 query.extend(["--color", "never", "--", "t3code-bin"])
                 self.assertIn(("system", query), self.events)
                 checked = next(call for call in reversed(self.system_run.call_args_list) if call.args[0] == query)
-                self.assertEqual(checked.kwargs["env"]["LC_ALL"], "C")
+                self.assertEqual(checked.kwargs["env"]["LC_ALL"], "C.UTF-8")
                 self.assertIn(("system", ["/usr/bin/" + helper, "-S", "--aur", "--needed", "--", "t3code-bin"]),
                               self.events)
                 self.events.clear()
@@ -1088,7 +1088,7 @@ class T3InstallTests(unittest.TestCase):
         self.assertEqual(self.desktop_version, "0.0.42-1")
         self.assertFalse(any("-S" in cmd for _, cmd in self.events))
         query = next(call for call in self.system_run.call_args_list if "-Qua" in call.args[0])
-        self.assertEqual(query.kwargs["env"]["LC_ALL"], "C")
+        self.assertEqual(query.kwargs["env"]["LC_ALL"], "C.UTF-8")
 
     def test_existing_desktop_defers_upstream_aur_query_outage(self):
         from lib.package_update_errors import deferred_updates
