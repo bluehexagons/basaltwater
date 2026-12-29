@@ -199,7 +199,7 @@ function Get-NativeJobView([string]$Id, [string]$State) {
 
 function Write-NativeDevelopmentResult([string]$Verb, $Result) {
     $fields = ConvertTo-NativeResultFields $Result
-    if ($Verb -eq 'list') {
+    if ($Verb -in @('list', 'prune')) {
         $fields['tasks'] = @(foreach ($task in $fields['tasks']) {
             $taskFields = ConvertTo-NativeResultFields $task
             $taskFields['job'] = Get-NativeJobView $task.task $task.state
@@ -223,6 +223,11 @@ function Write-NativeDevelopmentResult([string]$Verb, $Result) {
     }
     if ($Verb -eq 'ready') {
         $fields['readiness'] = @{ condition = 'test_session_ready'; ready = ($fields['WaitState'] -eq 'ready') }
+    }
+    if ($Verb -eq 'prune' -and $fields['applied'] -and ($fields['in_use'] -or $fields['removal_pending'])) {
+        $fields['stage'] = 'cleanup'
+        $fields['effect'] = if ($fields['removed']) { 'partial' } else { 'none' }
+        return Write-NativeToolResult $fields $false 'development_prune_incomplete' 'Some finished tasks have open files or a registered worker. Retry later.'
     }
     if ($fields['TimedOut']) {
         return Write-NativeToolResult $fields $false 'wait_timeout' 'The caller wait expired. Inspect or wait on the same job.'
@@ -359,7 +364,7 @@ Native desktop commands (JSON by default, --json selects the same result):
   control enabled|human-override|disabled --human-approved [--seconds N|--indefinite]
   open PATH [--reveal] | terminal --project PATH [--msvc]
   notify --title TEXT --message TEXT
-  develop doctor|exec|node|editor|run|import|list|status|logs|cancel|wait|ready|diagnose ...
+  develop doctor|exec|node|editor|run|import|list|prune|status|logs|cancel|wait|ready|diagnose ...
   develop --help  Task options, npm-script examples and bounded waiting
 Observe windows/inspect before actions. Pixel capture does not prove rendered content or input outcome.
 Screenshot and input --observe return screenshot and capture_receipt artifact entries.
@@ -421,7 +426,7 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
             $errorInfo = $_.Exception
             $issue = if ($errorInfo -is [ArgumentException]) { 'invalid_input' } else { 'desktop_operation_failed' }
             $details = @{}
-            if ($options[0] -eq 'develop' -and $options.Count -gt 1 -and $options[1] -in @('exec','node','editor','run','import','cancel')) {
+            if ($options[0] -eq 'develop' -and $options.Count -gt 1 -and $options[1] -in @('exec','node','editor','run','import','cancel','prune')) {
                 $details['stage'] = if ($errorInfo.Data['stage']) { $errorInfo.Data['stage'] } else { $options[1] }
                 $details['effect'] = if ($errorInfo.Data['effect']) { $errorInfo.Data['effect'] }
                     elseif ($issue -eq 'invalid_input') { 'none' } else { 'unknown' }

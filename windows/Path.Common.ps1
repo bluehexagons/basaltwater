@@ -1,4 +1,4 @@
-<# Shared ancestor check for paths that must not pass through a link. #>
+<# Shared link checks and tree removal for Basaltwater-owned directories. #>
 function Find-NativeReparsePoint([string]$Path) {
     # Returns the nearest linked entry, or nothing. Read attributes directly:
     # Test-Path plus Get-Item costs about ten times more per ancestor, and
@@ -12,4 +12,24 @@ function Find-NativeReparsePoint([string]$Path) {
         }
         $cursor = [IO.Path]::GetDirectoryName($cursor)
     }
+}
+
+function Remove-NativeTree([string]$Path) {
+    # Removes links without following them, and works beyond MAX_PATH.
+    $long = '\\?\' + $Path
+    try { [IO.Directory]::Delete($long, $true); return }
+    catch [IO.IOException], [UnauthorizedAccessException] {
+        # .NET refuses read-only files, and 5.1 reports junctions it unlinked.
+        # Finish the rest one entry at a time.
+        if (-not [IO.Directory]::Exists($long)) { return }
+    }
+    foreach ($entry in [IO.DirectoryInfo]::new($long).GetFileSystemInfos()) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { $entry.Delete() }
+        elseif ($entry.Attributes -band [IO.FileAttributes]::Directory) { Remove-NativeTree (Join-Path $Path $entry.Name) }
+        else {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReadOnly) { $entry.Attributes = [IO.FileAttributes]::Normal }
+            $entry.Delete()
+        }
+    }
+    [IO.Directory]::Delete($long, $false)
 }

@@ -147,6 +147,23 @@ the final snapshot settles before confirmed completion. `logs` returns the last
 `%LOCALAPPDATA%\Basaltwater\development`. Headless commands need no input control;
 GUI interactions remain subject to desktop handoff and readiness rules.
 
+Nothing removes task records automatically. `develop prune` previews the records
+of tasks that finished more than 30 days ago. `--older-than DAYS` accepts 1–3650
+and `--project PATH` limits it to one project. Add `--apply` to delete them:
+
+```powershell
+basaltw desktop develop prune --older-than 14
+basaltw desktop develop prune --older-than 14 --apply
+```
+
+Applying permanently deletes each task's receipt, logs, diagnostics and
+artifacts, so first copy anything you still need out of the task directory.
+Unfinished or unreadable records always stay. A record with open files or a
+remaining scheduled task also stays, counts in `in_use` and makes the command
+exit nonzero. `matched_bytes` is the size of the matching records, and
+`removal_pending` counts records that left the list but still occupy disk space.
+The next `--apply` finishes those.
+
 New receipts expose `ExecutionStartedUtc`, `ExecutionEndedUtc` and monotonic
 `ElapsedSeconds`. The interval starts immediately before recording/opening the
 contained child's gate and ends after process-tree, output and private-environment

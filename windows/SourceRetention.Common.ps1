@@ -60,7 +60,7 @@ function Remove-NativeStaleSource([string]$StateDirectory, [ValidateRange(1, 100
     # Also finishes a removal that an earlier setup could not complete.
     foreach ($directory in @(Get-ChildItem -LiteralPath $state -Directory -Force -ErrorAction Stop |
             Where-Object { $_.Name -cmatch '\Asource-retired-[0-9a-f]{40}\z' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
-        try { [IO.Directory]::Delete('\\?\' + $directory.FullName, $true); $result.Removed++ }
+        try { Remove-NativeTree $directory.FullName; $result.Removed++ }
         catch [IO.IOException], [UnauthorizedAccessException] { $result.InUse++ }
     }
     return $result

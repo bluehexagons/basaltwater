@@ -46,6 +46,9 @@ terminal/turn interruption. If the submission reply was lost, use
 `develop status`. Check `truncated` before drawing conclusions about missing
 records. Record installed setup, selected checkout and delivered skill provenance
 separately; the session-loaded skill revision can remain unknown.
+`develop prune [--older-than DAYS] [--project PATH]` previews old finished
+records. `--apply` permanently deletes their logs and artifacts, so use it only
+when the user asks.
 
 `develop wait ID [--timeout SECONDS]` waits for confirmed completion (default 60,
 range 1–86400), returning JSON with `WaitState`, `TimedOut` and `Receipt`.

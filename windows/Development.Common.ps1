@@ -107,6 +107,20 @@ function ConvertTo-DevelopmentCreationTime([string]$Value) {
     }
     return $time.ToUniversalTime()
 }
+function Read-DevelopmentSummary($Entry) {
+    # Validates the receipt fields that every saved-task report uses.
+    $record = Get-DevelopmentRecord $Entry.Name 0
+    $state = $record.PSObject.Properties['State'].Value
+    $projectProperty = $record.PSObject.Properties['Project']
+    $project = if ($projectProperty) { $projectProperty.Value } else { $null }
+    $time = $record.PSObject.Properties['CreatedUtc'].Value
+    if ($time -is [DateTime]) { $time = $time.ToUniversalTime().ToString('o') }
+    $created = ConvertTo-DevelopmentCreationTime $time
+    if ($state -isnot [string] -or $state -cnotmatch '\A[a-z][a-z-]{0,31}\z' -or
+        ($null -ne $project -and $project -isnot [string])) { throw 'Incomplete development receipt.' }
+    return [pscustomobject]@{ Task = $Entry.Name; State = $state; Project = $project; Directory = $Entry.FullName
+        Created = $created; Record = $record }
+}
 function Get-DevelopmentInventory([string[]]$Arguments) {
     $filters = @{ project = $null; since = $null; until = $null }
     $seen = @{}
@@ -146,22 +160,13 @@ function Get-DevelopmentInventory([string[]]$Arguments) {
     $result.scan_truncated = $entries.Count -gt 500
     $records = @(foreach ($entry in $entries | Select-Object -First 500) {
         try {
-            $record = Get-DevelopmentRecord $entry.Name 0
-            $state = $record.PSObject.Properties['State'].Value
-            $projectProperty = $record.PSObject.Properties['Project']
-            $project = if ($projectProperty) { $projectProperty.Value } else { $null }
-            $time = $record.PSObject.Properties['CreatedUtc'].Value
-            if ($time -is [DateTime]) { $time = $time.ToUniversalTime().ToString('o') }
-            $created = ConvertTo-DevelopmentCreationTime $time
-            if ($state -isnot [string] -or $state -cnotmatch '\A[a-z][a-z-]{0,31}\z' -or
-                ($null -ne $project -and $project -isnot [string]) -or ($filters.project -and -not $project)) {
-                throw 'Incomplete development receipt.'
-            }
+            $saved = Read-DevelopmentSummary $entry
+            if ($filters.project -and -not $saved.Project) { throw 'Incomplete development receipt.' }
         } catch { $result.records_skipped++; continue }
-        if (($filters.project -and $filters.project.TrimEnd('\') -ne $project.TrimEnd('\')) -or
-            ($null -ne $since -and $created -lt $since) -or ($null -ne $until -and $created -gt $until)) { continue }
-        [pscustomobject]@{ task = $entry.Name; state = $state; project = $project;
-            created_at = $created.ToString('o'); directory = $entry.FullName }
+        if (($filters.project -and $filters.project.TrimEnd('\') -ne $saved.Project.TrimEnd('\')) -or
+            ($null -ne $since -and $saved.Created -lt $since) -or ($null -ne $until -and $saved.Created -gt $until)) { continue }
+        [pscustomobject]@{ task = $saved.Task; state = $saved.State; project = $saved.Project;
+            created_at = $saved.Created.ToString('o'); directory = $saved.Directory }
     })
     $result.tasks = @($records | Sort-Object -Property created_at, task -Descending | Select-Object -First 50)
     $result.matches_truncated = $records.Count -gt 50
@@ -259,6 +264,7 @@ Usage: basaltw desktop develop COMMAND [OPTIONS]
   node NPM_SCRIPT --project PATH [OPTIONS] [-- NPM_ARGS...]
   editor|run|import --project PATH [OPTIONS]  Use the selected Godot executable
   list [--project PATH] [--since ISO_TIME] [--until ISO_TIME]  Find saved job IDs
+  prune [--older-than DAYS] [--project PATH] [--apply]  Remove finished task records
   status|logs|cancel TASK_ID               Inspect output or request cancellation
   wait TASK_ID [--timeout SECONDS]         Wait up to 60 seconds by default (1-86400)
   ready TASK_ID [--timeout SECONDS]        Wait for a live test session's readiness
@@ -284,7 +290,9 @@ Commands emit a JSON result by default and accept --json. Submit, status,
 logs, ready and wait return job.id. List returns tasks[].job.id, using saved
 state from the 500 newest tasks and showing up to 50 matches. Use status for a
 current observation. Creation times require a time zone.
-For a removed project, use its original absolute local path with list --project.
+Prune previews records, logs and artifacts of tasks that finished more than 30
+days ago (1-3650 with --older-than). Add --apply to delete them permanently.
+For a removed project, use its original absolute local path with list or prune.
 Exit: 0 for completed success, 1 for task failure or attention required,
 124 for caller wait timeout. Wait timeout/Ctrl+C does not cancel the task.
 Task timeout remains distinct in Receipt.State. Use logs separately for output.
@@ -587,11 +595,15 @@ function Enter-DevelopmentAdmission([string]$Path) {
 }
 function Invoke-NativeDevelopmentCli([string[]]$Arguments) {
     if (-not $Arguments.Count -or ($Arguments.Count -eq 1 -and $Arguments[0] -in @('--help','-h','help')) -or
-        ($Arguments.Count -eq 2 -and $Arguments[0] -in @('doctor','exec','node','editor','run','import','list','status','logs','cancel','wait','ready','diagnose') -and $Arguments[1] -in @('--help','-h'))) {
+        ($Arguments.Count -eq 2 -and $Arguments[0] -in @('doctor','exec','node','editor','run','import','list','prune','status','logs','cancel','wait','ready','diagnose') -and $Arguments[1] -in @('--help','-h'))) {
         Show-NativeDevelopmentHelp
         return
     }
     if ($Arguments[0] -eq 'list') { return Get-DevelopmentInventory $Arguments }
+    if ($Arguments[0] -eq 'prune') {
+        . (Join-Path $PSScriptRoot 'Development.Retention.ps1')
+        return Invoke-DevelopmentPrune $Arguments
+    }
     if ($Arguments[0] -in @('status','logs','cancel','wait','ready','diagnose')) {
         $Arguments = @($Arguments | Where-Object { $_ -cne '--json' })
     }

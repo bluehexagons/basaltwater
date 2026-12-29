@@ -91,13 +91,15 @@ try {
         $open.Dispose()
         if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) }
     }
-    # A link inside a pruned revision is removed, not followed. Windows PowerShell
-    # 5.1 unlinks it but reports an error, so the next pass finishes there.
+    # A link inside a pruned revision is removed, not followed, and read-only files go too.
     New-Item -ItemType Junction -Path (Join-Path $root (('a' * 40) + '\linked')) -Target $outside | Out-Null
+    $locked = Join-Path $root (('a' * 40) + '\nested\read-only.txt')
+    New-Item -ItemType Directory -Path (Split-Path -Parent $locked) | Out-Null
+    Set-Content -LiteralPath $locked -Value 'fixture'; [IO.File]::SetAttributes($locked, 'ReadOnly')
     [IO.Directory]::SetCreationTimeUtc((Join-Path $root ('a' * 40)), [datetime]::UtcNow.AddDays(-30))
-    [void](Remove-NativeStaleSource $state); $result = Remove-NativeStaleSource $state
+    $result = Remove-NativeStaleSource $state
     Assert-True (Test-Path -LiteralPath (Join-Path $outside 'personal.txt')) 'Retention followed a link out of staged source'
-    Assert-True ($result.InUse -eq 0 -and (Get-FixtureSources) -eq '6789n') 'Retention did not retry a released revision'
+    Assert-True ($result.Removed -eq 1 -and $result.InUse -eq 0 -and (Get-FixtureSources) -eq '6789n') 'Retention did not retry a released revision'
     Assert-True (@(Get-ChildItem -LiteralPath $state -Directory -Filter 'source-retired-*').Count -eq 0) 'Retention left a retired revision behind'
 } finally {
     $env:LOCALAPPDATA = $savedLocal; $env:APPDATA = $savedRoaming

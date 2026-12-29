@@ -200,7 +200,7 @@ function Invoke-NativeDevelopmentCli($Arguments) {
 
         $implementation = (Join-Path $repo 'windows\Development.Common.ps1').Replace("'", "''")
         [IO.File]::WriteAllText((Join-Path $developmentSource 'windows\Development.Common.ps1'),
-            ". '$implementation'`nfunction Get-DevelopmentBoot { return 'fixture-boot' }")
+            ". '$implementation'`nfunction Get-DevelopmentBoot { return 'fixture-boot' }`nfunction Get-ScheduledTask { }")
         $response = & $launcher desktop develop list | Out-String
         $code = $LASTEXITCODE
         $listing = $response | ConvertFrom-Json
@@ -281,6 +281,19 @@ function Invoke-NativeDevelopmentCli($Arguments) {
             ($historical.tasks.job.id -join ',') -eq ($listing.tasks.job.id -join ',')) 'Removed project path lost its historical job handles'
         $response = & $launcher desktop develop doctor --project $project --json | Out-String
         Assert-True ($LASTEXITCODE -eq 2 -and ($response | ConvertFrom-Json).issue -eq 'invalid_input') 'Project doctor accepted a removed project'
+        $response = & $launcher desktop develop prune --project $project --json | Out-String
+        $preview = $response | ConvertFrom-Json
+        Assert-True ($LASTEXITCODE -eq 0 -and $preview.ok -and -not $preview.applied -and $preview.matched -eq 51 -and
+            $preview.tasks.Count -eq 50 -and $preview.output_truncated -and $preview.matched_bytes -gt 0 -and $preview.records_skipped -eq 3 -and
+            $preview.tasks[0].job.state -eq 'succeeded' -and $response -notmatch 'do-not-return' -and
+            (Test-Path -LiteralPath (Join-Path $taskRoot $preview.tasks[0].task))) 'Prune preview changed records or lost its matches'
+        $response = & $launcher desktop develop prune --project $project --apply | Out-String
+        $pruned = $response | ConvertFrom-Json
+        Assert-True ($LASTEXITCODE -eq 0 -and $pruned.ok -and $pruned.removed -eq 51 -and
+            (@(Get-ChildItem -LiteralPath $taskRoot | ForEach-Object { $_.Name.Substring(0, 1) }) -join '') -eq 'abc') 'Prune removed an unfinished, unreadable or foreign record'
+        $response = & $launcher desktop develop prune --older-than 0 --apply --json | Out-String
+        $invalid = $response | ConvertFrom-Json
+        Assert-True ($LASTEXITCODE -eq 2 -and $invalid.issue -eq 'invalid_input' -and $invalid.effect -eq 'none') 'Prune accepted an unsafe age'
         [IO.File]::WriteAllText($project, 'file fixture')
         $response = & $launcher desktop develop list --project $project --json | Out-String
         Assert-True ($LASTEXITCODE -eq 2 -and ($response | ConvertFrom-Json).issue -eq 'invalid_input') 'Project filter accepted an existing file'
