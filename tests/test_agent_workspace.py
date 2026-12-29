@@ -191,6 +191,108 @@ class AgentWorkspaceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ownership record"):
                 remove_agent_worktree(str(worktree), root=str(root), home=home, dry_run=True)
 
+    def test_readonly_legacy_review_and_verified_ignored_preservation(self):
+        with tempfile.TemporaryDirectory() as home:
+            primary = self._repository(home)
+            root = Path(home) / "legacy"
+            root.mkdir(mode=0o700)
+            work = root / "feature"
+            self._git(primary, "worktree", "add", "-b", "feature", str(work))
+            Path(primary, ".git/info/exclude").write_text("private/\n")
+            ignored = work / "private/notes"
+            ignored.parent.mkdir()
+            ignored.write_bytes(b"draft")
+            preview = adopt_agent_worktree(str(work), root=str(root), home=home, dry_run=True)
+            self.assertEqual(preview["ownership"], "missing")
+            self.assertEqual(preview["head"], preview["primary_head"])
+            self.assertTrue(preview["merged_into_primary"])
+            self.assertFalse(preview["dirty"])
+            self.assertEqual(preview["ignored_count"], 1)
+            self.assertEqual(preview["ignored_bytes"], 5)
+            self.assertEqual(preview["t3_references"], 0)
+            self.assertEqual(preview["task_references"], 0)
+            self.assertEqual(list(root.iterdir()), [work])
+            adopt_agent_worktree(str(work), root=str(root), home=home)
+            def remove(**kwargs):
+                return remove_agent_worktree(str(work), home=home, root=str(root), **kwargs)
+            review = remove(dry_run=True)
+            self.assertEqual(review["status"], "preservation_required")
+            with self.assertRaisesRegex(ValueError, "matching removal preview"):
+                remove()
+            ignored.write_bytes(b"other")
+            with self.assertRaisesRegex(ValueError, "matching removal preview"):
+                remove(preserve_ignored=review["revision"])
+            removed = remove(preserve_ignored=remove(dry_run=True)["revision"])
+            archive = Path(removed["archive"])
+            self.assertEqual((archive / "files/private/notes").read_bytes(), b"other")
+            self.assertEqual(json.loads((archive / "manifest.json").read_text())["head"], removed["head"])
+            self.assertFalse(work.exists())
+
+    def test_recheck_after_preservation_and_task_resume(self):
+        with tempfile.TemporaryDirectory() as home:
+            primary = self._repository(home)
+            work = create_agent_worktree(primary, "task", home=home)["path"]
+            Path(primary, ".git/info/exclude").write_text("*.local\n")
+            ignored = Path(work, "draft.local")
+            ignored.write_text("before")
+            review = remove_agent_worktree(work, dry_run=True, home=home)
+            with patch("lib.agent.workspace.preserve_ignored_files", side_effect=lambda *args: ignored.write_text("after")):
+                with self.assertRaisesRegex(ValueError, "changed since review"):
+                    remove_agent_worktree(work, home=home, preserve_ignored=review["revision"])
+            ignored.unlink()
+            with patch("lib.agent.checkout_references._tasks", side_effect=[(1, 0), (1, 1)]):
+                with self.assertRaisesRegex(ValueError, "active task"):
+                    remove_agent_worktree(work, home=home)
+            self.assertTrue(Path(work).is_dir())
+
+    def test_task_context_and_stale_directory_identity(self):
+        with tempfile.TemporaryDirectory() as home:
+            primary = self._repository(home)
+            work = Path(create_agent_worktree(primary, "task", home=home)["path"])
+            with patch("lib.agent.tasks.AgentTasks") as factory:
+                store = factory.return_value
+                task = dict(id="example", directory=primary, writable_directories=[], workspace="worktree",
+                            enabled=False, queued=False)
+                store.snapshot.return_value = dict(tasks=[task], runs=[dict(task=task, status="running")])
+                store.contexts.load.return_value = {"workspace": {"path": str(work)}}
+                review = remove_agent_worktree(str(work), dry_run=True, home=home)
+                self.assertEqual((review["task_references"], review["active_tasks"]), (1, 1))
+            metadata = work.with_name(".task.basaltwater-workspace.json")
+            metadata.write_text(json.dumps({**json.loads(metadata.read_text()), "identity": [0, 0]}))
+            review = adopt_agent_worktree(str(work), dry_run=True, home=home)
+            self.assertEqual(review["ownership"], "mismatch")
+            with self.assertRaisesRegex(ValueError, "ownership record"):
+                remove_agent_worktree(str(work), home=home)
+
+    def test_invalid_reference_evidence_and_t3_link_block_removal(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as home:
+            primary = self._repository(home)
+            work = create_agent_worktree(primary, "task", home=home)["path"]
+            database = Path(home, ".t3/userdata/statev2.sqlite")
+            database.parent.mkdir(parents=True)
+            database.write_bytes(b"incomplete")
+            preview = remove_agent_worktree(work, dry_run=True, home=home)
+            self.assertIn("t3_inventory_unavailable", preview["issues"])
+            self.assertIsNone(preview["t3_references"])
+            database.unlink()
+            with contextlib.closing(sqlite3.connect(database)) as sql:
+                sql.executescript("""
+                    CREATE TABLE projection_projects(project_id, workspace_root, deleted_at);
+                    CREATE TABLE projection_threads(project_id, worktree_path, branch, deleted_at);
+                    CREATE TABLE orchestration_v2_projection_threads(project_id, payload_json, deleted_at);
+                    CREATE TABLE orchestration_v2_thread_launch_workflows(project_id, worktree_path, branch, status);
+                """)
+                sql.execute("INSERT INTO orchestration_v2_projection_threads VALUES(1, ?, NULL)",
+                            (json.dumps({"worktreePath": work}),))
+                sql.commit()
+            preview = remove_agent_worktree(work, dry_run=True, home=home)
+            self.assertEqual(preview["t3_references"], 1)
+            self.assertEqual(preview["status"], "blocked")
+            with self.assertRaisesRegex(ValueError, "referenced by T3"):
+                remove_agent_worktree(work, home=home)
+
     def test_group_reports_owned_task_paths_across_related_repositories(self) -> None:
         with tempfile.TemporaryDirectory() as home:
             repository = self._repository(home)

@@ -5,12 +5,15 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+from pathlib import Path
 import re
 import stat
 import subprocess
 from typing import Optional
 
 from lib import user_paths
+from lib.agent.checkout_references import checkout_references
+from lib.agent.workspace_files import ignored_files, preserve_ignored as preserve_ignored_files, review_ignored
 from lib.types import JSONDict
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.command_results import command_error
@@ -68,7 +71,9 @@ def _read_ownership(worktree: str) -> JSONDict | None:
 
 def _record_ownership(worktree: str, primary: str, root: str, task: str, branch: str) -> None:
     _read_ownership(worktree)  # Preserve malformed or unsafe existing records.
+    info = os.lstat(worktree)
     write_json_atomic(_ownership_path(worktree), {
+        "identity": [info.st_dev, info.st_ino],
         "version": 1, "uid": os.geteuid(), "path": worktree,
         "repository": primary, "root": root, "task": task, "branch": branch,
     }, mode=0o600)
@@ -76,8 +81,12 @@ def _record_ownership(worktree: str, primary: str, root: str, task: str, branch:
 
 def _ownership_status(record: JSONDict, primary: str) -> JSONDict:
     ownership = _read_ownership(str(record["path"]))
+    identity_matches = True
+    if ownership and "identity" in ownership:
+        info = os.lstat(record["path"])
+        identity_matches = ownership["identity"] == [info.st_dev, info.st_ino]
     return {
-        "managed": bool(ownership and ownership["branch"] == record["branch"]
+        "managed": bool(ownership and identity_matches and ownership["branch"] == record["branch"]
                         and ownership["repository"] == primary
                         and user_paths.path_within(str(record["path"]), ownership["root"])),
         "task": ownership["task"] if ownership else None,
@@ -214,7 +223,10 @@ def _worktree_record(path: str, *, main_path: Optional[str] = None) -> JSONDict:
     root = _repository_root(path)
     head = _git(root, ["rev-parse", "HEAD"]).stdout.strip()
     branch_result = _git(root, ["symbolic-ref", "-q", "--short", "HEAD"], check=False)
-    status = _git(root, ["status", "--porcelain", "--untracked-files=normal"])
+    status = _git(root, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status",
+                         "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"])
+    if status.stderr:
+        raise RuntimeError("Git could not fully inspect worktree status")
     return {
         "path": root,
         "branch": branch_result.stdout.strip() if branch_result.returncode == 0 else None,
@@ -311,25 +323,65 @@ def _validate_branch(repository: str, branch: str) -> str:
     return branch
 
 
-def adopt_agent_worktree(path: str, *, task: Optional[str] = None, root: Optional[str] = None,
-                        home: Optional[str] = None) -> JSONDict:
-    """Explicitly register an existing owned worktree without moving or cleaning it."""
-    managed_root = _managed_root(os.path.abspath(home or user_paths.effective_home()), root, create=False)
+def _cleanup_preview(path: str, home: str, root: Optional[str]) -> tuple[dict, dict]:
+    """Inspect the requested registered checkout without claiming ownership."""
+    managed_root = _managed_root(home, root, create=False)
     worktree = _repository_root(path)
-    primary = primary_agent_repository(worktree)
-    if worktree == managed_root or not user_paths.path_within(worktree, managed_root) or os.path.samefile(worktree, primary):
-        raise ValueError("Only secondary worktrees below the managed agent root can be adopted")
+    if worktree == managed_root or not user_paths.path_within(worktree, managed_root):
+        raise ValueError("Only worktrees below the managed agent root can be removed or adopted")
     if os.stat(worktree).st_uid != os.geteuid():
         raise ValueError("Workspace must be owned by the current user")
-    registered = list_agent_worktrees(primary)
-    if not any(os.path.samefile(worktree, str(item["path"])) for item in registered):
+    record = inspect_agent_worktree(worktree)
+    primary = record["repository"]
+    if record["main"]:
+        raise ValueError("The primary repository checkout cannot be removed or adopted")
+    registered = _git(primary, ["worktree", "list", "--porcelain", "-z"]).stdout
+    block = next((entry for entry in registered.split("\0\0")
+                  if entry.partition("\0")[0] == "worktree " + worktree), None)
+    if block is None:
         raise ValueError("Workspace is not registered with its primary repository")
-    record = _worktree_record(worktree, main_path=primary)
+    ownership = _read_ownership(worktree)
+    matching = bool(ownership and record["managed"] and ownership["root"] == managed_root
+                    and ownership["repository"] == primary and ownership["branch"] == record["branch"])
+    record.update(ownership="missing" if not ownership else "verified" if matching else "mismatch",
+                  managed=matching, root=managed_root, status="preview",
+                  locked=any(line.startswith("locked") for line in block.split("\0")))
+    files = {}
+    try:
+        files = ignored_files(Path(worktree))
+        record.update(review_ignored(record, files, ownership))
+    except (OSError, ValueError, RuntimeError, IndexError, subprocess.SubprocessError):
+        record.update(ignored_count=None, ignored_bytes=None, revision=None)
+    record.update(checkout_references(Path(home), Path(worktree), Path(primary), record["branch"]))
+    if record["revision"] is None:
+        record["issues"].append("ignored_inventory_unavailable")
+    return record, files
+
+
+def _require_idle(record: dict) -> None:
+    if record["issues"]:
+        raise WorkspaceIssue("workspace_incomplete", "Incomplete verification: " + ", ".join(record["issues"]),
+                             "Check access to the worktree, local task state and T3 database, then preview again.")
+    if record["t3_references"] or record["active_tasks"] or record["locked"]:
+        raise WorkspaceIssue("workspace_in_use", "Workspace is locked or referenced by T3 or an active task",
+                             "Resolve the references with their owner before cleanup.")
+
+
+def adopt_agent_worktree(path: str, *, task: Optional[str] = None, root: Optional[str] = None,
+                        home: Optional[str] = None, dry_run: bool = False) -> JSONDict:
+    """Explicitly register an existing owned worktree without moving or cleaning it."""
+    user_home = os.path.abspath(home or user_paths.effective_home())
+    record, _ = _cleanup_preview(path, user_home, root)
+    if dry_run:
+        return record
+    _require_idle(record)
+    primary, worktree = record["repository"], record["path"]
     branch = _validate_branch(primary, record["branch"])
     task = task or os.path.basename(worktree)
     _validate_task(task)
-    _record_ownership(worktree, primary, managed_root, task, branch)
-    return {**record, "repository": primary, "task": task, "managed": True, "status": "adopted"}
+    _record_ownership(worktree, primary, record["root"], task, branch)
+    return {**record, "task": task, "managed": True, "ownership": "verified",
+            "ownership_branch": branch, "status": "adopted"}
 
 
 def inspect_workspace_group(task: str, repositories: list[str]) -> JSONDict:
@@ -345,68 +397,56 @@ def inspect_workspace_group(task: str, repositories: list[str]) -> JSONDict:
     return {"task": task, "workspaces": workspaces, "missing_repositories": missing}
 
 
+def _require_removable(record: dict) -> None:
+    if record["ownership"] == "missing":
+        raise WorkspaceIssue("workspace_unowned", "Workspace has no explicit Basaltwater ownership record",
+                             "Inspect the worktree, then use workspace adopt with its managed root before cleanup.")
+    if not record["managed"]:
+        raise WorkspaceIssue("workspace_ownership_mismatch", "Workspace no longer matches its ownership record",
+                             "Inspect the repository, root and branch before explicitly adopting the worktree again.")
+    if record["dirty"]:
+        raise WorkspaceIssue("workspace_dirty", "Agent worktree has uncommitted or untracked changes",
+                             "Review and commit or preserve the worktree changes before cleanup.")
+    if not record["merged_into_primary"]:
+        raise WorkspaceIssue("workspace_unmerged",
+            "Agent task branch is not merged into the primary checkout's current HEAD. "
+            "Cherry-pick and squash do not preserve task ancestry.",
+            "Review and merge the task branch into the primary checkout, then retry cleanup.")
+
+
 def remove_agent_worktree(
     path: str,
     *,
     root: Optional[str] = None,
     home: Optional[str] = None,
     dry_run: bool = False,
+    preserve_ignored: Optional[str] = None,
 ) -> JSONDict:
-    """Remove a clean, merged, basaltwater-managed agent worktree and branch."""
+    """Remove a clean, merged, idle managed worktree after preserving ignored files."""
     user_home = os.path.abspath(home or user_paths.effective_home())
-    managed_root = _managed_root(user_home, root, create=False)
-    worktree = _repository_root(path)
-    if worktree == managed_root or not user_paths.path_within(worktree, managed_root):
-        raise ValueError("Only worktrees below the managed agent root can be removed")
-
-    primary = primary_agent_repository(worktree)
-    worktrees = list_agent_worktrees(primary)
-    if not any(os.path.samefile(worktree, str(item["path"])) for item in worktrees):
-        raise ValueError(f"Path is not a registered Git worktree: {worktree}")
-    if os.path.samefile(worktree, primary):
-        raise ValueError("The primary repository checkout cannot be removed")
-
-    record = _worktree_record(worktree, main_path=primary)
-    branch = record.get("branch")
-    ownership = _read_ownership(worktree)
-    if not ownership:
-        raise WorkspaceIssue("workspace_unowned", "Workspace has no explicit Basaltwater ownership record",
-                             "Inspect the worktree, then use workspace adopt with its managed root before cleanup.")
-    if ownership["repository"] != primary or ownership["root"] != managed_root or ownership["branch"] != branch:
-        raise WorkspaceIssue("workspace_ownership_mismatch", "Workspace no longer matches its ownership record",
-                             "Inspect the repository, root and branch; explicitly adopt the intended worktree again.")
-    if record["dirty"]:
-        raise WorkspaceIssue("workspace_dirty", "Agent worktree has uncommitted or untracked changes",
-                             "Review and commit or preserve the worktree changes before cleanup.")
-    target = _git(primary, ["rev-parse", "HEAD"]).stdout.strip()
-    ancestry = _git(
-        primary,
-        ["merge-base", "--is-ancestor", str(record["head"]), target],
-        check=False,
-    )
-    if ancestry.returncode not in (0, 1):
-        raise RuntimeError("Could not determine task ancestry against the primary checkout")
-    if ancestry.returncode == 1:
-        raise WorkspaceIssue("workspace_unmerged",
-            "Agent task branch is not merged into the primary checkout's current HEAD; "
-            "cherry-pick and squash do not preserve task ancestry. Review and merge the "
-            "task branch before cleanup, or retain it for later integration.",
-            "Review and merge the task branch into the primary checkout, then retry cleanup.",
-        )
-
-    result: JSONDict = {
-        "path": worktree,
-        "repository": primary,
-        "branch": branch,
-        "head": record["head"],
-        "status": "planned" if dry_run else "removed",
-    }
+    record, files = _cleanup_preview(path, user_home, root)
+    _require_removable(record)
     if dry_run:
-        return result
-    _git(primary, ["worktree", "remove", worktree])
-    _git(primary, ["branch", "-d", branch])
+        blocked = record["issues"] or record["t3_references"] or record["active_tasks"] or record["locked"]
+        record["status"] = "blocked" if blocked else "preservation_required" if files else "planned"
+        return record
+    _require_idle(record)
+    if (files or preserve_ignored is not None) and preserve_ignored != record["revision"]:
+        raise WorkspaceIssue("workspace_ignored_review", "Ignored files require a matching removal preview",
+                             "Preview removal and pass its revision to --preserve-ignored to keep the exact files.")
+    if files:
+        record["archive"] = str(preserve_ignored_files(Path(user_home), record, files))
+
+    primary, worktree, branch = record["repository"], record["path"], record["branch"]
+    latest, _ = _cleanup_preview(worktree, user_home, root)
+    _require_removable(latest)
+    _require_idle(latest)
+    if latest["revision"] != record["revision"]:
+        raise WorkspaceIssue("workspace_changed", "Workspace changed since review", "Preview removal again.")
+    _git(primary, ["worktree", "remove", "--", worktree])
+    _git(primary, ["branch", "-d", "--", branch])
     os.unlink(_ownership_path(worktree))
-    return result
+    return {**record, "status": "removed"}
 
 
 def _print_result(value: JSONDict | list[JSONDict]) -> None:
@@ -417,9 +457,21 @@ def _print_result(value: JSONDict | list[JSONDict]) -> None:
         marker = "main" if record.get("main") else str(record.get("status") or "worktree")
         dirty = " dirty" if record.get("dirty") else ""
         print(f"{record['path']}: {record.get('branch') or 'detached'} ({marker}{dirty})")
+        if "ownership" in record:
+            print(f"  Ownership {record['ownership']}, locked {record['locked']}, "
+                  f"T3 references {record['t3_references']}, task references {record['task_references']} "
+                  f"({record['active_tasks']} active)")
+            print(f"  Ignored files {record['ignored_count']}, bytes {record['ignored_bytes']}")
+            for issue in record["issues"]:
+                print(f"  Verification incomplete ({issue})")
+            if record["status"] == "preservation_required":
+                print(f"  To keep these files on removal, use --preserve-ignored {record['revision']}")
+            if "archive" in record:
+                print(f"  Preserved ignored files in {record['archive']}")
         if "merged_into_primary" in record:
             state = "merged" if record["merged_into_primary"] else "not merged"
-            print(f"  {state} into {record.get('primary_branch') or 'detached primary HEAD'}")
+            print(f"  {record['head']} {state} into {record.get('primary_branch') or 'detached primary HEAD'} "
+                  f"({record['primary_head']})")
 
 
 def run_agent_workspace_command(args: argparse.Namespace) -> int:
@@ -438,7 +490,8 @@ def run_agent_workspace_command(args: argparse.Namespace) -> int:
         elif args.agent_workspace_command == "status":
             value = inspect_agent_worktree(args.path)
         elif args.agent_workspace_command == "adopt":
-            value = adopt_agent_worktree(args.path, task=args.task, root=args.workspace_root)
+            value = adopt_agent_worktree(args.path, task=args.task, root=args.workspace_root,
+                                         dry_run=getattr(args, "dry_run", False))
         elif args.agent_workspace_command == "group":
             value = inspect_workspace_group(args.task, args.repositories)
         elif args.agent_workspace_command == "remove":
@@ -446,6 +499,7 @@ def run_agent_workspace_command(args: argparse.Namespace) -> int:
                 args.path,
                 root=args.workspace_root,
                 dry_run=args.dry_run,
+                preserve_ignored=getattr(args, "preserve_ignored", None),
             )
         else:
             raise WorkspaceIssue("workspace_command_required", "Agent workspace command required",
@@ -454,8 +508,10 @@ def run_agent_workspace_command(args: argparse.Namespace) -> int:
         issue = exc.issue if isinstance(exc, WorkspaceIssue) else exception_issue(exc)
         fields = {"remediation": getattr(exc, "remediation", "Check the path, Git state and permissions; inspect the worktree before retrying.")}
         if args.agent_workspace_command in {"create", "adopt", "remove"}:
+            may_have_archived = (args.agent_workspace_command == "remove"
+                                 and getattr(args, "preserve_ignored", None) and not args.dry_run)
             fields.update(stage=args.agent_workspace_command,
-                          effect="none" if isinstance(exc, ValueError) else "unknown")
+                          effect="none" if isinstance(exc, ValueError) and not may_have_archived else "unknown")
         result = failure(issue, str(exc), **fields)
         if getattr(args, "json", False):
             return write_result(result)

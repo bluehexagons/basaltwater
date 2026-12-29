@@ -87,6 +87,35 @@ Use `--path` for custom locations such as a nondefault `NVM_DIR`, `GOMODCACHE`,
 `XDG_DATA_HOME` or managed workspace root; inspection does not execute shell
 configuration or query tools to discover overrides.
 
+### Legacy worktrees and ignored files
+
+Run the following commands as the checkout owner. Include the same `--root`
+on every command when using a custom managed root.
+
+```bash
+basaltw agent workspace adopt WORKTREE --dry-run --json
+basaltw agent workspace adopt WORKTREE
+basaltw agent workspace remove WORKTREE --dry-run --json
+basaltw agent workspace remove WORKTREE --preserve-ignored REVISION
+```
+
+Only adopt a verified secondary checkout you intend to manage. Preview reports
+ownership, both commit IDs, exact ancestry, ignored file count and size, and
+references from local T3 project and thread metadata and Basaltwater tasks.
+Resolve locks, active tasks, T3 references and incomplete checks first. Review
+saved tasks too, since a paused task may need the checkout when it resumes.
+
+Use the removal preview's `revision` to preserve all identified ignored files.
+Removal checks the set again, verifies a private copy and saves a manifest
+with the branch, commits and file hashes under
+`~/.local/state/basaltwater/workspace-archives`. Keep these files private.
+Changed files or renewed activity block removal. Move unsupported entries such
+as ignored symlinks to safe storage yourself before retrying. If no ignored
+files remain, omit `--preserve-ignored`. Successful removal deletes the merged
+local branch as well as the worktree.
+
+### Other storage evidence
+
 The `browser-test-evidence` row covers retained runs from `make browser-test`.
 The `other-basaltwater-state` row measures the rest of
 `~/.local/state/basaltwater`, excluding child directories with their own rows.
