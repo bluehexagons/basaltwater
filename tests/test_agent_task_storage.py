@@ -302,6 +302,31 @@ class StorageTaskTests(unittest.TestCase):
         self.assertIn("host_storage", Path(receipt["log_path"]).read_text())
 
 
+class PackageManagerActivityTests(unittest.TestCase):
+    def active(self, comm: bytes, *arguments: str, tools: tuple[bytes, ...] = (b"npm", b"npx", b"pnpm", b"yarn")) -> bool:
+        with tempfile.TemporaryDirectory() as root:
+            process = Path(root) / "123"
+            process.mkdir()
+            (process / "comm").write_bytes(comm + b"\n")
+            (process / "cmdline").write_bytes(b"".join(os.fsencode(value) + b"\0" for value in arguments))
+            scandir = os.scandir
+            with patch.object(storage.os, "scandir", side_effect=lambda _path: scandir(root)):
+                return storage._npm_activity(tools)
+
+    def test_scripts_are_recognized_under_every_node_thread_name(self) -> None:
+        for comm in (b"node", b"MainThread", b"node-MainThread"):
+            for script in ("/usr/lib/node_modules/npm/bin/npm-cli.js", "/home/agent/.nvm/bin/yarn",
+                           "/work/.yarn/releases/yarn-4.9.1.cjs", "/work/yarn/lib/yarn.js"):
+                with self.subTest(comm=comm, script=script):
+                    self.assertTrue(self.active(comm, "node", script, "install"))
+            self.assertFalse(self.active(comm, "node", "/work/server.js", "--manager=yarn"))
+
+    def test_only_requested_tools_count(self) -> None:
+        self.assertFalse(self.active(b"npm run preview", "npm", tools=(b"yarn",)))
+        self.assertFalse(self.active(b"node", "node", "/usr/lib/npm-cli.js", tools=(b"yarn",)))
+        self.assertTrue(self.active(b"yarn", "yarn", tools=(b"yarn",)))
+
+
 class HostStorageTests(unittest.TestCase):
     def setUp(self) -> None:
         self.home = self.enterContext(tempfile.TemporaryDirectory())

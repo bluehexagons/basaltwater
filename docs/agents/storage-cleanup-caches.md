@@ -16,6 +16,8 @@ Labels identify review guidance, never deletion eligibility or verified disuse.
 | `npm-content` (`~/.npm`, `~/.npm/_cacache`) | Inspect content-cache metadata and active package managers. `npm cache verify` garbage-collects data and requires write authorization. Approved `npm --cache /exact/cache cache clean --force` evicts downloaded content; preserve configuration and active npx installations. Later installs may need network downloads. |
 | `go-build` | Preview `basaltw agent storage clean-go-build --json`; use `--apply` within approved scope. The shared guard distinguishes completed `go run` wrappers from builds. Keep modules and source; later builds recompile. |
 | `containers` (rootless Podman) | Use `basaltw agent storage clean-podman --json`; review old unused testing images, including tagged images, and abandoned Buildah builders. Reuse compatible images first; ordinary containers, volumes, mounted/pinned builders and persistent cache mounts are retained. |
+| `yarn-archives` (`~/.yarn/berry/cache`, `~/.cache/yarn`) | Package archives. Offline installs fail when one is missing. Yarn 2+ archives have [automatic retention](#yarn). Yarn 1's `~/.cache/yarn` does not; run `yarn cache clean` with Yarn 1 after checking for offline use. |
+| `yarn-metadata` (`~/.yarn/berry/metadata`) | Registry metadata. Installs from an unchanged lockfile do not read it, so remove it before archives. `enableOfflineMode` projects do resolve from it. |
 | `playwright-browsers` (`ms-playwright`) | Preview [download retention](#browser-and-node-downloads). Keep revisions used by managed runtimes and projects. Playwright registrations alone can miss installed dependencies. |
 | `project-toolchain` (`*-toolchain`) | A name-based review hint for project caches such as build/release toolchain pairs. Read project installers and version/checksum locks; separate download archives from installed editors, SDKs, export templates and evidence. Confirm duplicate content by checksum and active use before choosing exact archive removals. Preserve required installed tools and a verified archive copy; installers may download missing archives again. |
 
@@ -26,7 +28,8 @@ paths retain generic review guidance. Do not infer disposability from a cache
 name, equal sizes or an old timestamp.
 
 The npm label covers the content-cache review, not disposal of every child of
-`~/.npm`. In particular, `_npx` can contain installed tools still in use.
+`~/.npm`. In particular, `_npx` can contain installed tools still in use. Daily
+maintenance checks [each npx entry](#npx-entries) separately.
 For metadata-only reviews use `storage inspect --path /exact/cache/_cacache`;
 neither `npm cache verify` nor its description as an offline verification makes
 it read-only. npm documents its garbage collection in the
@@ -44,9 +47,12 @@ before counting on that space. For example, `process_coverage` means this shell
 cannot inspect all account processes. The managed launcher checks again with
 its protected-process observer. A deferred inventory can be incomplete.
 
-Full maintenance considers up to eight downloads per cache per pass, each at
-least 14 days old, even under disk pressure. The reduced agent-storage pass
-skips both caches.
+The preview also covers [npx entries](#npx-entries), [Node compile
+caches](#node-compile-caches) and [Yarn](#yarn). The reduced agent-storage pass
+skips all of these caches.
+
+For Playwright and NVM, full maintenance considers up to eight downloads per
+cache per pass, each at least 14 days old, even under disk pressure.
 
 - **Playwright** checks the default `~/.cache/ms-playwright` against the stable
   and MCP releases. It keeps the active release, its immediate predecessor,
@@ -69,6 +75,63 @@ skips both caches.
   It leaves source archives, installed runtimes, aliases and global packages
   alone. Separate [host maintenance](../storage/host-maintenance.md) can clear
   the full NVM cache for explicitly selected accounts.
+
+### npx entries
+
+`npx` installs each package set in its own `~/.npm/_npx` directory. Each entry
+has its own activity check, so one running tool does not keep the others.
+
+- An entry expires after 30 days in which nothing read or wrote its files. A
+  process that names the entry in its arguments, working directory, executable
+  or visible open files keeps it. Processes that hide their open files do not
+  keep an expired entry.
+- When all entries together exceed 1 GiB, or 64 MiB under
+  [disk pressure](../operations/maintenance-state.md#cleanup-and-state-safety),
+  the least recently used ones go first. This stops once the total or the free
+  space is back within its limit. It skips entries used within a day and needs
+  complete process coverage.
+
+The next `npx` command downloads a removed package again. An entry in a custom
+npm cache below home follows the same rules in the daily job, but the preview
+covers only the default location.
+
+### Node compile caches
+
+Node keeps compiled code in a separate directory for each Node version. The
+policy covers `node-compile-cache` in `/tmp`, `/var/tmp` and `~/.cache`, plus
+`~/.cache/*/compile-cache` and `~/.cache/*/node-compile-cache`.
+
+A directory qualifies when its Node version is neither installed nor running
+and nothing used it for seven days. The most recently used directory in each
+location waits 30 days. Installed versions come from NVM, `/usr/bin/node`,
+`/usr/local/bin/node` and `~/.local/bin/node`. If any of these or a running Node
+process cannot be identified, nothing is removed and the result reports
+`node_version_unknown`. Directories that belong to another account, including
+root, are listed as `other_owner` and kept.
+
+### Yarn
+
+Yarn 2+ shares `~/.yarn/berry` between projects. Maintenance changes it only
+under disk pressure, and only for parts of at least 64 MiB:
+
+1. Registry metadata goes first. Yarn requests it again when it next resolves a
+   dependency.
+2. Archives go next, least recently used first, until enough space is free.
+   Archives named by any `yarn.lock` below home always stay, so those projects
+   can still install offline. Archives used within a day also stay.
+
+Lockfiles are found in ordinary home directories and in T3, Codex and
+Basaltwater worktrees. Other hidden home directories, `node_modules` and `.git`
+are not searched. An incomplete search, a network mount or a running Yarn
+process defers both steps.
+
+`enableOfflineMode: true` or `enableNetwork: false` in any `.yarnrc.yml` that the
+search finds turns this policy off. For offline projects stored elsewhere, create
+`~/.yarn/berry/.basaltwater-keep`. The `index` directory is never removed: with
+`nmMode: hardlinks-global` its files are linked into projects.
+
+The AWS Amplify CLI in `~/.amplify` appears in the inventory as
+`installed-software`. It is not a cache and has no automatic cleanup.
 
 ## Go build cache cleanup
 

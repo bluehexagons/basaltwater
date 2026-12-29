@@ -101,6 +101,10 @@ class StorageInventoryTests(unittest.TestCase):
             ".nvm/versions/node": "node-runtimes",
             ".nvm/.cache": "node-downloads",
             "go/pkg/mod": "go-modules",
+            ".yarn/berry/cache": "yarn-archives",
+            ".yarn/berry/metadata": "yarn-metadata",
+            ".yarn/berry/index": "yarn-file-store",
+            ".amplify": "installed-software",
             ".local/share/containers/storage": "container-storage",
             ".local/share/godot/export_templates": "godot-templates",
             ".local/share/basaltwater/t3code": "t3-launcher",
@@ -387,6 +391,17 @@ class StorageInventoryTests(unittest.TestCase):
             self.assertEqual(report["candidates"][0]["cleanup_convention"], "npm-content")
             self.assertIn("npm-content", report["cleanup_conventions"])
         self.assertNotIn("cleanup_convention", self.inspect(npx)["candidates"][0])
+
+    def test_yarn_guidance_separates_archives_from_registry_metadata(self) -> None:
+        expected = {".yarn/berry/cache": "yarn-archives", ".yarn/berry/metadata": "yarn-metadata",
+                    ".cache/yarn": "yarn-archives", ".yarn/berry/index": None, ".amplify": None}
+        for relative, convention in expected.items():
+            path = self.home / relative
+            path.mkdir(parents=True)
+            with self.subTest(path=relative):
+                report = self.inspect(path)
+                self.assertEqual(report["candidates"][0].get("cleanup_convention"), convention)
+                self.assertEqual(set(report["cleanup_conventions"]), {convention} - {None})
 
     def test_cache_convention_keeps_partial_measurement_and_shared_scan_limits(self) -> None:
         cache = self.home / ".cache" / "ms-playwright"

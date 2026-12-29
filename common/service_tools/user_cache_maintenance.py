@@ -32,6 +32,7 @@ from lib.agent.storage import (
 )
 from lib.cleanup_paths import process_uses_path, remove_checked_path
 from lib.cleanup_process_observer import CacheName, observed_cache_in_use, use_process_observer
+from lib.developer_cache import developer_caches, npx_cache
 from lib.download_cache import download_caches
 from lib.go_cache_cleanup import clean_go_build_cache
 from lib.logging_utils import get_service_logger, log_event
@@ -45,17 +46,14 @@ from lib.maintenance_defaults import (
     GO_BUILD_CACHE_MAX_BYTES,
     GO_MODULE_CACHE_MAX_BYTES,
     NPM_CACHE_MAX_BYTES,
-    NPM_NPX_CACHE_MAX_BYTES,
     OPENCODE_CACHE_MAX_BYTES,
     PIP_CACHE_MAX_BYTES,
-    STALE_NPX_CACHE_MAX_AGE_DAYS,
     STALE_USER_TOOL_CACHE_MAX_AGE_DAYS,
     STALE_USER_TOOL_TMP_MAX_AGE_DAYS,
     T3_ROTATED_LOG_MAX_AGE_DAYS,
     T3_ROTATED_LOG_MAX_BYTES,
-    USER_CACHE_FREE_MAX_BYTES,
-    USER_CACHE_FREE_MIN_BYTES,
     USER_CACHE_PRESSURE_MIN_BYTES,
+    user_cache_free_target,
 )
 from lib.types import BYTES_PER_MB, JSONDict
 from lib.streamed_process import CommandOutputLimitError, run_captured
@@ -440,7 +438,7 @@ def storage_pressure(path: str) -> bool:
     except OSError as exc:
         log_event(logger, "Cannot assess cache filesystem", level=WARNING, error=str(exc))
         return False
-    target = min(USER_CACHE_FREE_MAX_BYTES, max(USER_CACHE_FREE_MIN_BYTES, usage.total // 5))
+    target = user_cache_free_target(usage.total)
     if usage.free >= target:
         return False
     log_event(
@@ -651,6 +649,16 @@ def cleanup_stale_children(
     return failures
 
 
+def _report_retention(result: JSONDict) -> list[str]:
+    """Log one cache's retention result and return a failed removal."""
+    counts: Counter[str] = Counter()
+    for item in result["items"]:
+        counts[item["reason"]] += item.get("count", 1)
+    log_event(logger, "Tool download retention", counts=dict(counts),
+              **{key: value for key, value in result.items() if key != "items"})
+    return [f"{result['cache']} cleanup: {result['issue']}"] if result["status"] == "failed" else []
+
+
 def cleanup_npm_cache(context: UserContext, *, dry_run: bool) -> list[str]:
     """Garbage-collect npm cache data and enforce a high-water size limit."""
     path, executable, failure = query_cache_path(
@@ -663,8 +671,14 @@ def cleanup_npm_cache(context: UserContext, *, dry_run: bool) -> list[str]:
         return [failure]
     if path is None or executable is None:
         return []
+    failures: list[str] = []
+    default_path = os.path.join(context.home, ".npm")
+    npx_path = os.path.join(path, "_npx")
+    # Entries in the default cache are checked with the other developer caches.
+    if path != default_path and is_safe_managed_path(context, npx_path, "npx"):
+        failures = _report_retention(npx_cache(Path(context.home), root=Path(npx_path), apply=not dry_run))
     activity = _cache_activity(path, ("npm", "npx", "pnpm", "yarn"))
-    if activity == "incomplete" and path == os.path.join(context.home, ".npm"):
+    if activity == "incomplete" and path == default_path:
         from lib.agent.task_storage import npm_content_cache
 
         result = npm_content_cache(
@@ -681,29 +695,11 @@ def cleanup_npm_cache(context: UserContext, *, dry_run: bool) -> list[str]:
             recovery_path=result.get("recovery_path"), issues=result["issues"],
         )
         if result["status"] in ("failed", "uncertain"):
-            return [f"Default npm download cache cleanup: {result['status']}"]
-        return []
+            return [*failures, f"Default npm download cache cleanup: {result['status']}"]
+        return failures
     if activity != "idle":
-        return []
+        return failures
 
-    npx_path = os.path.join(path, "_npx")
-    if process_uses_path(npx_path):
-        log_event(
-            logger,
-            "npm npx workspace cleanup deferred while path is in use",
-            path=npx_path,
-        )
-        failures: list[str] = []
-    else:
-        failures = cleanup_managed_directory(
-            context,
-            label="npm npx workspaces",
-            path=npx_path,
-            max_bytes=NPM_NPX_CACHE_MAX_BYTES,
-            max_age_days=STALE_NPX_CACHE_MAX_AGE_DAYS,
-            process_names=("npm", "npx"),
-            dry_run=dry_run,
-        )
     usage, inventory_failure = inventory_cache(context, "npm", path)
     if inventory_failure:
         failures.append(inventory_failure)
@@ -1342,11 +1338,9 @@ def run_user_cache_maintenance(context: UserContext, *, dry_run: bool, include_p
     failures.extend(cleanup_lifespans(context, dry_run=dry_run))
     if include_podman:
         failures.extend(cleanup_podman_images(context, dry_run=dry_run))
-    for result in download_caches(context.home, apply=not dry_run):
-        counts = Counter(item["reason"] for item in result.pop("items"))
-        log_event(logger, "Tool download retention", **result, counts=dict(counts))
-        if result["status"] == "failed":
-            failures.append(f"{result['cache']} cleanup: {result['issue']}")
+    for result in (*download_caches(context.home, apply=not dry_run),
+                   *developer_caches(context.home, apply=not dry_run)):
+        failures.extend(_report_retention(result))
     failures.extend(cleanup_electron_downloads(context, dry_run=dry_run))
     failures.extend(cleanup_uv_cache(context, dry_run=dry_run))
     failures.extend(cleanup_npm_cache(context, dry_run=dry_run))

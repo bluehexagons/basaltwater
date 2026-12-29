@@ -20,8 +20,7 @@ from lib.maintenance_defaults import (
     PODMAN_IMAGE_PRESSURE_RETENTION_DAYS,
     PODMAN_IMAGE_RETENTION_DAYS,
     PODMAN_KEEP_LABEL,
-    USER_CACHE_FREE_MAX_BYTES,
-    USER_CACHE_FREE_MIN_BYTES,
+    user_cache_free_target,
 )
 from lib.streamed_process import run_captured
 from lib.validation import validate_filesystem_path
@@ -403,7 +402,7 @@ def clean_podman_images(*, apply: bool = False) -> dict:
         if total is None or total <= 0 or free is None:
             raise _Unknown("filesystem_measurement_unavailable")
         result["free_bytes_before"] = free
-        threshold = min(USER_CACHE_FREE_MAX_BYTES, max(USER_CACHE_FREE_MIN_BYTES, total // 5))
+        threshold = user_cache_free_target(total)
         pressure = free < threshold
         retention = PODMAN_IMAGE_PRESSURE_RETENTION_DAYS if pressure else PODMAN_IMAGE_RETENTION_DAYS
         cutoff = max(0, int(time.time()) - retention * 86400)

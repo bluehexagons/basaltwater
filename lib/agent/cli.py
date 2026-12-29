@@ -208,6 +208,7 @@ _AGENT_HOST_DISK_WARNING_FREE = 4 * BYTES_PER_GB
 _AGENT_HOST_DISK_CRITICAL_FREE = BYTES_PER_GB
 _AGENT_STORAGE_WARNING_BYTES = {
     "npm_cache": 2 * BYTES_PER_GB,
+    "yarn_cache": 2 * BYTES_PER_GB,
     # Two Playwright runtimes each keep a current and a previous release. Four
     # different builds of Chromium, its headless shell and Firefox reach about 4 GiB.
     "browser_cache": 5 * BYTES_PER_GB,

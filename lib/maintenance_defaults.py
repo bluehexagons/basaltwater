@@ -41,6 +41,8 @@ CLEANUP_COMMAND_TIMEOUT_SECONDS = 600
 USER_CACHE_FREE_MIN_BYTES = 2 * BYTES_PER_GB
 USER_CACHE_FREE_MAX_BYTES = 8 * BYTES_PER_GB
 USER_CACHE_PRESSURE_MIN_BYTES = BYTES_PER_GB // 16
+# Even under pressure, leave anything used within the last day alone.
+USER_CACHE_PRESSURE_MIN_IDLE_DAYS = 1
 PODMAN_IMAGE_RETENTION_DAYS = 7
 PODMAN_IMAGE_PRESSURE_RETENTION_DAYS = 1
 PODMAN_KEEP_LABEL = "io.basaltwater.keep"
@@ -54,6 +56,10 @@ CODEX_CACHE_MAX_BYTES = BYTES_PER_GB
 STALE_USER_TOOL_CACHE_MAX_AGE_DAYS = 90
 STALE_USER_TOOL_TMP_MAX_AGE_DAYS = 7
 STALE_NPX_CACHE_MAX_AGE_DAYS = 30
+# Compile caches of Node versions that are neither installed nor running. The
+# last one used in a directory can belong to a program that embeds Node.
+STALE_NODE_COMPILE_CACHE_MAX_AGE_DAYS = 7
+STALE_NODE_COMPILE_CACHE_LATEST_MAX_AGE_DAYS = 30
 T3_ROTATED_LOG_MAX_BYTES = BYTES_PER_GB // 4
 T3_ROTATED_LOG_MAX_AGE_DAYS = 14
 
@@ -81,6 +87,11 @@ SETUP_STORAGE_PEAK_MIB = 512
 SETUP_STORAGE_TMP_RESERVE_MIB = 64
 SETUP_STORAGE_TMP_PEAK_MIB = 128
 SETUP_STORAGE_MIN_INODES = 10000
+
+
+def user_cache_free_target(total_bytes: int) -> int:
+    """Return the free space that user caches should leave on their filesystem."""
+    return min(USER_CACHE_FREE_MAX_BYTES, max(USER_CACHE_FREE_MIN_BYTES, total_bytes // 5))
 
 
 def build_node_restore_marker(home: str) -> str:

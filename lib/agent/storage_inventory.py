@@ -25,6 +25,7 @@ HOST_STORAGE_ROOTS = {
     "antigravity_runtime": ".t3/tools/antigravity-acp",
     "browser_cache": ".cache/ms-playwright",
     "npm_cache": ".npm",
+    "yarn_cache": ".yarn/berry",
     "t3_scratch": ".t3/scratch",
     "workspace": "repos",
 }
@@ -33,6 +34,10 @@ _HOST_SCAN_SECONDS = 5
 _ROOTS = (
     (".cache", "tool-caches", "Rebuildable caches; inspect the largest child and check active tools before choosing a native cleanup command."),
     (".npm", "npm-cache", "Downloaded packages, npx installs and logs; cleaning costs future downloads. Preserve npm configuration."),
+    (".yarn/berry/cache", "yarn-archives", "Package archives shared by Yarn 2+ projects. Offline installs and running Plug'n'Play projects read them. Preview daily retention with basaltw agent storage downloads."),
+    (".yarn/berry/metadata", "yarn-metadata", "Registry metadata Yarn reads when it resolves new or changed dependencies. Installs from an unchanged lockfile work without it, so evict it before archives."),
+    (".yarn/berry/index", "yarn-file-store", "Files hard-linked into projects that use nmMode hardlinks-global. Deleting them here frees no space while a project still links them."),
+    (".amplify", "installed-software", "AWS Amplify CLI: installed programs and libraries, not a cache. Its admin directory can hold sign-in tokens. Update or uninstall with the Amplify CLI; do not delete parts of it to free space."),
     (".local/share/pnpm/store", "pnpm-store", "Shared package store; use the installed package manager and account for active installs and offline dependencies."),
     (".local/share/basaltwater/worktrees", "managed-worktrees", "Basaltwater-owned worktrees: inspect workspace status and preview workspace remove; preserve dirty/unmerged/unowned work and ignored evidence. T3 owns its separate worktrees."),
     (".local/state/basaltwater/agent-backups", "agent-backups", "Recovery snapshots: use managed agent maintenance and preserve the selected rollback and running executables; age alone does not establish redundancy."),
@@ -95,6 +100,16 @@ _CACHE_REVIEWS = {
         "preserve": "Keep the latest testing browsers AND older revisions required by installed projects or managed tooling; revision age alone is insufficient.",
         "cost": "Removed browser payloads require downloads; different Playwright packages can require different revisions.",
     },
+    "yarn-archives": {
+        "check": "Preview basaltw agent storage downloads. It matches Yarn 2+ archives to yarn.lock files below home and checks running Yarn processes. Yarn 1 keeps a separate cache in ~/.cache/yarn, which has no automatic retention.",
+        "preserve": "Keep archives that a project's yarn.lock names; offline installs fail when one is missing. Projects on another account or an unscanned path are not detected.",
+        "cost": "Yarn downloads removed archives again when a project needs them.",
+    },
+    "yarn-metadata": {
+        "check": "Check for running Yarn processes and for enableOfflineMode in .yarnrc.yml, which resolves from this metadata without the network.",
+        "preserve": "Keep package archives and Yarn configuration; only the metadata directory is disposable.",
+        "cost": "Yarn requests package metadata again the next time it resolves a dependency.",
+    },
     "project-toolchain": {
         "check": "The directory name suggests a toolchain cache. Read its project's installer and version/checksum lock; distinguish downloaded archives, installed executables/templates and retained evidence.",
         "preserve": "Keep required installed tools and templates. Before removing duplicate archives, verify checksums, active use, a retained copy and the installer's restore behavior.",
@@ -108,6 +123,10 @@ def _cache_convention(path: str, home: str) -> str | None:
     target = Path(path)
     if target in (Path(home) / ".npm", Path(home) / ".npm/_cacache"):
         return "npm-content"
+    if target in (Path(home) / ".yarn/berry/cache", Path(home) / ".cache/yarn"):
+        return "yarn-archives"
+    if target == Path(home) / ".yarn/berry/metadata":
+        return "yarn-metadata"
     if target.parent != Path(home) / ".cache":
         return None
     if target.name == "go-build":
@@ -610,7 +629,7 @@ def add_storage_parser(commands: argparse._SubParsersAction) -> None:
     mode.add_argument("--dry-run", action="store_true", help="Preview without deleting (default)")
     mode.add_argument("--apply", action="store_true", help="Remove the rule's generated directories after preflight")
     clean.add_argument("--json", action="store_true", help="Emit one JSON result object")
-    actions.add_parser("downloads", help="Preview daily retention for managed Playwright and NVM downloads without deleting files")
+    actions.add_parser("downloads", help="Preview daily retention for Playwright, NVM, npx, Node compile and Yarn caches without deleting files")
     go = actions.add_parser("clean-go-build", help="Preview native Go build-cache cleanup with active-build checks")
     go.add_argument("--apply", action="store_true", help="Execute go clean -cache within authorized cleanup scope")
     podman = actions.add_parser("clean-podman", help="Preview age-limited unused test images and abandoned Buildah builders")
@@ -681,9 +700,11 @@ def run_storage_command(args: argparse.Namespace) -> int:
             result = list_artifacts(home)
             return write_result(success(**result))
         if args.agent_storage_command == "downloads":
+            from lib.developer_cache import developer_caches
             from lib.download_cache import download_caches
 
-            caches = download_caches(pwd.getpwuid(os.geteuid()).pw_dir)
+            home = pwd.getpwuid(os.geteuid()).pw_dir
+            caches = [*download_caches(home), *developer_caches(home)]
             return write_result(from_report(
                 {"read_only": True, "caches": caches}, ok=all(c["status"] != "deferred" for c in caches),
                 issue="inventory_incomplete", error="Check the deferred cache before relying on its preview",

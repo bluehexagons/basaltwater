@@ -295,9 +295,13 @@ class DownloadRetentionTests(unittest.TestCase):
         agent_storage_inventory.add_storage_parser(parser.add_subparsers())
         args = parser.parse_args(["storage", "downloads", "--json"])
         out = StringIO()
-        with patch.object(agent_storage_inventory.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(self.home))), redirect_stdout(out):
+        developer = {"cache": "npx", "status": "ready", "items": [], "candidate_bytes": 0, "removed_bytes": 0}
+        with patch.object(agent_storage_inventory.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(self.home))), \
+             patch("lib.developer_cache.developer_caches", return_value=[developer]) as developer_caches, redirect_stdout(out):
             self.assertEqual(agent_storage_inventory.run_storage_command(args), 0)
+        developer_caches.assert_called_once_with(str(self.home))
         report = json.loads(out.getvalue())
+        self.assertEqual(report["caches"][-1], developer)
         self.assertTrue(report["read_only"])
         self.assertEqual(self.reasons(report["caches"][0])[old.name], "eligible")
         self.assertTrue(old.exists())

@@ -130,9 +130,14 @@ environment without loading interactive login profiles, and apply these
 bounded policies:
 
 - npm runs its supported verification and garbage collection, then uses a
-  forced clean if the cache still exceeds 2 GiB or disk space is low. Rebuildable
-  `_npx` workspaces are removed when they exceed 1 GiB or have had
-  no activity for 30 days, and only while npm and npx are idle;
+  forced clean if the cache still exceeds 2 GiB or disk space is low;
+- [npx entries](../agents/storage-cleanup-caches.md#npx-entries) are checked one
+  by one. Each expires after 30 days without use, even while npm runs another
+  package;
+- [Node compile caches](../agents/storage-cleanup-caches.md#node-compile-caches)
+  are removed once their Node version is neither installed nor running;
+- [Yarn 2+ metadata and archives](../agents/storage-cleanup-caches.md#yarn) are
+  evicted only under disk pressure. Archives named by a project's lockfile stay;
 - pip purges above 2 GiB or under disk pressure. uv runs its supported prune
   operation. Go cleans build and module caches above 2 GiB and 5 GiB
   respectively, or under disk pressure;
@@ -211,7 +216,7 @@ bounded policies:
 
 Disk pressure means the cache's own filesystem has less than 20% available,
 with that free-space target bounded between 2 and 8 GiB. Reserved filesystem
-blocks do not count as available. Under pressure, npm, pip, Go, npx, and the
+blocks do not count as available. Under pressure, npm, pip, Go, npx, Yarn, and the
 allowlisted agent caches can be evicted below their normal size limits, but
 caches smaller than 64 MiB are retained unless their ordinary age/size policy
 selects them. Cleanup rechecks space before each eviction, so later caches
@@ -233,8 +238,8 @@ Cache eviction is deferred while a matching tool or referencing process is
 running, including processes that reference the cache only through an open file.
 Descriptor inspection is bounded; unavailable coverage, including protected
 account processes, defers broader cache maintenance. For the default Electron,
-Playwright, NVM download, pip, uv and disposable artifact paths, the managed launcher also checks protected account
-processes. It returns only the labels of caches with an open file, working
+Playwright, NVM download, npx, Yarn, pip, uv and disposable artifact paths, the
+managed launcher also checks protected account processes. It returns only the labels of caches with an open file, working
 directory, or executable inside them. Known references, scan failures, and
 custom paths with incomplete coverage still defer deletion.
 
@@ -242,8 +247,8 @@ For npm's default cache, the job can still evict just `~/.npm/_cacache` under
 disk pressure or above its size limit. It uses the same owned local inventory, package-manager activity
 checks and identity-checked disposal as the
 [one-time npm cleanup task](../agents/storage-cleanup.md#host-evidence-and-approved-cache-operations).
-This path preserves npx workspaces, npm logs and configuration, and custom
-cache locations. A known cache reference or active package manager defers
+This path preserves npm logs and configuration and custom cache locations.
+Npx entries have their own check, described above. A known cache reference or active package manager defers
 eviction. Symbolic links and paths outside the configured user's home are
 never followed or removed. OpenCode data under `.local/share/opencode`, Codex sessions,
 memories, credentials and plugins, Claude Code's `~/.claude` and installed

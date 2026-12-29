@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -479,6 +480,11 @@ class TestUserCachePolicies(unittest.TestCase):
                 {"cache": "nvm-downloads", "status": "failed", "issue": "disposal_failed", "items": []},
             ],
         ) as downloads, patch.object(
+            user_cache_maintenance, "developer_caches", return_value=[
+                {"cache": "npx", "status": "applied", "items": []},
+                {"cache": "yarn-metadata", "status": "failed", "issue": "disposal_failed", "items": []},
+            ],
+        ) as developer, patch.object(
             user_cache_maintenance, "cleanup_electron_downloads", return_value=[],
         ), patch.object(user_cache_maintenance, "cleanup_uv_cache", return_value=[]), patch.object(
             user_cache_maintenance, "cleanup_npm_cache", return_value=["npm failed"],
@@ -487,12 +493,14 @@ class TestUserCachePolicies(unittest.TestCase):
         ), patch.object(user_cache_maintenance, "cleanup_agent_caches", return_value=[]):
             self.assertEqual(
                 user_cache_maintenance.run_user_cache_maintenance(self.context, dry_run=True),
-                ["artifact failed", "Podman failed", "nvm-downloads cleanup: disposal_failed", "npm failed"],
+                ["artifact failed", "Podman failed", "nvm-downloads cleanup: disposal_failed",
+                 "yarn-metadata cleanup: disposal_failed", "npm failed"],
             )
         self.assertEqual(artifacts.call_args.args, (self.context.home,))
         self.assertTrue(artifacts.call_args.kwargs["dry_run"])
         podman.assert_called_once_with(self.context, dry_run=True)
-        downloads.assert_called_once_with(self.context.home, apply=False)
+        for caches in (downloads, developer):
+            caches.assert_called_once_with(self.context.home, apply=False)
 
     def test_exact_restricted_deferral_is_informational_and_explicitly_skipped(self):
         result = {
@@ -558,14 +566,14 @@ class TestUserCachePolicies(unittest.TestCase):
 
     @patch("common.service_tools.user_cache_maintenance.run_cleanup_command", return_value=None)
     @patch("common.service_tools.user_cache_maintenance.process_uses_path", return_value=False)
-    @patch("common.service_tools.user_cache_maintenance.cleanup_managed_directory", return_value=[])
+    @patch("common.service_tools.user_cache_maintenance.npx_cache")
     @patch("common.service_tools.user_cache_maintenance.inventory_cache")
     @patch("common.service_tools.user_cache_maintenance.query_cache_path")
     def test_npm_verifies_and_cleans_only_when_oversized(
         self,
         mock_query,
         mock_inventory,
-        mock_directory_cleanup,
+        mock_npx,
         _path_active,
         mock_cleanup,
     ):
@@ -579,21 +587,29 @@ class TestUserCachePolicies(unittest.TestCase):
         failures = user_cache_maintenance.cleanup_npm_cache(self.context, dry_run=False)
 
         self.assertEqual(failures, [])
-        mock_directory_cleanup.assert_called_once_with(
-            self.context,
-            label="npm npx workspaces",
-            path="/home/agent/.npm/_npx",
-            max_bytes=user_cache_maintenance.NPM_NPX_CACHE_MAX_BYTES,
-            max_age_days=user_cache_maintenance.STALE_NPX_CACHE_MAX_AGE_DAYS,
-            process_names=("npm", "npx"),
-            dry_run=False,
-        )
+        # The default cache's npx entries belong to the developer cache policy.
+        mock_npx.assert_not_called()
         self.assertEqual(mock_cleanup.call_count, 2)
         self.assertEqual(mock_cleanup.call_args_list[0].args[1], ["npm", "cache", "verify"])
         self.assertEqual(
             mock_cleanup.call_args_list[1].args[1],
             ["npm", "cache", "clean", "--force"],
         )
+
+    def test_custom_npm_cache_checks_npx_entries_even_when_npm_activity_is_unknown(self):
+        for path, checked in (("/home/agent/work/npm-cache", True), ("/home/agent/.npm", False), ("/srv/npm", False)):
+            with self.subTest(path=path), patch.object(
+                user_cache_maintenance, "query_cache_path", return_value=(path, "npm", None),
+            ), patch.object(user_cache_maintenance, "_cache_activity", return_value="active"), patch.object(
+                user_cache_maintenance, "npx_cache",
+                return_value={"cache": "npx", "status": "failed", "issue": "disposal_failed", "items": []},
+            ) as npx:
+                self.assertEqual(user_cache_maintenance.cleanup_npm_cache(self.context, dry_run=False),
+                                 ["npx cleanup: disposal_failed"] if checked else [])
+                if checked:
+                    npx.assert_called_once_with(Path("/home/agent"), root=Path(path) / "_npx", apply=True)
+                else:
+                    npx.assert_not_called()
 
     @patch("common.service_tools.user_cache_maintenance.run_cleanup_command", return_value=None)
     @patch("common.service_tools.user_cache_maintenance.process_uses_path", return_value=False)
@@ -791,7 +807,7 @@ class TestUserCacheMain(unittest.TestCase):
                 stack.enter_context(patch.object(user_cache_maintenance, "clean_artifacts",
                                                  return_value={"selected": 0, "deferred": 0, "failures": []}))
                 log = stack.enter_context(patch.object(user_cache_maintenance, "log_event"))
-                for policy in ("cleanup_agent_storage", "download_caches", "cleanup_electron_downloads", "cleanup_uv_cache",
+                for policy in ("cleanup_agent_storage", "download_caches", "developer_caches", "cleanup_electron_downloads", "cleanup_uv_cache",
                                "cleanup_pip_cache", "cleanup_go_cache", "cleanup_agent_caches"):
                     stack.enter_context(patch.object(user_cache_maintenance, policy, return_value=[]))
                 stack.enter_context(patch.object(user_cache_maintenance, "cleanup_npm_cache", return_value=other_errors))

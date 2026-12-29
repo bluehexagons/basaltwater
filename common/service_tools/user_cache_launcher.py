@@ -163,6 +163,8 @@ def _active_caches(uid: int, home: str, *, worker_pid: int | None = None) -> lis
     roots = {name: os.path.join(home, ".cache", name) for name in _CACHE_NAMES}
     roots["nvm-downloads"] = os.path.join(home, ".nvm", ".cache", "bin")
     roots["browser-test-runs"] = os.path.join(home, ".local", "state", "basaltwater", "browser-tests")
+    roots["npx"] = os.path.join(home, ".npm", "_npx")
+    roots["yarn"] = os.path.join(home, ".yarn", "berry")
 
     def read(descriptor: int, deadline: float) -> set[str]:
         active: set[str] = set()

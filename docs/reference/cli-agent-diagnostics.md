@@ -419,9 +419,10 @@ state, shared roots such as `~/repos`, and directories outside your home.
 ## Tool download retention
 
 `basaltw agent storage downloads --json` previews the current user's
-[Playwright and NVM retention policy](../agents/storage-cleanup-caches.md#browser-and-node-downloads).
-It has no apply mode. Each entry in `caches` includes a status, per-item reasons,
-candidate bytes before activity checks and zero removed bytes. An incomplete
+[retention policy](../agents/storage-cleanup-caches.md#browser-and-node-downloads)
+for Playwright, NVM, npx, Node compile and Yarn 2+ caches. It has no apply mode.
+Each entry in `caches` includes a status, per-item reasons, candidate bytes
+before activity checks and zero removed bytes. An incomplete
 inventory returns `ok: false`. A complete inventory can still include downloads
 blocked by active processes or limited process visibility. Full user-cache
 maintenance rechecks eligibility before deleting anything.

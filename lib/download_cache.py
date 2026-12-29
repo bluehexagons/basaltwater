@@ -102,6 +102,22 @@ def _verify_browser(path: str, name: str, cutoff: float, allocated: int) -> None
     raise OSError("Isolated Playwright download changed during cleanup")
 
 
+def _record_error(result: dict, exc: Exception, *, disposing: bool) -> None:
+    """Unreadable manifests or locks are not evidence that a download is obsolete."""
+    if isinstance(exc, CleanupPathError):
+        result.update(status="failed", issue="disposal_failed", recovery_path=exc.recovery_path)
+        return
+    reason = str(exc) if type(exc) is ValueError and re.fullmatch("[a-z_]{1,48}", str(exc)) else "inventory_unavailable"
+    if reason == "retention_disabled":
+        result.update(status="disabled")
+    elif reason == "offline_mode":
+        result.update(status="disabled", issue=reason)
+    elif disposing and isinstance(exc, OSError):
+        result.update(status="failed", issue="disposal_failed")
+    else:
+        result.update(status="deferred", issue=reason)
+
+
 def _reconcile(home: Path, cache: CacheName, *, apply: bool) -> dict:
     browser = cache == "ms-playwright"
     root = home / (".cache/ms-playwright" if browser else ".nvm/.cache/bin")
@@ -187,17 +203,8 @@ def _reconcile(home: Path, cache: CacheName, *, apply: bool) -> dict:
                     if removed:
                         result["removed_bytes"] += size
                 disposing = False
-    except CleanupPathError as exc:
-        result.update(status="failed", issue="disposal_failed", recovery_path=exc.recovery_path)
     except (OSError, ValueError, IndexError, RuntimeError) as exc:
-        # Unreadable manifests or locks are not evidence that a download is obsolete.
-        reason = str(exc) if type(exc) is ValueError and re.fullmatch("[a-z_]{1,48}", str(exc)) else "inventory_unavailable"
-        if reason == "retention_disabled":
-            result.update(status="disabled")
-        elif disposing and isinstance(exc, OSError):
-            result.update(status="failed", issue="disposal_failed")
-        else:
-            result.update(status="deferred", issue=reason)
+        _record_error(result, exc, disposing=disposing)
     return result
 
 

@@ -284,8 +284,12 @@ class ProcessInspectionTests(unittest.TestCase):
         (account / "fd/7").symlink_to("/home/agent/.cache/ms-playwright/chromium-1234/chrome")
         (account / "fd/8").symlink_to("/home/agent/.nvm/.cache/bin/node-v24.0.0-linux-x64/node.tar.xz")
         (account / "fd/9").symlink_to("/home/agent/.local/state/basaltwater/browser-tests/run-test0000/trace.zip")
+        (account / "fd/10").symlink_to("/home/agent/.npm/_npx/0123456789abcdef/node_modules/tool/cli.js")
+        (account / "fd/11").symlink_to("/home/agent/.yarn/berry/cache/example-npm-1.0.0-0123456789-10c0.zip")
+        (account / "fd/12").symlink_to("/home/agent/.npm/_cacache/content")
         self.assertEqual(launcher._active_caches(1000, "/home/agent"),
-                         ["basaltwater-artifacts", "browser-test-runs", "electron", "ms-playwright", "nvm-downloads"])
+                         ["basaltwater-artifacts", "browser-test-runs", "electron", "ms-playwright", "npx", "nvm-downloads",
+                          "yarn"])
         with patch.object(launcher, "MAX_FDS", 1):
             with self.assertRaisesRegex(OSError, "descriptor inventory limit"):
                 launcher._active_caches(1000, "/home/agent")

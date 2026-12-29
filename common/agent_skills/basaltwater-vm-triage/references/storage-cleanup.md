@@ -34,6 +34,7 @@ approval after checking active workloads.
 | Target | Preview and retention |
 | --- | --- |
 | Playwright and NVM | `basaltw agent storage downloads --json`. Review each reason. Keep browsers for unregistered projects too. Verify toolchain locks and checksums. Preserve installed dependencies and export templates. |
+| npx, Node compile and Yarn 2+ | The same preview. [Daily rules](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/storage-cleanup-caches.md#npx-entries) keep running tools, installed Node versions and archives a lockfile names. Yarn 1's `~/.cache/yarn` is only labelled. `~/.amplify` is installed software. |
 | npm | Inspect `_cacache` metadata. Even offline `npm cache verify` deletes entries. Authorized `npm --cache /exact/cache cache clean --force` evicts content. Preserve config and active `_npx`. On EROFS check partial effects even if size is unchanged. Never bypass the restriction. |
 | Go | `basaltw agent storage clean-go-build --json`. Respect activity deferrals. The guard recognizes waiting `go run` wrappers. Preserve modules and toolchains. |
 | Rootless Podman | `basaltw agent storage clean-podman --json`. Review [creation age and references](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/storage-cleanup-caches.md#podman-image-cleanup). Old unused tagged images and abandoned unmounted Buildah containers can qualify. Pin with `io.basaltwater.keep`. Preserve ordinary containers, pinned or mounted builders, volumes and persistent caches. Broad pruning can delete cache mounts. |

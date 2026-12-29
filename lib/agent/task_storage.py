@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import selectors
 import signal
 import stat
@@ -23,6 +24,15 @@ from lib.validation import validate_filesystem_path
 
 STORAGE_OPERATIONS = ("none", "review", "npm-content-cache", "go-build-cache", "podman-images")
 _OUTPUT_LIMIT = 128 * 1024
+# Node 24 names its main thread "MainThread" and Node 26 "node-MainThread".
+NODE_PROCESS_NAMES = (b"node", b"nodejs", b"MainThread", b"node-MainThread")
+_TOOL_SCRIPTS = {
+    b"npm": re.compile(rb"npm-cli\.js"),
+    b"npx": re.compile(rb"npx-cli\.js"),
+    b"pnpm": re.compile(rb"pnpm\.cjs"),
+    # Corepack and nvm start "yarn"; projects can pin .yarn/releases/yarn-4.9.1.cjs.
+    b"yarn": re.compile(rb"yarn(?:pkg)?(?:-[0-9A-Za-z.-]{1,64})?(?:\.c?js)?"),
+}
 
 
 def validate_storage_operation(task: dict) -> str:
@@ -40,8 +50,9 @@ def validate_storage_operation(task: dict) -> str:
     return operation
 
 
-def _npm_activity() -> bool:
+def _npm_activity(tools: tuple[bytes, ...] = (b"npm", b"npx", b"pnpm", b"yarn")) -> bool:
     """Check ordinary package-manager identities without exposing arguments."""
+    scripts = tuple(_TOOL_SCRIPTS[tool] for tool in tools)
     deadline = time.monotonic() + 3
     with os.scandir("/proc") as entries:
         for index, entry in enumerate(entries):
@@ -57,15 +68,15 @@ def _npm_activity() -> bool:
                 if len(name) > 64:
                     raise ValueError("Process metadata incomplete")
                 if any(name == tool or name.startswith(tool + b" ") or name.startswith(tool + b"-")
-                       for tool in (b"npm", b"npx", b"pnpm", b"yarn")):
+                       for tool in tools):
                     return True
-                if name in (b"node", b"nodejs", b"node-MainThread"):
+                if name in NODE_PROCESS_NAMES:
                     with open(entry.path + "/cmdline", "rb") as source:
                         args = source.read(65537)
                     if len(args) > 65536 or not args.endswith(b"\0"):
                         raise ValueError("Process arguments incomplete")
-                    if any(os.path.basename(arg) in (b"npm-cli.js", b"npx-cli.js", b"pnpm.cjs", b"yarn.js")
-                           for arg in args.split(b"\0")):
+                    if any(script.fullmatch(os.path.basename(arg))
+                           for arg in args.split(b"\0") for script in scripts):
                         return True
             except FileNotFoundError:
                 continue
