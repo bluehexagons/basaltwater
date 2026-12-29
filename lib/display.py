@@ -563,6 +563,8 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
             print("Web interface sources: loopback only")
         if "t3code" in config.web_interfaces and config.publish_t3_https:
             print("T3 HTTPS gateway: " + (", ".join(web_sources) or "loopback only"))
+        if "t3code" in config.web_interfaces and not web_sources and config.system_type != "agent_cachyos":
+            print("T3 Code LAN access: add --web-interface-source CLIENT_IP_OR_CIDR to allow HTTPS from a browser or app.")
         if "t3code" in config.web_interfaces and bind in {"0.0.0.0", "::"}:
             print("Warning: Direct T3 Code and device pairing HTTP can send credentials without encryption.")
             print("  Use direct HTTP only over localhost or in a controlled test environment. Prefer the HTTPS gateway.")

@@ -853,6 +853,13 @@ class T3CodeWebTest(unittest.TestCase):
         validate_web_interface_settings(config)
         self.assertEqual(config.effective_web_interface_sources(), ["192.168.0.0/24"])
 
+    def test_two_ipv6_clients_are_individual_hosts(self) -> None:
+        config = self._config(web_interface_sources=["fd00::10", "fd00::11"])
+        validate_web_interface_settings(config)
+        self.assertEqual(config.effective_web_interface_sources(), ["fd00::10", "fd00::11"])
+        with self.assertRaisesRegex(ValueError, "Duplicate --web-interface-source"):
+            validate_web_interface_settings(self._config(web_interface_sources=["fd00::10", "fd00::10/128"]))
+
     def test_global_source_is_rejected(self) -> None:
         config = self._config(web_interface_sources=["8.8.8.0/24"])
         with self.assertRaisesRegex(ValueError, "private or otherwise non-global"):

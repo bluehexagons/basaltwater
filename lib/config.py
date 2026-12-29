@@ -1240,14 +1240,19 @@ class SetupConfig:
     @property
     def publish_t3_https(self) -> bool:
         """Determine whether to add managed HTTPS routes when installing T3."""
-        return self.system_type != "agent_vm_lite" or bool(self.device_pairing_providers) or self.t3_panel_pairing
+        return (
+            self.system_type != "agent_vm_lite"
+            or bool(self.device_pairing_providers)
+            or self.t3_panel_pairing
+            or ("t3code" in (self.web_interfaces or []) and bool(self.effective_web_interface_sources()))
+        )
 
     def default_web_interface_host(self) -> str:
         """Trusted sources select HTTPS clients. Direct HTTP needs an explicit bind."""
         return "127.0.0.1"
 
-    def effective_web_ports(self) -> list[int]:
-        """Return managed TCP web ports for this resolved target."""
+    def _general_web_ports(self) -> list[int]:
+        """Managed TCP web ports independent of T3's HTTPS gateway."""
 
         ports = list(self.web_ports or [])
         if self.enable_webhook_builds:
@@ -1260,10 +1265,6 @@ class SetupConfig:
             homebox_domain, homebox_port = parse_homebox_spec(self.homebox[0])
             if homebox_domain:
                 ports.extend((80, homebox_port))
-        if "t3code" in (self.web_interfaces or []) and self.publish_t3_https:
-            # The shared internal HTTPS host serves the VM CA and landing page
-            # used by the managed T3 HTTPS forwards.
-            ports.append(GODOT_WEB_HTTPS_PORT)
         if "web" in (self.godot_bundles or []):
             ports.append(GODOT_WEB_HTTPS_PORT)
         if self.web_panel_port is not None:
@@ -1283,7 +1284,23 @@ class SetupConfig:
             and self.has_agent_features()
         ):
             ports.extend(DEFAULT_AGENT_WEB_PORTS)
+        return ports
+
+    def effective_web_ports(self) -> list[int]:
+        """Return managed TCP web ports for this resolved target."""
+        ports = self._general_web_ports()
+        # A local T3 route needs no incoming firewall grant for the VM CA.
+        if "t3code" in (self.web_interfaces or []) and self.effective_web_interface_sources():
+            ports.append(GODOT_WEB_HTTPS_PORT)
         return sorted(set(ports))
+
+    def effective_web_port_sources(self, port: int) -> StrList:
+        """Scope the CA download to T3 clients if only T3 needs it and no general policy is set."""
+        sources = self.effective_access_sources()
+        if (port == GODOT_WEB_HTTPS_PORT and not sources and "t3code" in (self.web_interfaces or [])
+                and port not in self._general_web_ports()):
+            return self.effective_web_interface_sources()
+        return sources
 
     def effective_access_sources(self) -> StrList:
         """Return generic sources, including inferred target-adjacent LANs."""

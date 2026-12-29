@@ -167,10 +167,7 @@ def validate_web_interface_settings(config: Any) -> None:
     seen_sources: set[str] = set()
     for source in effective_sources:
         normalized = validate_network_ip_or_cidr(source, "web interface source")
-        network = ipaddress.ip_network(
-            normalized if "/" in normalized else f"{normalized}/32",
-            strict=False,
-        )
+        network = ipaddress.ip_network(normalized, strict=False)
         if network.is_global:
             raise ValueError(
                 "--web-interface-source must be a private or otherwise non-global network"

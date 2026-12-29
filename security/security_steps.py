@@ -637,14 +637,14 @@ def _configure_managed_web_ports(
         ):
             raise RuntimeError("Cloudflare origin setup requires a deny or reject incoming UFW default")
         ports = [port for port in ports if port not in ORIGIN_PORTS]
-    sources = [
-        validate_network_ip_or_cidr(source, "web port source")
-        for source in config.effective_access_sources()
-    ]
     entries = existing_entries or []
     mutated = False
     desired_comments: set[str] = set()
     for port in ports:
+        sources = [
+            validate_network_ip_or_cidr(source, "web port source")
+            for source in config.effective_web_port_sources(port)
+        ]
         if sources:
             for source in sources:
                 comment = f"{_WEB_RULE_COMMENT_PREFIX} {port} source {source}"
@@ -737,7 +737,8 @@ def _configure_mdns_firewall(
 
 def _source_restricted_firewall_status(config: SetupConfig, *, include_rdp: bool) -> bool:
     """Require a filtering default before relying on source-specific allows."""
-    if not (config.effective_ssh_sources() or (include_rdp and config.effective_rdp_sources())):
+    if not (config.effective_ssh_sources() or (include_rdp and config.effective_rdp_sources())
+            or any(config.effective_web_port_sources(port) for port in config.effective_web_ports())):
         return False
     result = run("ufw status verbose", check=False, capture_output=True, env={**os.environ, "LC_ALL": "C"})
     stdout = getattr(result, "stdout", None)
@@ -819,13 +820,12 @@ def _prune_enabled_firewall_rules(
     config: SetupConfig, *, web_ports: list[int] | None, include_rdp: bool
 ) -> None:
     """Prune saved rules that UFW could not enumerate while it was inactive."""
-    sources = config.effective_access_sources()
     _prune_managed_ssh_rules(config.effective_ssh_sources())
     desired: dict[str, set[str]] = {}
     if web_ports is not None:
         desired[_WEB_RULE_COMMENT_PREFIX] = {
             f"{_WEB_RULE_COMMENT_PREFIX} {port}" + (f" source {source}" if source else "")
-            for port in web_ports for source in (sources or [""])
+            for port in web_ports for source in (config.effective_web_port_sources(port) or [""])
         }
     if include_rdp:
         desired[_RDP_RULE_COMMENT_PREFIX] = {comment for comment, _command in _rdp_firewall_rules(config)}
@@ -849,8 +849,9 @@ def _verify_source_restricted_firewall(
     restricted_ports: dict[tuple[str, int], list[str]] = {}
     if config.effective_ssh_sources():
         restricted_ports["tcp", 22] = config.effective_ssh_sources()
-    if config.effective_access_sources():
-        restricted_ports.update({("tcp", port): config.effective_access_sources() for port in web_ports})
+    for port in web_ports:
+        if sources := config.effective_web_port_sources(port):
+            restricted_ports["tcp", port] = sources
     if include_rdp and config.effective_rdp_sources():
         restricted_ports["tcp", 3389] = config.effective_rdp_sources()
     if not restricted_ports or is_dry_run():

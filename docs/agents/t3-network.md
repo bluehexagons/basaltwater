@@ -4,29 +4,46 @@
 
 ## Network behavior
 
-The safe default is loopback:
+### Connect a browser or app over the LAN
+
+Use the VM's managed HTTPS endpoint. On a Debian VM that already runs T3,
+allow the address of the **client** connecting to it. For example, the VM
+below is `192.168.1.61` and the laptop is `192.168.1.42`.
 
 ```bash
---web-interface t3code
---web-interface-host 127.0.0.1
---web-interface-port 3773
+basaltw patch 192.168.1.61 agent --web-interface-source 192.168.1.42
 ```
 
-On the [`agent_vm_lite` profile](agentic-vms.md#a-low-memory-coding-vm), setup
-publishes the managed T3 HTTPS route when you enable the HTTPS web panel or
-explicitly select `--device-pairing t3code`. A lite setup with neither option
-can use SSH, T3 Connect, or an existing external HTTPS endpoint.
+For a new installation, include `--web-interface t3code` and the same source
+option in setup. Repeat the option for each client you want to keep, including
+any phone that will scan a pairing code. Use a trusted subnet such as
+`192.168.1.0/24` for devices with changing addresses. General `--access-source`
+and `--lan-access` grants also apply to T3 and affect other services.
 
-On all managed Debian profiles, `--web-interface-source` adds HTTPS clients
-while new T3 and pairing HTTP listeners stay on loopback. Saved bindings,
-including older wildcard choices, survive a refresh. To close direct HTTP on
-an existing VM, rerun setup with `--web-interface-host 127.0.0.1`
-and keep the trusted source selection for HTTPS.
+1. Use the HTTPS URLs printed by setup. For a VM-local certificate, verify and
+   [trust the VM CA](../services/client-ca-trust.md) on each client first.
+2. In the HTTPS panel, choose **Agents → T3 Code → Pair a device**. With the
+   standalone portal, open its HTTPS address for this browser or append
+   `/devices` for the app. See [device pairing](../services/device-pairing.md).
+3. Without either pairing page, run `basaltw agent web pair 192.168.1.61 agent`
+   on the controller. Open the one-time URL in the browser or paste it into
+   the T3 Code app. Create a separate link for each device.
 
-Other managed T3 setups publish an HTTPS endpoint through the shared gateway. Use
-direct HTTP only over localhost or in a controlled test environment. Direct
-HTTP can expose T3 credentials and pairing links without encryption. For a
-non-loopback bind, declare private source networks:
+Even on [`agent_vm_lite`](agentic-vms.md#a-low-memory-coding-vm), a trusted
+source enables the T3 HTTPS route. A lite VM with no sources only installs
+the gateway for T3 if the HTTPS panel or standalone portal is enabled.
+Without either, use SSH or T3 Connect.
+
+### Listener and firewall settings
+
+The default T3 backend is `127.0.0.1:3773`. The gateway accepts the selected
+clients while the HTTP listeners stay on loopback. Saved bindings, including
+older wildcard choices, survive a refresh. To close direct HTTP on an existing
+VM, include `--web-interface-host 127.0.0.1` and keep the HTTPS client list.
+
+Direct HTTP can expose T3 credentials and pairing links without encryption.
+For a controlled test environment, a non-loopback bind requires explicit
+private sources.
 
 ```bash
 --web-interface-host 0.0.0.0
@@ -38,8 +55,10 @@ To reach T3 from outside the LAN without exposing it to the Internet, use a
 certificate then also covers the VM's MagicDNS name.
 
 Setup preserves the T3 HTTPS forward and its public port when removing the
-standalone portal on a full profile or a lite host with the HTTPS panel. A
-lite host with neither web option removes both managed forwards on setup.
+standalone portal on a full profile or a lite host with allowed clients or
+the HTTPS panel. Use `--no-web-interface-source` to clear the T3-specific list.
+A lite host with no remaining sources or enrollment pages removes both
+managed forwards on setup.
 `--no-web-interface` stops the managed T3 listener and removes its published
 routes and pairing portal while preserving T3 data.
 The T3 and standalone pairing HTTPS routes use the current T3 source selection.
@@ -55,7 +74,7 @@ UFW rules and refuses conflicting unmanaged rules on the managed ports.
 T3 supports loopback literals, `localhost`, and the wildcard binds `0.0.0.0`
 and `::`. Specific non-loopback addresses are rejected because readiness and
 administrative pairing require a local loopback connection. Use a wildcard
-with the source allowlist for LAN access. Local checks try both loopback
+only for direct HTTP. Local checks try both loopback
 families for `localhost`. IPv6-only listeners use IPv6 loopback for readiness
 and their managed HTTPS forwards, including the pairing route.
 

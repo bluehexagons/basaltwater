@@ -1052,8 +1052,8 @@ def _add_web_interface_arguments(parser: argparse.ArgumentParser, *, for_remote:
         action="append",
         metavar="IP_OR_CIDR",
         help=(
-            "Add a private source for the HTTPS gateway and any explicitly selected "
-            "direct web listener. Repeat as needed."
+            "Allow a LAN client IP or subnet on the managed T3 HTTPS gateway, including on lite VMs, "
+            "and any explicitly selected direct web listener. Repeat as needed."
         ),
     )
     web_source_group.add_argument(

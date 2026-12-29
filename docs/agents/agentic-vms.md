@@ -70,8 +70,10 @@ full panel on this profile, replace `--device-pairing t3code` with
 For SSH-only operation, omit both `--web-interface t3code` and
 `--web-interface-source` on a fresh VM. On a VM that already runs managed T3,
 rerun setup with `--no-web-interface` to stop T3 and remove its ingress and
-portal while preserving T3 data. With neither web panel selected, use the
-loopback service through [the T3 app's SSH connection](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/remote-access.md#desktop-managed-ssh)
+portal while preserving T3 data. With T3 and a trusted source, you can omit
+both enrollment pages and run `basaltw agent web pair 192.168.1.61 agent`
+on the controller to create a [LAN pairing link](t3-network.md#connect-a-browser-or-app-over-the-lan).
+With neither a source nor a panel, use the loopback service through [the T3 app's SSH connection](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/remote-access.md#desktop-managed-ssh)
 or a manual tunnel. Without an allowed source, the gateway's HTTPS endpoints
 also accept loopback connections only. For a separately hosted HTTPS client, use
 [T3 Connect](../services/device-pairing.md#t3-connect-management) or an

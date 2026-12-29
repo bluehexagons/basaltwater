@@ -204,12 +204,15 @@ class TestAgentProfiles(unittest.TestCase):
 
         parser, _, _ = basaltwater.create_basaltwater_parser()
         remote_parser = create_setup_argument_parser("remote", for_remote=True)
-        for t3_flags, pairing in (
-            ([], False),
-            (["--web-interface", "t3code"], False),
-            (["--web-interface", "t3code", "--device-pairing", "t3code"], True),
-            (["--web-interface", "t3code", "--web-interface-source", "192.168.1.42/32"], False),
-            (["--web-interface", "t3code", "--no-device-pairing"], False),
+        t3 = ["--web-interface", "t3code"]
+        for t3_flags, pairing, lan in (
+            ([], False, False),
+            (t3, False, False),
+            ([*t3, "--device-pairing", "t3code"], True, False),
+            ([*t3, "--web-interface-source", "192.168.1.42/32"], False, True),
+            ([*t3, "--no-device-pairing", "--access-source", "192.168.1.42"], False, True),
+            ([*t3, "--device-pairing", "t3code", "--access-source", "192.168.1.0/24"], True, True),
+            ([*t3, "--no-device-pairing"], False, False),
         ):
             with self.subTest(t3_flags=t3_flags):
                 args = parser.parse_args([
@@ -229,8 +232,8 @@ class TestAgentProfiles(unittest.TestCase):
                 for selected in (config, saved, remote, replay):
                     validate_web_interface_settings(selected)
                     self.assertEqual(selected.selected_agent_tools(), ["codex"])
-                    self.assertEqual(selected.effective_web_ports(), [8443] if pairing else [])
-                    self.assertEqual(selected.publish_t3_https, pairing)
+                    self.assertEqual(selected.effective_web_ports(), [8443] if lan else [])
+                    self.assertEqual(selected.publish_t3_https, pairing or lan)
                     self.assertEqual(selected.device_pairing_providers, ["t3code"] if pairing else None)
                     self.assertFalse(selected.include_desktop)
                     self.assertFalse(selected.enable_rdp)
@@ -250,6 +253,16 @@ class TestAgentProfiles(unittest.TestCase):
                         self.assertEqual(selected.web_interface_host, "127.0.0.1")
                     if "--web-interface-source" in t3_flags:
                         self.assertEqual(selected.effective_web_interface_sources(), ["192.168.1.42/32"])
+
+    def test_lite_lan_access_enables_t3_until_the_last_source_is_cleared(self) -> None:
+        config = SetupConfig.from_args(_setup_args(
+            host="192.168.50.10", web_interfaces=["t3code"], lan_access=True,
+        ), "agent_vm_lite")
+        self.assertTrue(config.publish_t3_https)
+        self.assertEqual(config.effective_web_port_sources(8443), ["192.168.50.0/24"])
+        config.lan_access = False
+        self.assertFalse(config.publish_t3_https)
+        self.assertEqual(config.effective_web_ports(), [])
 
     def test_lite_vm_preserves_a_saved_t3_install_without_a_portal(self) -> None:
         config = SetupConfig.from_args(_setup_args(web_interfaces=["t3code"]), "agent_vm_lite")
@@ -337,7 +350,7 @@ class TestAgentProfiles(unittest.TestCase):
             "agent_vm_lite",
         )
         self.assertTrue(config.publish_t3_https)
-        self.assertEqual(config.effective_web_ports(), [8082, 8443])
+        self.assertEqual(config.effective_web_ports(), [8082])
         steps = {name for name, _ in get_steps_for_system_type(config)}
         self.assertIn("Installing agent browser automation", steps)
 

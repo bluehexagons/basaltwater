@@ -179,6 +179,30 @@ class TestAgentWebPortConfig(unittest.TestCase):
 
 
 class TestAgentWebPortFirewall(unittest.TestCase):
+    def test_t3_only_ca_download_follows_the_lan_client_without_changing_other_ports(self) -> None:
+        config = SetupConfig(
+            "agent-vm", "agent", "agent_vm_lite", agent_tools=["codex"], web_ports=[8082],
+            web_interfaces=["t3code"], web_interface_sources=["192.168.1.42"],
+        )
+        active = SimpleNamespace(returncode=0, stdout="Status: active\nDefault: deny (incoming)\n")
+        with (
+            patch("security.security_steps.is_container", return_value=False),
+            patch("security.security_steps.run", return_value=active) as run,
+            patch("security.security_steps.verify_live_ufw_ingress") as verify,
+        ):
+            configure_firewall(config)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertIn("ufw allow from 192.168.1.42 to any port 8443 proto tcp "
+                      "comment 'basaltwater web TCP 8443 source 192.168.1.42'", commands)
+        self.assertIn("ufw allow 8082/tcp comment 'basaltwater web TCP 8082'", commands)
+        self.assertFalse(any(command.startswith("ufw allow 8443/") for command in commands))
+        self.assertEqual(verify.call_args.args[0], {("tcp", 8443): ["192.168.1.42"]})
+        config.web_ports = [8443]
+        self.assertEqual(config.effective_web_port_sources(8443), [])
+        config.access_sources = ["192.168.1.50"]
+        self.assertEqual(config.effective_web_port_sources(8443), ["192.168.1.50"])
+        self.assertEqual(config.effective_web_interface_sources(), ["192.168.1.50", "192.168.1.42"])
+
     @patch("security.security_steps.is_container", return_value=False)
     @patch("security.security_steps.run")
     def test_active_firewall_reconciles_default_and_additional_ports(
