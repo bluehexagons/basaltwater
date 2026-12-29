@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import ast
 from contextlib import ExitStack
 import os
 from pathlib import Path
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
@@ -415,6 +417,53 @@ class PendingPackageConfigTests(unittest.TestCase):
         self.assertIn("2 package configuration files need review", text)
         self.assertIn("/etc/pacman.d/mirrorlist.pacsave", text)
         self.assertIn("do not overwrite yours", text)
+
+
+class WeeklyCleanupInstallerTests(unittest.TestCase):
+    """The root-owned copy must contain everything that its entry points import."""
+
+    def setUp(self):
+        source = Path(cleanup.__file__).resolve().parent.parent
+        self.stage = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        installer = (source / "scripts/cachyos-cleanup/install.sh").read_text()
+        copies = [line for line in installer.splitlines() if line.startswith("install -Dm644 ")]
+        self.assertTrue(copies)
+        subprocess.run(["bash", "-euo", "pipefail", "-c", 'stage=$1\n' + "\n".join(copies), "installer", self.stage],
+                       cwd=source, check=True, timeout=60)
+        self.entries = [self.stage / "common/cachyos_cleanup.py",
+                        *sorted((self.stage / "common/service_tools").glob("*.py"))]
+        self.assertEqual(len(self.entries), 4)
+
+    def test_entry_points_start_from_the_installed_copy(self):
+        for entry in self.entries:
+            with self.subTest(entry=entry.name):
+                result = subprocess.run([sys.executable, "-I", "-B", entry, "--help"], cwd="/",
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_on_demand_imports_are_installed_too(self):
+        def installed(module):
+            base = self.stage / module.replace(".", "/")
+            return next((path for path in (base.with_suffix(".py"), base / "__init__.py") if path.is_file()), None)
+
+        pending, loaded, missing = list(self.entries), set(), []
+        while pending:
+            path = pending.pop()
+            if path in loaded:
+                continue
+            loaded.add(path)
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ImportFrom) or not node.module:
+                    continue
+                if node.module.split(".")[0] not in {"common", "lib", "plugins"}:
+                    continue
+                target = installed(node.module)
+                if target is None:
+                    missing.append(f"{path.relative_to(self.stage)}:{node.lineno} {node.module}")
+                elif node in tree.body:
+                    pending.append(target)
+        self.assertEqual(missing, [])
 
 
 class T3CacheTests(unittest.TestCase):

@@ -24,7 +24,7 @@ fi
 stage=$(mktemp -d "$target.XXXXXXXX")
 trap 'rm -rf --one-file-system -- "$stage"' EXIT
 install -Dm644 -t "$stage/lib" lib/*.py
-install -Dm644 -t "$stage/lib/agent" lib/agent/{__init__,disposable_artifacts,lifespans,project_cleanup,storage,storage_inventory,task_storage}.py
+install -Dm644 -t "$stage/lib/agent" lib/agent/*.py
 install -Dm644 -t "$stage/common" common/cachyos_cleanup.py
 install -Dm644 -t "$stage/common/service_tools" common/service_tools/{user_cache_launcher,user_cache_maintenance,cachyos_weekly_maintenance}.py
 touch "$stage/.managed"
