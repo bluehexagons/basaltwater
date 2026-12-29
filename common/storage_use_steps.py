@@ -16,13 +16,14 @@ from lib.atomic_io import read_regular_file, remove_file_durable, write_text_ato
 from lib.cleanup_paths import process_uses_path
 from lib.config import SetupConfig
 from lib.remote_utils import is_dry_run, missing_packages, run
-from lib.vm_storage import VMStorageMount, storage_uses
+from lib.vm_storage import PLACED_ROOT, VMStorageMount, storage_uses
 
 UNIT_DIR = "/etc/systemd/system"
 UNIT_MARKER = "# Managed by Basaltwater --storage-use\n"
 WAITING = ".before-storage-use"
 # Go build results stay on the root disk: compilers rewrite them constantly.
 # uv and pnpm caches stay because they hard-link files into projects.
+# Build host files stay as well: retention records identify the exact files.
 _HOME_DIRECTORIES = {
     "caches": (".cache/ms-playwright", ".npm", "go/pkg", ".local/share/containers"),
     "artifacts": (
@@ -34,8 +35,6 @@ _HOME_DIRECTORIES = {
         ".local/state/basaltwater/playwright-mcp",
     ),
 }
-_BUILD_ROOT = "/var/lib/basaltwater/build-host"
-_BUILD_DIRECTORIES = ("artifacts", "logs")
 
 
 @dataclass(frozen=True)
@@ -48,12 +47,11 @@ class _Directory:
     owner: pwd.struct_passwd
 
     def on(self, mount: VMStorageMount) -> str:
-        return os.path.join(mount.path, ".basaltwater", self.name)
+        return mount.path + PLACED_ROOT + self.name
 
     def run(self, *command: str) -> None:
         """Work as the owner, so links in its home cannot redirect root."""
-        prefix = [] if self.owner.pw_uid == 0 else ["/usr/sbin/runuser", "-u", self.owner.pw_name, "--"]
-        run([*prefix, *command], cwd="/")
+        run(["/usr/sbin/runuser", "-u", self.owner.pw_name, "--", *command], cwd="/")
 
     def create(self) -> None:
         self.run("/bin/sh", "-c", 'umask 077 && exec mkdir -p -- "$1"', "sh", self.path)
@@ -84,17 +82,11 @@ class _Directory:
 
 def _directories(config: SetupConfig) -> list[_Directory]:
     account = pwd.getpwnam(config.username)
-    result = [
+    return [
         _Directory(use, os.path.join(account.pw_dir, relative),
                    os.path.join("home", account.pw_name, relative), account)
         for use, paths in _HOME_DIRECTORIES.items() for relative in paths
     ]
-    # Build host setup refuses a layout that it did not create.
-    if os.path.isdir(_BUILD_ROOT):
-        root = pwd.getpwuid(0)
-        result += [_Directory("artifacts", os.path.join(_BUILD_ROOT, name), os.path.join("build-host", name), root)
-                   for name in _BUILD_DIRECTORIES]
-    return result
 
 
 def _make_source(directory: _Directory, source: str) -> None:

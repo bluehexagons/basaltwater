@@ -31,7 +31,7 @@ basaltw setup agent_vm 192.168.20.50 agent \
 - `--storage-use` moves tool downloads and test captures to the hard drive, as
   described below.
 - The backup keeps 14 dated copies of the repositories, including Git history.
-  It protects against mistakes inside the VM. [Copy it to another
+  It protects against mistakes inside the VM. [Keep a copy on another
   machine](backups.md) as well.
 
 ## Keep downloads and captures on the hard drive
@@ -42,7 +42,7 @@ disk. Their paths stay the same, so tools need no configuration.
 | Use | Directories |
 | --- | --- |
 | `caches` | Playwright browsers (`~/.cache/ms-playwright`), `~/.npm`, Go modules (`~/go/pkg`), rootless Podman storage (`~/.local/share/containers`) |
-| `artifacts` | Browser test results, screenshots, recordings and other evidence under `~/.local/state/basaltwater` and `~/.local/share/basaltwater`, plus artifacts and logs on a build host |
+| `artifacts` | Browser test results, screenshots, recordings and other evidence under `~/.local/state/basaltwater` and `~/.local/share/basaltwater` |
 
 Without a use, a disk takes `artifacts`, and `caches` as well when it has an SSD
 cache. Caches hold many small files, so they are slow on a hard drive alone. To
@@ -50,7 +50,8 @@ split them, name each disk: `--storage-use bulk artifacts --storage-use fast cac
 
 Go build results stay on the root disk because compilers rewrite them all the
 time. The uv and pnpm caches stay because they share files with projects through
-hard links.
+hard links. A build host keeps its artifacts and logs there too, because its
+retention records identify the exact files.
 
 Setup also creates a private directory for the login user, such as
 `/srv/bulk/agent`. Use it for datasets, media and disk images.

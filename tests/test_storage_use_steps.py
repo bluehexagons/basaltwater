@@ -148,8 +148,7 @@ class TestPlacement(unittest.TestCase):
         self.account = SimpleNamespace(pw_name="agent", pw_dir=str(self.home), pw_uid=os.getuid(), pw_gid=os.getgid())
         self.busy, self.stuck, self.fail_on, self.commands = set(), False, None, []
         self.failure: type[BaseException] = RuntimeError
-        for name, value in (("UNIT_DIR", str(self.units)), ("_BUILD_ROOT", str(base / "build-host"))):
-            self.enterContext(patch.object(steps, name, value))
+        self.enterContext(patch.object(steps, "UNIT_DIR", str(self.units)))
         for name, function in (
             ("run", self.run_command), ("is_dry_run", lambda: False), ("missing_packages", lambda _names: []),
             ("assert_declared_storage_mount", lambda _config, _path: None),
@@ -158,7 +157,6 @@ class TestPlacement(unittest.TestCase):
         ):
             self.enterContext(patch.object(steps, name, function))
         self.enterContext(patch.object(steps.pwd, "getpwnam", return_value=self.account))
-        self.enterContext(patch.object(steps.pwd, "getpwuid", return_value=self.account))
         self.enterContext(patch.object(steps.os.path, "ismount", side_effect=os.path.islink))
         self.enterContext(patch.object(steps.os, "chown"))
 
@@ -168,8 +166,9 @@ class TestPlacement(unittest.TestCase):
             raise self.failure("Interrupted")
         if command[0] == "systemctl":
             return self.systemctl(command[1:])
-        if command[0] == "/usr/sbin/runuser":
-            self.assertEqual(command[1:4], ["-u", "agent", "--"])
+        if command[0] != "/usr/bin/du":
+            # Links in the home must never redirect root.
+            self.assertEqual(command[:4], ["/usr/sbin/runuser", "-u", "agent", "--"])
             command = command[4:]
         return subprocess.run(command, check=check, cwd=cwd, capture_output=True, text=True)
 
@@ -335,15 +334,6 @@ class TestPlacement(unittest.TestCase):
         self.place([["second", "artifacts"]])
         self.assertTrue(self.on_disk(CAPTURES, "second").samefile(self.home / CAPTURES))
         self.assertEqual((self.on_disk(CAPTURES) / "old").read_text(), "saved")
-
-    def test_build_files_move_only_after_the_build_host_exists(self):
-        self.place([["storage"]])
-        self.assertFalse((self.disks["storage"] / ".basaltwater/build-host").exists())
-        artifact = Path(steps._BUILD_ROOT) / "artifacts/release"
-        artifact.parent.mkdir(parents=True, mode=0o700)
-        artifact.write_text("built")
-        self.place([["storage"]])
-        self.assertEqual((self.disks["storage"] / ".basaltwater/build-host/artifacts/release").read_text(), "built")
 
     def test_unsafe_targets_are_refused(self):
         source = self.on_disk(CAPTURES)

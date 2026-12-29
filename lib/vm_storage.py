@@ -183,6 +183,9 @@ def storage_caches(config: SetupConfig) -> list[VMStorageCache]:
 
 
 STORAGE_USES = ("caches", "artifacts")
+# Data disks keep the directories they supply below this path. In a mount list,
+# such an entry repeats a disk that is already listed at its own mount point.
+PLACED_ROOT = "/.basaltwater/"
 
 
 def storage_uses(config: SetupConfig) -> dict[str, VMStorageMount]:
