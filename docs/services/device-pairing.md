@@ -1,7 +1,8 @@
 # T3 Code device pairing
 
-For LAN access on a Debian VM, [allow the client addresses](../agents/t3-network.md#connect-a-browser-or-app-over-the-lan)
-of both the browser and the device receiving the link. If the VM uses a local
+On a Debian VM, [use `--web-interface-lan`](../agents/t3-network.md#connect-a-browser-or-app-over-the-lan)
+or allow the addresses of both the browser and the device receiving the
+link with `--web-interface-source`. If the VM uses a local
 certificate authority, [verify and trust it](client-ca-trust.md) on each device.
 The T3 and pairing backends can stay on loopback.
 

@@ -202,6 +202,11 @@ With Cloudflare Tunnel, generic sources
 also retain direct HTTP/HTTPS origin access from those networks. Intentionally
 public Antistatic endpoints retain their own exposure policy.
 
+For [LAN access to T3 Code](../agents/t3-network.md#connect-a-browser-or-app-over-the-lan)
+and its standalone pairing portal only, use `--web-interface-lan` on managed
+Debian hosts. `--no-web-interface-lan` removes this grant independently of
+`--web-interface-source` and the generic sources.
+
 Without a generic source or `--rdp-source`, enabling RDP keeps a globally
 rate-limited UFW rule. On rerun, Basaltwater installs requested source rules
 before removing broad rules and reconciles only its own comment-tagged rules.

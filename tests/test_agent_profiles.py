@@ -311,6 +311,61 @@ class TestAgentProfiles(unittest.TestCase):
         self.assertEqual(updated.selected_agent_tools(), ["codex"])
         self.assertIsNone(updated.device_pairing_providers)
 
+    def test_patch_dry_run_shows_the_inferred_lan_and_existing_clients(self) -> None:
+        import basaltwater
+
+        parser, _, _ = basaltwater.create_basaltwater_parser()
+        saved = SetupConfig(
+            "192.168.1.61", "agent", "agent_vm_lite", agent_tools=["codex"],
+            web_interfaces=["t3code"], web_interface_sources=["10.0.0.42"],
+        )
+        args = parser.parse_args(["patch", saved.host, saved.username, "--web-interface-lan", "--dry-run"])
+        with (
+            patch("basaltwater.load_setup_command", return_value=saved),
+            patch("basaltwater.run_remote_setup", return_value=0),
+            patch("basaltwater.save_setup_command") as save,
+            redirect_stdout(StringIO()) as output,
+        ):
+            self.assertEqual(basaltwater.run_patch_command(args), 0, output.getvalue())
+        save.assert_not_called()
+        self.assertIn("Web interface LAN: 192.168.1.0/24", output.getvalue())
+        self.assertIn("T3 HTTPS gateway: 192.168.1.0/24, 10.0.0.42", output.getvalue())
+
+    def test_patch_web_interface_lan_is_independent_of_explicit_clients(self) -> None:
+        import basaltwater
+
+        parser, _, _ = basaltwater.create_basaltwater_parser()
+        saved = SetupConfig.from_args(_setup_args(host="192.168.1.61", web_interfaces=["t3code"]), "agent_vm_lite")
+        legacy = saved.to_dict()
+        legacy.pop("web_interface_lan")
+        saved = SetupConfig.from_dict(saved.host, saved.system_type, legacy)
+        self.assertIsNone(saved.web_interface_lan)
+        for flags, enabled, sources in (
+            (["--web-interface-lan"], True, ["192.168.1.0/24"]),
+            (["--web-interface-source", "10.0.0.42"], True, ["192.168.1.0/24", "10.0.0.42"]),
+            (["--no-web-interface-source"], True, ["192.168.1.0/24"]),
+            (["--web-interface-source", "10.0.0.42"], True, ["192.168.1.0/24", "10.0.0.42"]),
+            (["--no-web-interface-lan"], False, ["10.0.0.42"]),
+            (["--no-web-interface-source"], False, []),
+            (["--web-interface-lan"], True, ["192.168.1.0/24"]),
+            (["--no-web-interface"], None, []),
+        ):
+            args = parser.parse_args(["patch", saved.host, saved.username, *flags])
+            with (
+                self.subTest(flags=flags),
+                patch("basaltwater.load_setup_command", return_value=saved),
+                patch("basaltwater._execute_patch_config", return_value=0) as apply,
+            ):
+                self.assertEqual(basaltwater.run_patch_command(args), 0)
+                updated = apply.call_args.args[0]
+                saved = SetupConfig.from_dict(updated.host, updated.system_type, updated.to_dict())
+                replay = parser.parse_args(shlex.split(" ".join(saved.to_setup_command()))[1:])
+                for selected in (saved, SetupConfig.from_args(replay, replay.system_type)):
+                    validate_web_interface_settings(selected)
+                    self.assertIs(selected.web_interface_lan, enabled)
+                    self.assertEqual(selected.effective_web_interface_sources(), sources)
+                    self.assertEqual(selected.publish_t3_https, bool(sources))
+
     def test_patch_disables_a_saved_t3_service_and_portal(self) -> None:
         import basaltwater
 

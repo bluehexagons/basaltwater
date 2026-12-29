@@ -400,6 +400,73 @@ class TestAccessSourceConfig(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid access source"):
             validate_web_interface_settings(config)
 
+    def test_web_interface_lan_resolves_only_web_grants_before_remote_setup(self) -> None:
+        parser = create_setup_argument_parser("test")
+        args = parser.parse_args([
+            "192.168.50.10", "agent", "--codex", "--web-interface", "t3code", "--web-interface-lan",
+        ])
+        config = SetupConfig.from_args(args, "agent_vm_lite")
+        validate_web_interface_settings(config)
+        self.assertTrue(config.publish_t3_https)
+        self.assertEqual(config.web_interface_host, "127.0.0.1")
+        self.assertIsNone(config.web_interface_sources)
+        self.assertIn("--web-interface-lan", config.to_setup_command())
+        self.assertNotIn("--web-interface-source", " ".join(config.to_setup_command()))
+
+        remote = config.to_remote_args()
+        self.assertIn("--web-interface-source 192.168.50.0/24", remote)
+        self.assertNotIn("--web-interface-lan", remote)
+        self.assertNotIn("--lan-access", remote)
+        target_args = create_setup_argument_parser("target", for_remote=True).parse_args(shlex.split(" ".join(remote)))
+        target_args.host = "localhost"
+        target = SetupConfig.from_args(target_args, config.system_type)
+        for selected in (config, target):
+            self.assertEqual(selected.effective_web_interface_sources(), ["192.168.50.0/24"])
+            self.assertEqual(selected.effective_web_port_sources(8443), ["192.168.50.0/24"])
+            self.assertEqual(selected.effective_web_port_sources(8080), [])
+            self.assertEqual(selected.effective_access_sources(), [])
+            self.assertEqual(selected.effective_ssh_sources(), [])
+            self.assertEqual(selected.effective_rdp_sources(), [])
+            self.assertEqual(selected.effective_samba_sources(), [])
+
+    def test_web_lan_prefers_declared_prefixes_and_combines_with_selected_clients(self) -> None:
+        config = SetupConfig(
+            "10.0.0.20", "agent", "agent_vm", web_interfaces=["t3code"], agent_tools=["codex"],
+            web_interface_lan=True, static_ipv4="10.0.0.20/28", static_ipv6="fd00:1::10/68",
+            access_sources=["192.168.50.42"], web_interface_sources=["10.0.0.16/28", "172.16.1.22"],
+        )
+        validate_web_interface_settings(config)
+        self.assertEqual(config.effective_web_interface_sources(),
+                         ["192.168.50.42", "10.0.0.16/28", "fd00:1::/68", "172.16.1.22"])
+        self.assertEqual(config.effective_ssh_sources(), ["192.168.50.42"])
+        self.assertEqual(config.to_remote_args().count("--web-interface-source 10.0.0.16/28"), 1)
+        self.assertNotIn("--web-interface-source 10.0.0.0/24", config.to_remote_args())
+
+    def test_web_lan_requires_a_web_interface_and_a_private_target(self) -> None:
+        config = SetupConfig("203.0.113.30", "agent", "agent_vm", web_interface_lan=True, agent_tools=["codex"])
+        with self.assertRaisesRegex(ValueError, "--web-interface-lan requires --web-interface"):
+            validate_web_interface_settings(config)
+        config = SetupConfig(
+            "203.0.113.30", "agent", "agent_vm", web_interfaces=["t3code"], agent_tools=["codex"],
+            web_interface_lan=True, web_interface_sources=["192.168.1.42"],
+        )
+        for operation in (lambda: validate_web_interface_settings(config), config.to_remote_args):
+            with self.assertRaisesRegex(ValueError, "--web-interface-lan could not infer.*--web-interface-source"):
+                operation()
+        with self.assertRaisesRegex(ValueError, "web_interface_lan must be a boolean"):
+            SetupConfig.from_dict(config.host, config.system_type, {**config.to_dict(), "web_interface_lan": "false"})
+
+    def test_web_lan_opt_out_closes_the_last_direct_bind_and_reconciles_the_ca_port(self) -> None:
+        config = SetupConfig(
+            "192.168.1.8", "agent", "server_lite", web_interfaces=["t3code"], agent_tools=["codex"],
+            web_interface_lan=False, web_interface_host="0.0.0.0",
+        )
+        validate_web_interface_settings(config)
+        self.assertEqual(config.web_interface_host, "127.0.0.1")
+        self.assertEqual(config.effective_web_interface_sources(), [])
+        self.assertIn("--no-web-interface-lan", config.to_remote_args())
+        self.assertIn(configure_firewall, [step for _name, step in build_server_steps(config)])
+
     def test_clearing_final_web_sources_rebinds_saved_wildcard_to_loopback(self) -> None:
         for wildcard, loopback in (("0.0.0.0", "127.0.0.1"), ("::", "::1")):
             with self.subTest(wildcard=wildcard):

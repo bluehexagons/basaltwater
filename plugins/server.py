@@ -175,6 +175,8 @@ def build_server_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
         or config.enable_cloudflare
         or config.homebox == []
         or config.disable_web_panel
+        or config.disable_web_interface
+        or (config.web_interfaces and config.web_interface_lan is False)
         or config.effective_access_sources()
         or config.clear_access_sources
         or config.clear_lan_access

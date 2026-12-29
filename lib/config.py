@@ -539,6 +539,7 @@ class SetupConfig:
     disable_web_interface: bool = False
     web_interface_host: MaybeStr = None
     web_interface_port: int = 3773
+    web_interface_lan: Optional[bool] = None
     web_interface_sources: Optional[StrList] = None
     clear_web_interface_sources: bool = False
     web_ports: Optional[list[int]] = None
@@ -1052,8 +1053,11 @@ class SetupConfig:
             self.clear_mdns = False
         elif self.clear_mdns:
             self.enable_mdns = False
+        if self.web_interface_lan is not None and not isinstance(self.web_interface_lan, bool):
+            raise ValueError("web_interface_lan must be a boolean")
         if self.disable_web_interface:
             self.web_interfaces = None
+            self.web_interface_lan = None
             self.web_interface_sources = None
             self.clear_web_interface_sources = False
         if self.clear_web_interface_sources:
@@ -1104,7 +1108,12 @@ class SetupConfig:
                 self.web_interface_host = self.default_web_interface_host()
             elif (
                 self.web_interface_host in {"0.0.0.0", "::"}
-                and (self.clear_web_interface_sources or self.clear_access_sources or self.clear_lan_access)
+                and (
+                    self.web_interface_lan is False
+                    or self.clear_web_interface_sources
+                    or self.clear_access_sources
+                    or self.clear_lan_access
+                )
                 and not self.effective_web_interface_sources()
             ):
                 self.web_interface_host = "::1" if self.web_interface_host == "::" else "127.0.0.1"
@@ -1320,7 +1329,7 @@ class SetupConfig:
             return _merge_network_sources(merged, list(TAILNET_SOURCES))
         return merged
 
-    def inferred_lan_access_sources(self) -> StrList:
+    def inferred_lan_access_sources(self, *, prefer_static: bool = False) -> StrList:
         """Infer trusted LANs from explicit target addressing and resolution."""
 
         declared_sources = [
@@ -1328,10 +1337,12 @@ class SetupConfig:
             for value in (self.static_ipv4, self.static_ipv6)
             if value and (source := _lan_network_from_address(value)) is not None
         ]
-        return _merge_network_sources(
-            declared_sources,
-            list(_resolved_lan_networks(self.host)),
-        )
+        resolved = list(_resolved_lan_networks(self.host))
+        if prefer_static and declared_sources:
+            # Do not widen an explicit subnet (e.g. /28) to a guessed /24.
+            families = {ipaddress.ip_network(source).version for source in declared_sources}
+            resolved = [source for source in resolved if ipaddress.ip_network(source).version not in families]
+        return _merge_network_sources(declared_sources, resolved)
 
     def effective_ssh_sources(self) -> StrList:
         """Return generic and SSH-only trusted ingress sources."""
@@ -1347,12 +1358,24 @@ class SetupConfig:
             self.rdp_allowed_sources,
         )
 
+    def web_interface_source_additions(self) -> StrList:
+        """Resolve web-only grants on the controller before sending the target its policy."""
+        if not self.web_interface_lan:
+            return self.web_interface_sources or []
+        networks = self.inferred_lan_access_sources(prefer_static=True)
+        if not networks:
+            raise ValueError(
+                "--web-interface-lan could not infer a private target subnet. "
+                "Use --no-web-interface-lan and specify --web-interface-source IP_OR_CIDR."
+            )
+        return _merge_network_sources(networks, self.web_interface_sources)
+
     def effective_web_interface_sources(self) -> StrList:
         """Return generic sources plus web-interface-specific additions."""
 
         return self._limited_sources(
             self.effective_access_sources(),
-            self.web_interface_sources,
+            self.web_interface_source_additions(),
         )
 
     def effective_gogs_sources(self) -> StrList:
@@ -1978,6 +2001,7 @@ class SetupConfig:
             disable_web_interface=disable_web_interface,
             web_interface_host=getattr(args, 'web_interface_host', None),
             web_interface_port=3773 if web_interface_port is None else web_interface_port,
+            web_interface_lan=_optional_bool_arg(args, 'web_interface_lan'),
             web_interface_sources=web_interface_sources,
             clear_web_interface_sources=clear_web_interface_sources,
             web_ports=web_ports,

@@ -56,8 +56,10 @@ _HOSTNAME_RE = re.compile(
     r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
 )
 T3_LAN_HELP = (
-    '<p>To enable LAN access, run this on the controller with the VM name, service user '
-    'and client IP. Repeat the source option for each allowed device.</p>'
+    '<p>To allow browsers and apps on the VM’s private LAN, run this on the controller '
+    'with the VM name and service user.</p>'
+    '<pre><code>basaltw patch HOST USER --web-interface-lan</code></pre>'
+    '<p>To allow selected clients instead, repeat the source option for each device.</p>'
     '<pre><code>basaltw patch HOST USER --web-interface-source CLIENT_IP</code></pre>'
 )
 T3_APP_PAIRING_STYLE = """

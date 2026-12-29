@@ -375,6 +375,32 @@ def print_service_access_summary(
         print("  and refresh Codex provider status. Try a prompt after models appear.")
 
 
+def print_web_interface_summary(config: SetupConfig) -> None:
+    """Show the listener and allowed clients before setup or a LAN access patch."""
+    if not config.web_interfaces:
+        return
+    bind = config.web_interface_host or "127.0.0.1"
+    print(
+        f"Web interfaces: {', '.join(config.web_interfaces)} "
+        f"({bind}:{config.web_interface_port})"
+    )
+    web_sources = config.effective_web_interface_sources()
+    if config.web_interface_lan:
+        print("Web interface LAN: " + ", ".join(config.inferred_lan_access_sources(prefer_static=True)))
+    else:
+        print("Web interface sources: " + (", ".join(web_sources) or "loopback only"))
+    if "t3code" not in config.web_interfaces:
+        return
+    if config.publish_t3_https:
+        print("T3 HTTPS gateway: " + (", ".join(web_sources) or "loopback only"))
+    if not web_sources and config.system_type != "agent_cachyos":
+        print("T3 Code LAN access: use --web-interface-lan for the VM's private LAN "
+              "or --web-interface-source CLIENT_IP_OR_CIDR for selected clients.")
+    if bind in {"0.0.0.0", "::"}:
+        print("Warning: Direct T3 Code and device pairing HTTP can send credentials without encryption.")
+        print("  Use direct HTTP only over localhost or in a controlled test environment. Prefer the HTTPS gateway.")
+
+
 def print_setup_summary(config: SetupConfig, description: Optional[str] = None) -> None:
     """Print a summary of the setup configuration."""
     if description:
@@ -393,8 +419,10 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
     access_sources = config.effective_access_sources()
     if access_sources:
         print(f"General access sources: {', '.join(access_sources)}")
-        if any((config.ssh_access_sources, config.rdp_allowed_sources, config.web_interface_sources,
-                config.gogs_sources, config.samba_sources)):
+        if any((
+            config.ssh_access_sources, config.rdp_allowed_sources, config.web_interface_lan,
+            config.web_interface_sources, config.gogs_sources, config.samba_sources,
+        )):
             print("Service-specific sources add to these networks. They cannot narrow general access.")
     if config.tailscale:
         print("Tailnet access follows the Headscale policy, including on hosts with source limits.")
@@ -547,27 +575,7 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
         print(f"Agent repositories: {len(config.agent_repos)}")
         for git_url in config.agent_repos:
             print(f"  - {git_url}")
-    if config.web_interfaces:
-        bind = config.web_interface_host or "127.0.0.1"
-        print(
-            f"Web interfaces: {', '.join(config.web_interfaces)} "
-            f"({bind}:{config.web_interface_port})"
-        )
-        web_sources = config.effective_web_interface_sources()
-        if web_sources:
-            print(
-                "Web interface sources: "
-                + ", ".join(web_sources)
-            )
-        else:
-            print("Web interface sources: loopback only")
-        if "t3code" in config.web_interfaces and config.publish_t3_https:
-            print("T3 HTTPS gateway: " + (", ".join(web_sources) or "loopback only"))
-        if "t3code" in config.web_interfaces and not web_sources and config.system_type != "agent_cachyos":
-            print("T3 Code LAN access: add --web-interface-source CLIENT_IP_OR_CIDR to allow HTTPS from a browser or app.")
-        if "t3code" in config.web_interfaces and bind in {"0.0.0.0", "::"}:
-            print("Warning: Direct T3 Code and device pairing HTTP can send credentials without encryption.")
-            print("  Use direct HTTP only over localhost or in a controlled test environment. Prefer the HTTPS gateway.")
+    print_web_interface_summary(config)
     if config.device_pairing_providers:
         print(
             "Device pairing: "

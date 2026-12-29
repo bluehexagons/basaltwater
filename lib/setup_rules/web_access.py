@@ -59,6 +59,8 @@ def validate_web_interface_settings(config: Any) -> None:
     validate_web_port_settings(config)
 
     interfaces = getattr(config, "web_interfaces", None) or []
+    if getattr(config, "web_interface_lan", False) and not interfaces:
+        raise ValueError("--web-interface-lan requires --web-interface t3code")
     host = getattr(config, "web_interface_host", None)
     service_sources = getattr(config, "web_interface_sources", None) or []
     effective_sources = (
@@ -161,7 +163,7 @@ def validate_web_interface_settings(config: Any) -> None:
     if not loopback and not effective_sources:
         raise ValueError(
             "A non-loopback web interface bind requires --access-source or "
-            "--web-interface-source"
+            "--web-interface-source or --web-interface-lan"
         )
 
     seen_sources: set[str] = set()

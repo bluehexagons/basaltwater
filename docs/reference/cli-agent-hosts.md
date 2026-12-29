@@ -149,9 +149,10 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 | `--t3code-desktop` | Latest CachyOS only. Use an installed [terminal AUR helper](../workstations/cachyos-install.md#prepare-an-aur-helper) to install or update `t3code-bin` with package-review prompts. Disable the Basaltwater web service and preserve its data. Mutually exclusive with `--web-interface`. |
 | `--web-interface-host IP` | Bind address for the selected web interface; managed Debian profiles default to loopback even with sources, and CachyOS accepts loopback or an explicit private IPv4 |
 | `--web-interface-port PORT` | TCP port for the selected web interface; default `3773` |
+| `--web-interface-lan` / `--no-web-interface-lan` | Allow or remove the [inferred private LAN](../agents/t3-network.md#connect-a-browser-or-app-over-the-lan) for managed Debian T3 Code and standalone pairing. Explicit sources and other services are unchanged. |
 | `--web-interface-source IP_OR_CIDR` | Managed VM/server source restriction for HTTPS and any direct LAN access; repeatable; CachyOS uses `--web-interface-host` for direct LAN mode |
 | `--no-web-interface` | Disable profile-provided web interfaces. On managed Debian profiles, stops the T3 service and removes its ingress and standalone pairing portal while preserving T3 data. |
-| `--no-web-interface-source` | Clear profile-provided web-interface source ranges |
+| `--no-web-interface-source` | Clear explicit web-interface source ranges while keeping any inferred LAN grant |
 | `--web-port PORT` | Manage an additional TCP web port through guest UFW; repeatable and source-restricted when generic sources are set |
 | `--default-web-ports` / `--no-default-web-ports` | Manage the optional full agent VM port set of TCP 80, 443, 8080 and 8081 |
 | `--device-pairing PROVIDER` | Install the optional standalone enrollment portal, currently for `t3code`. Use the HTTPS web panel for integrated pairing. CachyOS uses native T3 pairing. |

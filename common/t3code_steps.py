@@ -217,7 +217,7 @@ def _configure_firewall(config: SetupConfig, port: int, host: str) -> None:
     if not sources:
         raise RuntimeError(
             "A non-loopback T3 Code web bind requires --access-source or "
-            "--web-interface-source"
+            "--web-interface-source or --web-interface-lan"
         )
     if not active:
         raise RuntimeError(
@@ -2491,7 +2491,8 @@ def install_t3code_web(config: SetupConfig) -> None:
             f"port {config.device_pairing_port} ({host}); use the printed HTTPS endpoint"
         )
     if not _has_remote_t3_clients(config):
-        print("  Host-only T3 access. Add --web-interface-source CLIENT_IP_OR_CIDR for LAN browsers and apps.")
+        print("  Host-only T3 access. Add --web-interface-lan for the VM's private LAN "
+              "or --web-interface-source CLIENT_IP_OR_CIDR for selected clients.")
     if config.t3_panel_pairing:
         print("  Enroll devices from Agents → T3 Code → Pair a device in the HTTPS Basaltwater panel")
     elif not config.device_pairing_providers:

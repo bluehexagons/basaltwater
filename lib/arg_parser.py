@@ -1035,7 +1035,7 @@ def _add_web_interface_arguments(parser: argparse.ArgumentParser, *, for_remote:
         metavar="IP",
         help=(
             "Bind address for web interfaces (default: loopback; a non-loopback "
-            "address requires --access-source or --web-interface-source)"
+            "address requires --web-interface-lan, --access-source or --web-interface-source)"
         ),
     )
     parser.add_argument(
@@ -1044,6 +1044,16 @@ def _add_web_interface_arguments(parser: argparse.ArgumentParser, *, for_remote:
         type=int,
         metavar="PORT",
         help="TCP port for web interfaces (default: 3773)",
+    )
+    parser.add_argument(
+        "--web-interface-lan",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Allow the VM's private LAN to reach T3 Code and its pairing portal. "
+            "Infer IPv4 /24 and IPv6 ULA /64 or use configured static prefixes. "
+            "Keeps the default HTTP listeners on loopback."
+        ),
     )
     web_source_group = parser.add_mutually_exclusive_group()
     web_source_group.add_argument(
@@ -1060,7 +1070,7 @@ def _add_web_interface_arguments(parser: argparse.ArgumentParser, *, for_remote:
         "--no-web-interface-source",
         dest="clear_web_interface_sources",
         action="store_true",
-        help="Clear web-interface source defaults",
+        help="Clear explicit web-interface sources while keeping any LAN or general grants",
     )
     parser.add_argument(
         "--web-port",

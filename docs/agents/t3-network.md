@@ -6,19 +6,33 @@
 
 ### Connect a browser or app over the LAN
 
-Use the VM's managed HTTPS endpoint. On a Debian VM that already runs T3,
-allow the address of the **client** connecting to it. For example, the VM
-below is `192.168.1.61` and the laptop is `192.168.1.42`.
+On a Debian VM that already runs T3, allow the VM's private LAN to reach
+T3 over HTTPS and the standalone pairing portal, if enabled.
 
 ```bash
-basaltw patch 192.168.1.61 agent --web-interface-source 192.168.1.42
+basaltw patch 192.168.1.61 agent --web-interface-lan
 ```
 
-For a new installation, include `--web-interface t3code` and the same source
-option in setup. Repeat the option for each client you want to keep, including
-any phone that will scan a pairing code. Use a trusted subnet such as
-`192.168.1.0/24` for devices with changing addresses. General `--access-source`
-and `--lan-access` grants also apply to T3 and affect other services.
+For a new VM, include `--web-interface t3code --web-interface-lan` in setup.
+The controller uses the VM's configured private subnet for each address
+family. Otherwise it infers an IPv4 `/24` or IPv6 ULA `/64` from the target
+address or hostname. Add `--dry-run` to setup or patch to check the inferred
+LAN and all allowed T3 clients before applying changes. If no private subnet
+can be inferred, setup stops and asks for explicit sources.
+
+To remove the inferred networks, run
+`basaltw patch 192.168.1.61 agent --no-web-interface-lan`. Explicit client
+addresses and general grants stay in effect. To allow just a laptop on a
+VM without general grants, switch off LAN access and specify its address.
+
+```bash
+basaltw patch 192.168.1.61 agent --no-web-interface-lan --web-interface-source 192.168.1.42
+```
+
+Repeat `--web-interface-source` for each client you want to keep, including
+any phone that will scan a pairing code. The LAN flag leaves the main web
+panel, SSH and other services alone. General `--access-source` and
+`--lan-access` grants apply to T3 and other services.
 
 1. Use the HTTPS URLs printed by setup. For a VM-local certificate, verify and
    [trust the VM CA](../services/client-ca-trust.md) on each client first.
@@ -42,8 +56,8 @@ older wildcard choices, survive a refresh. To close direct HTTP on an existing
 VM, include `--web-interface-host 127.0.0.1` and keep the HTTPS client list.
 
 Direct HTTP can expose T3 credentials and pairing links without encryption.
-For a controlled test environment, a non-loopback bind requires explicit
-private sources.
+For a controlled test environment, a non-loopback bind requires a private
+source such as the VM's LAN or a specific client address.
 
 ```bash
 --web-interface-host 0.0.0.0
@@ -56,7 +70,8 @@ certificate then also covers the VM's MagicDNS name.
 
 Setup preserves the T3 HTTPS forward and its public port when removing the
 standalone portal on a full profile or a lite host with allowed clients or
-the HTTPS panel. Use `--no-web-interface-source` to clear the T3-specific list.
+the HTTPS panel. Use `--no-web-interface-source` to clear the explicit T3
+client list independently of `--web-interface-lan`.
 A lite host with no remaining sources or enrollment pages removes both
 managed forwards on setup.
 `--no-web-interface` stops the managed T3 listener and removes its published

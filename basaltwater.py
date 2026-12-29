@@ -144,6 +144,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "print_name_and_tags": ("lib.display", "print_name_and_tags"),
     "print_service_access_summary": ("lib.display", "print_service_access_summary"),
     "print_setup_summary": ("lib.display", "print_setup_summary"),
+    "print_web_interface_summary": ("lib.display", "print_web_interface_summary"),
     "run_interactive_shell": ("lib.interactive_shell", "run_interactive_shell"),
     "add_notify_subparser": ("lib.notification_cli", "add_notify_subparser"),
     "run_notify_command": ("lib.notification_cli", "run_notify_command"),
@@ -1328,7 +1329,7 @@ def _execute_patch_config(config: SetupConfig) -> int:
         "REMOTE_SCRIPT_PATH", "ResourceBusyError", "ResourceLockSafetyError",
         "adopt_verified_network_host", "get_last_remote_access_details",
         "prepare_validated_runtime_config",
-        "print_name_and_tags", "print_service_access_summary",
+        "print_name_and_tags", "print_service_access_summary", "print_web_interface_summary",
         "remove_replaced_setup_cache", "run_remote_setup",
         "save_setup_command", "store_cli_credentials", "time", "validate_username",
     )
@@ -1353,6 +1354,8 @@ def _execute_patch_config(config: SetupConfig) -> int:
 
     try:
         runtime_config = prepare_validated_runtime_config(config)
+        if config.web_interface_lan is not None:
+            print_web_interface_summary(config)
     except (ValueError, ResourceBusyError, ResourceLockSafetyError) as exc:
         print(f"Error: {exc}")
         return 1

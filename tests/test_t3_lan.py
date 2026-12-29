@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from common import t3code_steps
 from common.service_tools import basaltwater_web, device_pairing_service as pairing
+from lib.config import SetupConfig
 from tests import nginx_fixture
 
 
@@ -46,7 +47,11 @@ class TestT3Lan(nginx_fixture.NginxServingCase):
             for name, listen, port in (("t3code", cls.https_port, cls.http_port),
                                        ("t3code-pairing", cls.portal_port, broker_port))
         ]
-        sources = ["192.168.50.0/24"]
+        config = SetupConfig(
+            "192.168.50.10", "agent", "agent_vm_lite", agent_tools=["codex"],
+            web_interfaces=["t3code"], web_interface_lan=True, device_pairing_providers=["t3code"],
+        )
+        sources = config.effective_web_interface_sources()
         forward = basaltwater_web.render_forward_nginx(routes, {
             "certificate": "/cert", "certificate_key": "/key", "access_sources": [],
             "route_access_sources": {route["name"]: sources for route in routes},

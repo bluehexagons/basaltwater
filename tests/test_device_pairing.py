@@ -647,6 +647,7 @@ class PairingBrokerTest(unittest.TestCase):
         handler.do_GET()
         page = handler.wfile.getvalue().decode()
         self.assertIn("Pair this browser", page)
+        self.assertIn("basaltw patch HOST USER --web-interface-lan", page)
         self.assertIn("basaltw patch HOST USER --web-interface-source CLIENT_IP", page)
         self.assertNotIn('value="other"', page)
 

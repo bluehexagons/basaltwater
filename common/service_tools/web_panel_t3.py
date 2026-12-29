@@ -158,8 +158,9 @@ def render_devices(
 def _address_help(host: str | None, remote: str | None, public: str | None = None) -> str:
     """Say where links from this page work, once this machine has a Tailscale name."""
     if not remote:
-        return ('<p class="agent-help">For LAN pairing, allow the IP of each browser or app device '
-                'with <code>--web-interface-source</code>.</p>')
+        return ('<p class="agent-help">Use <code>--web-interface-lan</code> to allow the VM’s private LAN. '
+                'To switch to individual clients, use <code>--no-web-interface-lan</code> with '
+                '<code>--web-interface-source</code> for each client. General grants still apply.</p>')
     name = f"<code>{escape(remote)}</code>"
     if host == remote:
         return f'<p class="agent-help">Links use {name}. They work on any network, on devices with Tailscale.' + (

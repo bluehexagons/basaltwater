@@ -210,6 +210,7 @@ class PanelT3PairingTests(unittest.TestCase):
             with self.subTest(address=address):
                 response = self.request("GET", **address)
                 self.assertIn("T3 HTTPS route is host-only", response)
+                self.assertIn("basaltw patch HOST USER --web-interface-lan", response)
                 self.assertIn("basaltw patch HOST USER --web-interface-source CLIENT_IP", response)
                 self.assertNotIn('name="nonce"', response)
                 self.assertNotIn(self.route["url"], response)

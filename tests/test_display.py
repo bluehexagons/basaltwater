@@ -286,6 +286,20 @@ class TestRdpDisplay(unittest.TestCase):
         self.assertIn("RDP disconnected session retention: unlimited", rendered)
         self.assertIn("RDP idle disconnect: 14400 seconds", rendered)
 
+    def test_setup_summary_identifies_the_inferred_t3_lan(self) -> None:
+        config = SetupConfig(
+            "192.168.1.61", "agent", "agent_vm_lite", agent_tools=["codex"],
+            web_interfaces=["t3code"], web_interface_lan=True, web_interface_sources=["10.0.0.42"],
+        )
+        output = io.StringIO()
+        with redirect_stdout(output):
+            print_setup_summary(config)
+
+        rendered = output.getvalue()
+        self.assertIn("Web interface LAN: 192.168.1.0/24", rendered)
+        self.assertIn("T3 HTTPS gateway: 192.168.1.0/24, 10.0.0.42", rendered)
+        self.assertNotIn("General access sources:", rendered)
+
     def test_setup_summary_shows_t3_sources_and_backup_jobs(self) -> None:
         config = SetupConfig(
             host="agent-vm",

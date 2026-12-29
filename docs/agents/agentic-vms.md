@@ -51,11 +51,12 @@ basaltw setup agent_vm_lite 192.168.1.61/24 agent \
   --swap-file burst /swapfile 2G \
   --codex --web-interface t3code \
   --device-pairing t3code \
-  --web-interface-source 192.168.1.42/32
+  --web-interface-lan
 ```
 
-Replace `192.168.1.42/32` with the client IP or trusted subnet that should
-reach the portal and T3 HTTPS endpoints. Run from a terminal to provide the
+This allows the VM's LAN (`192.168.1.0/24`) to reach the portal and T3 HTTPS
+endpoints. To allow a single client, replace `--web-interface-lan` with
+`--web-interface-source 192.168.1.42`. Run from a terminal to provide the
 portal password and authorize Codex. For unattended setup supply a
 [pairing password file](../services/device-pairing.md#configure-it).
 
@@ -67,8 +68,8 @@ Code client**. If setup issues a VM-local certificate, enroll the
 full panel on this profile, replace `--device-pairing t3code` with
 `--web-panel --ssl --web-panel-password` and pair from its **T3 Code** card.
 
-For SSH-only operation, omit both `--web-interface t3code` and
-`--web-interface-source` on a fresh VM. On a VM that already runs managed T3,
+For SSH-only operation, omit `--web-interface t3code`, `--device-pairing t3code`
+and `--web-interface-lan` on a fresh VM. On a VM that already runs managed T3,
 rerun setup with `--no-web-interface` to stop T3 and remove its ingress and
 portal while preserving T3 data. With T3 and a trusted source, you can omit
 both enrollment pages and run `basaltw agent web pair 192.168.1.61 agent`

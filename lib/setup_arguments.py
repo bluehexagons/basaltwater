@@ -473,7 +473,8 @@ def _remote_web_interfaces(args: OptionList, config: SetupConfig) -> None:
     if config.web_interfaces:
         args.add("--web-interface-host", config.web_interface_host or "127.0.0.1")
         args.add("--web-interface-port", config.web_interface_port)
-        args.each("--web-interface-source", config.web_interface_sources)
+        args.switch("--no-web-interface-lan", config.web_interface_lan is False)
+        args.each("--web-interface-source", config.web_interface_source_additions())
     _web_ports(args, config)
     args.switch("--no-device-pairing", config.disable_device_pairing)
     args.each("--device-pairing", config.device_pairing_providers)
@@ -719,6 +720,7 @@ def _setup_web_interfaces(args: OptionList, config: SetupConfig) -> None:
             args.add("--web-interface-host", config.web_interface_host or "127.0.0.1")
         if chosen or config.web_interface_port != 3773:
             args.add("--web-interface-port", config.web_interface_port)
+        args.toggle("--web-interface-lan", config.web_interface_lan)
         if config.clear_web_interface_sources:
             args.add("--no-web-interface-source")
         else:
