@@ -21,6 +21,7 @@ class TestVendorInstaller(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        self.enterContext(patch.object(installer, "PIN_DIRECTORY", self.root))
         self.state = self.root / "state"
         self.state.mkdir(mode=0o700)
         self.downloads = self.root / "downloads"
@@ -80,6 +81,31 @@ class TestVendorInstaller(unittest.TestCase):
         self.assertEqual(os.stat(state_path).st_mode & 0o777, 0o600)
         self.assertEqual(record["observed_sha256"], hashlib.sha256(self.payload).hexdigest())
         self.assertEqual(json.loads(Path(state_path).read_text()), record)
+
+    def test_first_stage_pin_is_checked_before_execution_and_rejection_is_recorded(self):
+        pin = self.root / "codex.sha256"
+        pin.write_text("0" * 64)
+        with patch.object(installer, "run", side_effect=self.download) as runner, patch(
+            "lib.privilege_policy.protected_path",
+        ) as protected:
+            with self.assertRaisesRegex(ValueError, "SHA-256 pin"):
+                installer.install("codex", accept_vendor_channel=True)
+            protected.assert_called_once_with(str(pin))
+            self.assertEqual(runner.call_count, 1)
+            self.assertEqual(json.loads((self.state / "codex.json").read_text())["status"], "rejected")
+            pin.write_text("invalid")
+            with self.assertRaisesRegex(ValueError, "digest"):
+                installer.download_installer("codex", str(self.downloads))
+            self.assertEqual(list(self.downloads.iterdir()), [])
+            pin.write_text(hashlib.sha256(self.payload).hexdigest() + "\n")
+            _, _, record = installer.download_installer("codex", str(self.downloads))
+            self.assertEqual(record["expected_sha256"], record["observed_sha256"])
+
+    def test_symlink_pin_is_not_treated_as_unpinned(self):
+        (self.root / "codex.sha256").symlink_to(self.root / "missing")
+        with patch.object(installer, "run", side_effect=self.download):
+            with self.assertRaisesRegex(ValueError, "Unsafe privileged path"):
+                installer.download_installer("codex", str(self.downloads))
 
     def test_nvm_installs_the_resolved_stable_tag_with_official_sources(self):
         source = installer.POLICIES["nvm"][0]

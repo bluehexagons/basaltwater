@@ -46,8 +46,23 @@ First-stage downloads require HTTPS, including redirects, and are limited to
 the Codex updater retains its shorter update deadline. Before execution,
 Basaltwater records the source, effective URL when available, selected policy,
 observed SHA-256, size, executing UID, and time. A provenance write failure
-prevents execution. The digest identifies downloaded bytes; it is **not** an
-independently pinned expected digest or verification of transitive payloads.
+prevents execution.
+
+### Optional first-stage pins
+
+On Linux an administrator can put the independently reviewed script's
+64-character hexadecimal SHA-256 digest in
+`/etc/basaltwater/installer-pins/TOOL.sha256`. Use `codex`, `claude`,
+`opencode`, `antigravity`, `uv` or `nvm` for `TOOL`. Keep the directory
+and all ancestors root-owned and writable only by root. Make the regular
+root-owned file readable by the installing account, typically mode `0644`.
+A missing pin retains the vendor channel. An invalid or mismatched pin stops
+execution, including for the Codex fallback URL. Review a new hash on a
+test system before changing the approved digest.
+
+The pin covers only the script handled by the shared download helper.
+Later downloads and native updaters still depend on the vendor. If these
+must also be pinned, preinstall approved versions and omit rolling updates.
 
 The latest installer record per tool is private (mode 0600) under
 `/var/lib/basaltwater/installer-provenance` for root, or

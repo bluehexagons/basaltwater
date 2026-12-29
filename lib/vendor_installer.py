@@ -22,15 +22,16 @@ if __package__ in {None, ""}:
     # Add only the trusted source root so package imports work from any cwd.
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib.atomic_io import write_json_atomic
+from lib.atomic_io import read_regular_file, write_json_atomic
 from lib.github_api import curl_github_status, github_curl
-from lib.release_management import check_github_rate_limit
+from lib.release_management import check_github_rate_limit, validate_release_sha256_digest
 from lib.remote_utils import CommandExecutionError, run
 from lib.validation import validate_filesystem_path
 
 
 # Selecting these tools accepts their vendor-managed channel, including payloads
-# fetched by the installer. Observed hashes are provenance, not pinned integrity.
+# fetched by the installer. Administrators can pin the first-stage script.
+PIN_DIRECTORY = Path("/etc/basaltwater/installer-pins")
 POLICIES = {
     "codex": ("https://chatgpt.com/codex/install.sh", "sh", "vendor-rolling"),
     "claude": ("https://claude.ai/install.sh", "bash", "vendor-rolling"),
@@ -82,6 +83,20 @@ def _state_directory() -> Path:
     return root
 
 
+def _installer_pin(tool: str) -> str | None:
+    """Read the optional administrator pin for this allowlisted tool."""
+    path = PIN_DIRECTORY / f"{tool}.sha256"
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return None
+    from lib.privilege_policy import protected_path
+
+    protected_path(str(path))
+    digest = read_regular_file(str(path), max_bytes=128, label="Installer pin").decode("ascii").strip()
+    return validate_release_sha256_digest("sha256:" + digest)
+
+
 def record_installer(tool: str, path: str, *, effective_url: str | None = None) -> tuple[str, dict]:
     """Persist the latest attempt per tool before executing any downloaded bytes."""
     source, _, policy = _policy(tool)
@@ -100,6 +115,13 @@ def record_installer(tool: str, path: str, *, effective_url: str | None = None) 
                   effective_url=resolved, observed_sha256=hashlib.sha256(content).hexdigest(),
                   bytes=len(content), uid=os.geteuid(), recorded_at=time.time(), status="downloaded")
     state_path = str(_state_directory() / f"{tool}.json")
+    expected = _installer_pin(tool)
+    if expected is not None:
+        record["expected_sha256"] = expected
+        if record["observed_sha256"] != expected:
+            record["status"] = "rejected"
+            write_json_atomic(state_path, record)
+            raise ValueError(f"{tool} installer does not match the administrator's SHA-256 pin")
     write_json_atomic(state_path, record)
     print(f"  {tool}: accepted {policy}; SHA-256 {record['observed_sha256']}; provenance {state_path}", file=sys.stderr)
     return state_path, record
