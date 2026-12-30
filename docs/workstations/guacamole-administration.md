@@ -90,10 +90,22 @@ the same XRDP session with both FreeRDP `3.15.0+dfsg-2.1+deb13u3` and
 [Debian Backports package details](https://packages.debian.org/trixie-backports/libfreerdp3-3)
 [Apache Guacamole compatibility fix](https://github.com/apache/guacamole-server/pull/713)
 
-For a gateway using the earlier runtime, reconcile the saved Guacamole setup
-during a maintenance window and verify that the backport-capable build is active
-before updating the libraries. With the official `trixie-backports` source
-enabled, simulate the targeted update and review the selected packages first.
+Assess security coverage separately from the compatibility result. For
+GHSA-j42h-58pj-5pfj, Debian records a fix in Sid `3.35.1+dfsg-1` and marks
+Trixie `3.15.0+dfsg-2.1+deb13u3` affected. The qualified Trixie backport has
+no verified fix for this advisory. The vendor advisory is unavailable, so
+applicability to Guacamole's RDP client is still unverified. Keep the
+certificate-pinned local XRDP destination. When a corrected Trixie package
+becomes available, rerun the native login, rendering, input, and reconnect
+checks with the new FreeRDP and WinPR libraries before rollout.
+[Debian tracker](https://security-tracker.debian.org/tracker/source-package/freerdp3) ·
+[FreeRDP 3.35.1 release](https://github.com/FreeRDP/FreeRDP/releases/tag/3.35.1)
+
+For a planned migration to the previously qualified backport, reconcile any
+earlier Guacamole runtime during a maintenance window. Verify that the
+backport-capable build is active before updating the libraries. With the
+official `trixie-backports` source enabled, simulate the targeted update and
+review the selected packages first.
 
 ```bash
 apt-get -s install --no-install-recommends --no-remove \
@@ -128,7 +140,11 @@ code path for CVE-2026-106585. The separate, password-only configuration keeps
 GSSAPI authentication off on Trixie, addressing CVE-2026-106555 for this endpoint.
 Reconcile the saved Guacamole setup during a maintenance window to apply the
 compression policy to an existing gateway. Track the host's OpenSSH packages
-and public SSH policy separately.
+and public SSH policy separately. The native Guacamole SSH client uses Debian's
+`libssh2-1t64`, while this private server uses `openssh-server`. Include a fresh
+browser console login when qualifying an OpenSSH server update on a gateway.
+[Debian SSH update procedure](../operations/ssh-hardening-and-diagnostics.md#openssh-security-updates-on-debian) ·
+[Debian libssh2 tracker](https://security-tracker.debian.org/tracker/source-package/libssh2) ·
 [Debian OpenSSH security tracker](https://security-tracker.debian.org/tracker/source-package/openssh)
 
 Completed login instances are unloaded even when OpenSSH exits unsuccessfully,

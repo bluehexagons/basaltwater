@@ -182,6 +182,12 @@ links during the weekly review or when the related release or tracker changes.
   alongside the install baseline. It covers managed `0.29.8` to `0.29.9`
   activation with a connected device that stayed enrolled. Keep any wider
   deployment follow-up separate from completed qualification.
+- For FreeRDP, record Debian's fix status by exact package and the vendor's
+  client or server scope separately. Keep GHSA-j42h-58pj-5pfj open for Trixie
+  while the fix or its applicability remains unverified. Use the
+  [Guacamole runtime notes](../workstations/guacamole-administration.md#installation-and-service-isolation)
+  to qualify a corrected candidate. Record compatibility, advisory coverage,
+  and deployment independently.
 - Check the installed `xrdp` version and its candidate on managed RDP hosts.
   XRDP `0.10.8` completes the fixes for CVE-2026-81171 and GHSA-q78h-v6gv-p36p.
   Use the newer completion notice even when older advisory metadata still names
@@ -193,7 +199,10 @@ links during the weekly review or when the related release or tracker changes.
   [Debian tracker](https://security-tracker.debian.org/tracker/CVE-2026-81171)
 - For the OpenSSH 10.7 advisories, track fixes by CVE for the exact Trixie
   candidate, including partial fixes, and distinguish client, server, and SFTP
-  exposure. Verify the older [Debian OpenSSH #1156771](https://bugs.debian.org/1156771)
+  exposure. Consider the public SSH listener and Guacamole's private OpenSSH
+  console separately. Record Debian's build or configuration notes alongside
+  tracker status, including disabled LDNS support for CVE-2026-161186.
+  Verify the older [Debian OpenSSH #1156771](https://bugs.debian.org/1156771)
   `StrictModes` fix in the package changelog or patch series as a separate
   finding. Use the [Debian SSH update procedure](ssh-hardening-and-diagnostics.md#openssh-security-updates-on-debian)
   for mitigation and qualification. Record package availability, qualification,

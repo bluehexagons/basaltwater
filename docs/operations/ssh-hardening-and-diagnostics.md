@@ -56,12 +56,17 @@ apt-cache policy openssh-client openssh-server openssh-sftp-server
 
 On a client-only host, check `openssh-client` alone. The December 2026 OpenSSH
 10.7 fixes cover both clients and servers. The portable `10.7p1` and `10.7p2`
-archives are identical. As of December 29, 2026, Trixie publishes
+archives are identical. As of December 30, 2026, Trixie publishes
 `1:10.0p1-7+deb13u4` and its opt-in backports publish `1:10.6p2-1~bpo13+1`,
-with no verified candidate covering the new batch. Keep the host on its
-configured Debian channel and check for Debian's fixes there.
+with no verified candidate covering the new batch. Sid `1:10.7p2-1` contains
+most of the fixes and retains the separate `StrictModes` fix for Debian
+#1156771. Debian still tracks CVE-2026-161186 as open and records that its
+packages disable the affected LDNS support. Keep the host on its configured
+Debian channel and check for applicable fixes there.
 [OpenSSH release notes](https://www.openssh.org/releasenotes.html#10.7) ·
 [Debian tracker](https://security-tracker.debian.org/tracker/source-package/openssh) ·
+[CVE-2026-161186](https://security-tracker.debian.org/tracker/CVE-2026-161186) ·
+[Sid changelog](https://metadata.ftp-master.debian.org/changelogs/main/o/openssh/openssh_10.7p2-1_changelog) ·
 [Trixie](https://packages.debian.org/trixie/openssh-server) ·
 [Trixie backports](https://packages.debian.org/trixie-backports/openssh-server)
 
