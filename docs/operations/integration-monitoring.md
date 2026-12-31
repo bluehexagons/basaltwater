@@ -1,12 +1,13 @@
 # Upstream integration monitoring
 
 Use two read-only T3 Code tasks on the maintenance VM. The daily task includes
-Guacamole's upstream, security, and package checks. The weekly task reviews
+Guacamole's upstream, security, and package checks and the advisory check for
+Basaltwater's Python requirements. The weekly task reviews
 compatibility across the integrations in the inventory.
 
 | Task | Fixed time | What it reports |
 | --- | --- | --- |
-| **Monitor Basaltwater upstream alerts** | Daily at 09:00 | Guacamole release and download results, new relevant advisories, withdrawn releases, and imminent compatibility deadlines |
+| **Monitor Basaltwater upstream alerts** | Daily at 09:00 | Guacamole release and download results, new relevant advisories, withdrawn releases, advisories for Basaltwater's Python requirements, and imminent compatibility deadlines |
 | **Review Basaltwater integration compatibility** | Tuesday at 10:30 | Release changes that affect setup, supported platforms, test fixtures, or recovery |
 
 Security fixes and withdrawn assets benefit from daily checks. A weekly review
@@ -263,6 +264,8 @@ From a clean checkout at the current Basaltwater main revision, run `timeout 180
 3. Release downloads. Report the helper's package result, including any mismatch between `highest` and `selected`, or the failing `stage`. The helper compares the full published inventory against what the installer selects from its normal first page, checks both SHA-256 values, and validates Debian metadata. Use `download_verified` for the selected asset's verification and `ok` for the entire check. Store those observations in the existing download snapshot and keep the last successful verification when the current check is incomplete or fails.
 
 Check the official sources in the upstream inventory in docs/operations/integration-monitoring.md on bluehexagons/basaltwater main. Use the committed file or fetch https://raw.githubusercontent.com/bluehexagons/basaltwater/main/docs/operations/integration-monitoring.md over HTTPS. For the daily inventory rows, look for new relevant advisories and security fixes, release withdrawals, removals of interfaces or downloads Basaltwater uses, and announced minimum-version or end-of-support deadlines within 30 days. Use the named advisory sources and any relevant official release notes or notices that they point to. If a named source is unavailable, identify the official sources actually checked and apply the coverage rules above. Compare the advisory or notice against a Basaltwater pin, supported range, or documented integration path. Label versions from repo evidence as compatibility baselines, without assuming a deployed version. Include advisory ID or notice, affected and fixed versions when known, relevant Basaltwater path, and official link. Keep ordinary releases for the weekly review.
+
+Check Basaltwater's own Python requirements from the same clean checkout. In a temporary virtual environment with the packaging package installed, run the pip report and scripts/check_dependency_advisories.py commands under "Dependency advisories" in docs/agents/contributing/ci.md. Report an active advisory or an incomplete lookup, and leave accepted advisories out of the digest.
 
 For Godot and Headscale, limit security coverage and gap reporting to the named repository advisory feeds and release notes, plus any additional security source those projects link to there.
 

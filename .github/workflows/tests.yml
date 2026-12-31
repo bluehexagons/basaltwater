@@ -4,9 +4,6 @@ on:
   push:
     branches: [main, master]
   workflow_dispatch:
-  schedule:
-    # Keep a visible default-branch baseline (UTC).
-    - cron: '23 5 * * *'
 
 permissions:
   contents: read
@@ -19,7 +16,7 @@ concurrency:
 jobs:
   dependency-advisories:
     name: Python dependency advisories
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

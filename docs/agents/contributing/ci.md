@@ -26,7 +26,8 @@ verification stops publication.
 
 ## Dependency advisories
 
-Nightly and manually dispatched Tests runs compare every declared Python
+The [daily monitoring task](../../operations/integration-monitoring.md#daily-procedure)
+and manually dispatched Tests runs compare every declared Python
 dependency minimum, including build and optional requirements, with
 [PyPI release advisories](https://docs.pypi.org/api/json/#get-a-release).
 The job also checks the versions and transitive dependencies selected by
@@ -140,9 +141,8 @@ selection in `run_tests.py` current when adding tests that execute JavaScript.
 All three jobs retain the Debian environment and registry fallback. Release CI still
 runs full checks at both supported Python version endpoints.
 
-The Tests workflow runs on pushes to `main` or `master`, maintainer dispatches, and
-nightly at 05:23 UTC. Scheduled triggers activate after the workflow reaches the
-default branch. GitHub's Actions policy restricts execution to maintainer and
+The Tests workflow runs on pushes to `main` or `master` and maintainer dispatches.
+Keep recurring checks in Basaltwater or a T3 task instead of a GitHub schedule. GitHub's Actions policy restricts execution to maintainer and
 administrator roles and the repository's allowed events. For pre-merge checks,
 review the proposed changes and dispatch Tests from a trusted repository branch.
 CI replaces obsolete runs for the same branch and event. The
