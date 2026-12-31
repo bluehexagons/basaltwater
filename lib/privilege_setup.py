@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import re
 
 from lib.privilege_auth import validate_auth
 from lib.privilege_policy import DEFAULT_REQUEST_TTL_SECONDS, validate_policy
@@ -78,6 +79,13 @@ def saved_no_sudo(data: dict) -> bool | None:
         raise ValueError("no_sudo must be a boolean")
     # Only the current command line can authorize --sudo.
     return True if value else None
+
+
+def no_sudo_receipt(request_id: str) -> str:
+    """Bind the target's inherited restriction to one private setup request."""
+    if not re.fullmatch(r"[0-9a-f]{32}", request_id):
+        raise ValueError("Invalid account policy request ID")
+    return f"BASALTWATER_NO_SUDO={request_id}"
 
 
 def preserve_no_sudo(config) -> None:

@@ -598,9 +598,19 @@ class TestRemoteSetupArgsFile(unittest.TestCase):
         create_service.assert_called_once_with(config)
         schedule_update.assert_called_once_with()
 
+    def test_custom_steps_cannot_change_sudo_policy(self):
+        for option in ("--no-sudo", "--sudo"):
+            with self.subTest(option=option), redirect_stdout(io.StringIO()) as output, \
+                    patch("lib.cachyos.is_cachyos", return_value=False):
+                self.assertEqual(remote_setup._run_setup_args([
+                    "--steps", "setup_user", "--username", "agent", "--machine", "vm", option,
+                ]), 1)
+                self.assertIn("require a full VM setup", output.getvalue())
+
     def test_fresh_controller_cannot_silently_lift_target_restrictions(self):
         with (tempfile.TemporaryDirectory() as directory,
               patch.object(remote_setup, "SETUP_CONFIG_FILE", os.path.join(directory, "setup.json")),
+              patch("common.privilege_broker_steps.POLKIT_PATH", os.path.join(directory, "rule")),
               patch.object(remote_setup, "enable_detected_build_runtimes"),
               patch.object(remote_setup, "detect_os", return_value="Debian"),
               patch.object(remote_setup, "get_steps_for_system_type", side_effect=RuntimeError("plan built")),
@@ -614,9 +624,12 @@ class TestRemoteSetupArgsFile(unittest.TestCase):
                     for override in (None, False):
                         config = SetupConfig(host="localhost", username="agent", system_type="agent_vm",
                                              machine_type="vm", no_sudo=override)
-                        with self.assertRaisesRegex(RuntimeError, "plan built"):
-                            remote_setup._run_configured_setup_locked(config, SimpleNamespace(dry_run=False))
+                        args = SimpleNamespace(dry_run=False, account_policy_request="a" * 32)
+                        with redirect_stdout(io.StringIO()) as output, self.assertRaisesRegex(RuntimeError, "plan built"):
+                            remote_setup._run_configured_setup_locked(config, args)
                         self.assertIs(config.no_sudo, expected if override is None else False)
+                        self.assertEqual("BASALTWATER_NO_SUDO=" + args.account_policy_request in output.getvalue(),
+                                         config.no_sudo is True)
 
     def test_pairing_auth_is_preflighted_before_any_setup_step(self):
         from common import t3code_steps
@@ -629,6 +642,8 @@ class TestRemoteSetupArgsFile(unittest.TestCase):
         self.assertIn("t3code", config.device_pairing_providers)
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(remote_setup, "SETUP_CONFIG_FILE", os.path.join(directory, "setup.json")), \
+                patch("common.privilege_broker_steps.POLKIT_PATH", os.path.join(directory, "rule")), \
+                patch("common.privilege_broker_steps.preflight_vm_operator"), \
                 patch.object(t3code_steps, "DEVICE_PAIRING_AUTH_FILE", os.path.join(directory, "saved")), \
                 patch.object(t3code_steps, "DEVICE_PAIRING_PAYLOAD_FILE", os.path.join(directory, "uploaded")), \
                 patch.object(remote_setup, "detect_os", return_value="Debian"), \

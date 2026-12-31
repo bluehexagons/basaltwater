@@ -845,6 +845,19 @@ class TestCloudInitBootstrap(unittest.TestCase):
         create.assert_not_called()
         self.assertEqual(self.events, [])
 
+    @patch("lib.proxmox.vm._upload_user_data", return_value="/var/lib/vz/snippets/test.yaml")
+    def test_restricted_bootstrap_never_grants_sudo(self, upload):
+        from dataclasses import replace
+
+        for settings in ({"no_sudo": True}, {"harden_agent": True}, {"harden_user": True}):
+            with self.subTest(settings=settings):
+                config = replace(self.config, system_type="agent_vm", machine_type="vm", **settings)
+                self.assertEqual(_provision_vm_locked(config), 101)
+                data = upload.call_args.args[0]
+                self.assertIn("- name: agent", data)
+                self.assertEqual(data.count("ssh_authorized_keys:"), 2)
+                self.assertNotIn("sudo", data)
+
     def test_success_verifies_before_enrollment_detachment_and_unlink(self):
         self.assertEqual(_provision_vm_locked(self.config), 101)
         self.assertIn("qm guest exec 101", self.events[0])

@@ -1444,6 +1444,8 @@ def _execute_patch_config(config: SetupConfig, *, retry_build_setup: bool = Fals
         end_time = time.time()
         success = returncode == 0
         if not config.dry_run:
+            if runtime_config.no_sudo is True:
+                config.no_sudo = True
             save_setup_command(config, start_time, end_time, success, operation="patch")
 
     if replaced_cache_host:
@@ -2817,6 +2819,8 @@ def run_setup_command(args: argparse.Namespace) -> int:
             replaced_cache_host = adopt_verified_network_host(config, runtime_config, previous_host)
         config.headscale_registration_id = runtime_config.headscale_registration_id
         config.headscale_registration_binding = runtime_config.headscale_registration_binding
+        if runtime_config.no_sudo is True:
+            config.no_sudo = True
         end_time = time.time()
         success = (returncode == 0)
         if (

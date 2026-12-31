@@ -440,7 +440,13 @@ class TestUserRenameHelpers(unittest.TestCase):
             with self.subTest(phase=phase):
                 self._exercise_resume(phase, move_home=True, renamed=True, home_moved=True)
 
-    def _exercise_resume(self, phase, *, fail_identity=False, move_home=False, renamed=False, home_moved=False, drift=None, container_store=False):
+    def test_restricted_login_rewrites_polkit_on_cutover_and_retry(self):
+        self._exercise_resume(None, restricted=True)
+        self._exercise_resume("identity-renamed", renamed=True, restricted=True)
+        self._exercise_resume("configuration-updated", renamed=True, restricted=True)
+
+    def _exercise_resume(self, phase, *, fail_identity=False, move_home=False, renamed=False, home_moved=False,
+                         drift=None, container_store=False, restricted=False):
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
             root = Path(tmpdir)
             home = root / "home"
@@ -461,6 +467,14 @@ class TestUserRenameHelpers(unittest.TestCase):
             facts = dict(old_uid=os.getuid(), old_gid=os.getgid(), old_shell="/bin/bash", old_home=str(home), new_home=str(new_home),
                          primary_group="users", rename_primary_group=False, managed_units=units,
                          machine_state_present=False, setup_config_present=False, linger_enabled=False)
+            if restricted:
+                from common import privilege_broker_steps as broker
+
+                rule = root / "test.rules"
+                stack.enter_context(patch.object(broker, "POLKIT_PATH", str(rule)))
+                stack.enter_context(patch.object(broker, "protected_path"))
+                rule.write_text(broker._polkit_rule("alice2" if renamed else "alice"))
+                facts["rename_polkit_user"] = True
             manifest = dict(operation_id=operation_id, old_username="alice", new_username="alice2", keep_home=not move_home, **facts)
             maintenance = root / "maintenance-agent.json"
             baseline = {"version": 1, "username": "alice", "report_gid": 1000, "context": {"units": ["ssh.service"]}}
@@ -570,6 +584,8 @@ class TestUserRenameHelpers(unittest.TestCase):
             storage_blocked = container_store and move_home and not home_moved
             failed = fail_identity or bool(drift) or storage_blocked
             self.assertEqual(user_rename._run_migration_locked(manifest if phase is None else {"operation_id": operation_id}), int(failed))
+            if restricted:
+                self.assertEqual(broker.restricted_polkit_user(), "alice2")
             self.assertEqual(json.loads(maintenance.read_text()), {**baseline, "username": "alice" if failed else "alice2"})
             self.assertEqual(maintenance.stat().st_mode & 0o777, 0o640)
             if renamed:
@@ -923,6 +939,18 @@ class TestUserRenameHelpers(unittest.TestCase):
             ["usermod", "-s", "/bin/bash", "newuser"],
             check=False,
         )
+
+    def test_failure_shell_restore_waits_for_matching_polkit_rule(self):
+        manifest = dict(old_username="olduser", new_username="newuser", old_uid=1000,
+                        old_gid=1000, old_shell="/bin/bash", rename_polkit_user=True)
+        account = pwd.struct_passwd(("newuser", "x", 1000, 1000, "", "/home/newuser", "/usr/sbin/nologin"))
+        for owner in ("olduser", None, "newuser"):
+            with (self.subTest(owner=owner),
+                  patch.object(user_rename, "_account", side_effect=[user_rename.RenameError("missing"), account]),
+                  patch("common.privilege_broker_steps.restricted_polkit_user", return_value=owner),
+                  patch.object(user_rename, "_run") as run):
+                user_rename._restore_login_shell_after_failure(manifest)
+                self.assertEqual(run.called, owner == "newuser")
 
     def test_failure_shell_restore_preserves_external_shell_or_identity_changes(self):
         for uid, gid, shell in ((1000, 1000, "/bin/zsh"), (2000, 1000, "/usr/sbin/nologin"), (1000, 2000, "/usr/sbin/nologin")):

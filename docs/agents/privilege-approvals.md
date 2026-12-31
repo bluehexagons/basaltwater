@@ -61,7 +61,9 @@ account from privileged groups, checks for remaining sudoers grants and
 denies polkit authorization. Keep a working root SSH recovery path. End old
 sessions after changing the account to discard previous group memberships.
 Use this option with a non-root agent or runner VM operator. It conflicts
-with `--nopasswd`, `--harden-agent` and `--harden-user`.
+with `--nopasswd`, `--harden-agent` and `--harden-user`. On a new Proxmox VM,
+cloud-init leaves the restricted account out of the sudo group from first boot.
+Setup checks the selected panel logins before changing the operator account.
 
 ```bash
 # Keep the existing panel settings and remove direct sudo.
@@ -75,14 +77,24 @@ basaltw patch 192.0.2.21 --sudo
 Older configurations that removed sudo through `--privilege-broker` or
 `--approval-panel` retain that restriction. The controller includes
 `--no-sudo` in reconstructed commands. Setup also checks the same account's
-last applied settings on the VM when replaying from a different controller.
+last applied settings and managed polkit rule on the VM when replaying from
+a different controller. That controller saves the inherited restriction for
+future rebuilds. An offline dry run can only check the controller's own records.
+
 **Add `--no-sudo` to saved shell commands for rebuilding a restricted VM.**
 A fresh machine and controller have no record of a previous restriction.
 
 Removing a panel, disabling approvals or omitting `--no-sudo` on a rerun
-keeps the restriction. Use `--sudo` once to restore direct access. Setup
-does not save that authorization for future replays. `--no-nopasswd`
-only removes a managed passwordless rule.
+keeps the restriction. Use `--sudo` once to restore direct access. A failed
+restore keeps the controller's saved restriction. Retry with `--sudo` after
+correcting the failure. Setup does not save that authorization for future
+replays. `--no-nopasswd` only removes a managed passwordless rule.
+
+The managed polkit rule belongs to one VM operator. Use `basaltw user rename`
+for a supported account rename so the rule follows that account. Setup refuses
+to replace a modified rule or transfer it to an unrelated account. If a rename
+stops between the login change and the rule update, use the administrator
+account to resume the rename before signing in with the new name.
 
 For a lighter agent VM without the web panel, install the standalone HTTPS panel
 below. It has its own password and service identity and requires neither Nginx

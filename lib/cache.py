@@ -332,6 +332,12 @@ def save_setup_command(
                 "system_type": config.system_type,
                 "args": config.to_dict(),
             }
+            # An interrupted restore has no confirmed effect. Keep the
+            # restriction on rebuilds until the operator's --sudo succeeds.
+            if ((checkpoint or success is False) and config.no_sudo is False
+                    and previous_config is not None and previous_config.no_sudo
+                    and previous_config.username == config.username):
+                cache_data["args"]["no_sudo"] = True
             cache_data.update(_get_entrypoint_metadata(operation))
             # Preserve controller approvals saved since this run started.
             if start_time is not None:

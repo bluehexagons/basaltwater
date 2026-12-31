@@ -541,7 +541,9 @@ class ConfigurationTests(unittest.TestCase):
                         access_sources=["192.0.2.0/24"])
         functions = [function.__name__ for _, function in
                      get_steps_for_system_type(runner) + build_post_setup_steps(runner, lambda *_: ("", ""))]
-        self.assertEqual(functions[:3], ["check_runner_platform", "create_remoteusers_group", "setup_user"])
+        self.assertEqual(functions[:4], [
+            "check_runner_platform", "ensure_sudo_installed", "create_remoteusers_group", "setup_user",
+        ])
         self.assertEqual(functions[-4:], [
             "setup_github_runner", "configure_privilege_broker", "configure_web_panel",
             "configure_web_certificate_renewal",

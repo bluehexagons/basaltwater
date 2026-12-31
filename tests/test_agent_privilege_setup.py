@@ -144,6 +144,7 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(manifest["features"]["git"])
         self.assertIn("https://vm.example:9444/", [service["url"] for service in manifest["services"]])
         names = [step.__name__ for _, step in build_github_runner_steps(config)]
+        self.assertLess(names.index("ensure_sudo_installed"), names.index("setup_user"))
         self.assertLess(names.index("setup_user"), names.index("configure_agent_user_security"))
         self.assertLess(names.index("configure_agent_user_security"), names.index("configure_privilege_broker"))
         received = argparse.ArgumentParser()
@@ -401,6 +402,29 @@ class SetupTests(unittest.TestCase):
         self.assertIn("BASALTWATER_STANDALONE=0", web)
         self.assertNotIn("LoadCredential", web)
 
+    def test_standalone_login_checked_before_account_changes(self):
+        import remote_setup
+        from common import privilege_broker_steps
+        from lib.privilege_auth import password_record
+
+        config = self.config(privilege_broker_port=9444, no_sudo=True, machine_type="vm")
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(privilege_broker_steps, "AUTH_PATH", str(Path(directory, "auth.json"))),
+              patch.object(privilege_broker_steps, "POLKIT_PATH", str(Path(directory, "rule"))),
+              patch.object(privilege_broker_steps.pwd, "getpwnam", side_effect=KeyError),
+              patch.object(privilege_broker_steps, "protected_path"),
+              patch.object(remote_setup, "enable_detected_build_runtimes"),
+              patch.object(remote_setup, "detect_os", return_value="Debian"),
+              patch.object(remote_setup, "get_steps_for_system_type", return_value=[]),
+              patch.object(remote_setup, "_begin_setup_operation", side_effect=AssertionError("started setup")),
+              redirect_stdout(io.StringIO()) as output):
+            for problem in ("First installation", "user rename"):
+                self.assertEqual(remote_setup._run_configured_setup_locked(config, SimpleNamespace(dry_run=False)), 1)
+                self.assertIn(problem, output.getvalue())
+                Path(directory, "auth.json").write_text(json.dumps(password_record("other", "test-only password")))
+            config.privilege_broker_auth = json.dumps(password_record("agent", "test-only password"))
+            self.assertEqual(privilege_broker_steps.preflight_approval_panel_auth(config)["username"], "agent")
+
     def test_missing_or_mismatched_integrated_login_stops_before_account_changes(self):
         import remote_setup
         from common import web_panel_steps
@@ -408,6 +432,9 @@ class SetupTests(unittest.TestCase):
         config = self.config(web_panel_port=443, enable_ssl=True, no_sudo=True, machine_type="vm")
         step = Mock()
         with (tempfile.TemporaryDirectory() as directory,
+              patch.object(remote_setup, "SETUP_CONFIG_FILE", str(Path(directory, "setup.json"))),
+              patch("common.privilege_broker_steps.POLKIT_PATH", str(Path(directory, "rule"))),
+              patch("common.privilege_broker_steps.pwd.getpwnam", side_effect=KeyError),
               patch.object(web_panel_steps, "WEB_PANEL_CONFIG_DIR", directory),
               patch.object(web_panel_steps, "WEB_PANEL_AUTH_FILE", str(Path(directory, "installed"))),
               patch.object(web_panel_steps, "WEB_PANEL_PAYLOAD_FILE", str(Path(directory, "staged"))),
@@ -420,6 +447,10 @@ class SetupTests(unittest.TestCase):
                 self.assertIn(problem, output.getvalue())
                 step.assert_not_called()
                 Path(directory, "installed").write_text("other:$6$test-only\n")
+            config.no_sudo = None
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(remote_setup._run_configured_setup_locked(config, SimpleNamespace(dry_run=False)), 1)
+            step.assert_not_called()
             Path(directory, "staged").write_text("agent:$6$test-only\n")
             web_panel_steps.preflight_web_panel_auth("agent")
             self.assertEqual(Path(directory, "installed").read_text(), "other:$6$test-only\n")
@@ -545,6 +576,37 @@ class PasswordCLITests(unittest.TestCase):
         for path in self.workspace.rglob("*.json"):
             self.assertNotIn("test-only independent password", path.read_text())
             self.assertNotIn(config.privilege_broker_auth, path.read_text())
+
+    def test_setup_and_patch_save_restrictions_learned_from_the_target(self):
+        def apply(config):
+            self.assertIsNone(config.no_sudo)
+            config.no_sudo = True
+            return 0
+
+        self.remote.side_effect = apply
+        for command in ("setup", "patch"):
+            with self.subTest(command=command):
+                if command == "patch":
+                    save_setup_command(SetupConfig(host="vm.example", username="agent", system_type="agent_vm"))
+                self.assertEqual(self.run_command(command), 0)
+                self.assertIn("--no-sudo", load_setup_command("vm.example").to_setup_command())
+
+    def test_failed_restore_does_not_drop_saved_restriction(self):
+        save_setup_command(SetupConfig(host="vm.example", username="agent", system_type="agent_vm", no_sudo=True))
+
+        def fail(config):
+            self.assertIs(config.no_sudo, False)
+            self.assertTrue(load_setup_command("vm.example").no_sudo)
+            return 1
+
+        self.remote.side_effect = fail
+        for command in ("setup", "patch"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_command(command, "--sudo"), 1)
+                self.assertIn("--no-sudo", load_setup_command("vm.example").to_setup_command())
+        self.remote.side_effect = None
+        self.assertEqual(self.run_command("patch", "--sudo"), 0)
+        self.assertIsNone(load_setup_command("vm.example").no_sudo)
 
     def test_setup_preserves_a_restricted_account_until_explicit_restore(self):
         save_setup_command(SetupConfig(host="vm.example", username="agent", system_type="agent_vm",
@@ -802,6 +864,43 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unmanaged"):
             self.steps.configure_sudo_policy(config)
         self.assertEqual(self.polkit_path.read_text(), "External policy")
+
+    def test_polkit_survives_interrupted_setup_and_unrelated_account_changes(self):
+        import remote_setup
+
+        self.config.no_sudo = True
+        self.steps.configure_sudo_policy(self.config)
+        original = self.polkit_path.read_text()
+        fresh = SetupConfig(host="vm.example", username="agent", system_type="agent_vm")
+        with patch.object(remote_setup, "SETUP_CONFIG_FILE", str(self.root / "missing.json")), redirect_stdout(io.StringIO()):
+            remote_setup._resolve_sudo_policy(fresh, SimpleNamespace())
+            self.assertTrue(fresh.no_sudo)
+            other = SetupConfig(host="vm.example", username="other", system_type="agent_vm")
+            remote_setup._resolve_sudo_policy(other, SimpleNamespace())
+            self.assertIsNone(other.no_sudo)
+            self.steps.configure_sudo_policy(other)
+            for selected in (False, True):
+                other.no_sudo = selected
+                with self.assertRaisesRegex(ValueError, "another account"):
+                    remote_setup._resolve_sudo_policy(other, SimpleNamespace())
+                with self.assertRaisesRegex(ValueError, "another account"):
+                    self.steps._reconcile_polkit(other)
+        self.assertEqual(self.polkit_path.read_text(), original)
+        self.polkit_path.write_text(original + "// changed\n")
+        fresh.no_sudo = False
+        with self.assertRaisesRegex(ValueError, "modified"):
+            self.steps.configure_sudo_policy(fresh)
+        self.assertEqual(self.polkit_path.read_text(), original + "// changed\n")
+
+    def test_service_identities_rejected_before_operator_setup(self):
+        for uid in (0, 998, 65534):
+            with self.subTest(uid=uid), patch.object(self.steps.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=uid)):
+                with self.assertRaisesRegex(ValueError, "non-system"):
+                    self.steps.preflight_vm_operator("service")
+        with patch.object(self.steps.pwd, "getpwnam", side_effect=KeyError):
+            self.steps.preflight_vm_operator("agent")
+            with self.assertRaisesRegex(ValueError, "non-system"):
+                self.steps.preflight_vm_operator(self.steps.WEB_USER)
 
     def test_disabling_broker_preserves_explicit_no_sudo(self):
         self.config.no_sudo = True

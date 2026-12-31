@@ -77,13 +77,14 @@ PLUGIN = PluginDefinition(
 def build_github_runner_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
     """Keep the build account separate from operator panel and approval access."""
     from web.github_runner_steps import check_runner_platform, setup_github_runner
-    from common.steps import setup_user
+    from common.steps import ensure_sudo_installed, setup_user
     from plugins.security import get_fail2ban_steps, get_security_steps
     from security.steps import create_remoteusers_group
     from plugins.common import extend_web_panel_steps
 
     steps: list[tuple[str, StepFunc]] = [
         ("Checking Debian GitHub runner prerequisites", check_runner_platform),
+        ("Ensuring sudo is installed", ensure_sudo_installed),
         ("Creating remoteusers group", create_remoteusers_group),
         ("Setting up operator account", setup_user),
     ]

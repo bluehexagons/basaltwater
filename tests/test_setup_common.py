@@ -233,6 +233,33 @@ class TestRunRemoteSetupArgumentSecurity(unittest.TestCase):
             {"upgrade_github_runner": True, "upgrade_build_host": True},
         )
 
+    def test_only_matching_target_receipt_can_preserve_no_sudo(self):
+        from lib import setup_common
+
+        for selected in (None, False, True):
+            config = _make_config(host="vm.example", system_type="agent_vm", no_sudo=selected)
+
+            def run(_command, *, on_output, **_kwargs):
+                args = write_args.call_args.args[1]
+                on_output("BASALTWATER_NO_SUDO=" + "0" * 32 + "\n")
+                self.assertIs(config.no_sudo, selected)
+                if selected is None:
+                    request_id = args[args.index("--account-policy-request") + 1]
+                    on_output(f"BASALTWATER_NO_SUDO={request_id}\n")
+                    self.assertNotIn(request_id, output.getvalue())
+                else:
+                    self.assertNotIn("--account-policy-request", args)
+                return 0
+
+            with (self.subTest(selected=selected),
+                  patch.object(setup_common, "copy_project_files"),
+                  patch.object(setup_common, "build_ssh_command", return_value=["ssh"]),
+                  patch.object(setup_common, "_write_remote_args_file", wraps=setup_common._write_remote_args_file) as write_args,
+                  patch.object(setup_common, "run_streamed", side_effect=run),
+                  patch("sys.stdout", new_callable=io.StringIO) as output):
+                self.assertEqual(setup_common.run_remote_setup(config), 0)
+                self.assertIs(config.no_sudo, selected if selected is not None else True)
+
     def test_remote_setup_reports_silent_failure_and_relays_target_diagnostics(self):
         from lib import setup_common
 

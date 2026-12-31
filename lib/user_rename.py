@@ -742,6 +742,12 @@ def _preflight(manifest: dict[str, Any]) -> dict[str, Any]:
         raise RenameError("machine.json username does not match the requested account")
     if setup is not None and setup.get("username") != old_username:
         raise RenameError("setup.json username does not match the requested account")
+    from common.privilege_broker_steps import restricted_polkit_user
+    from lib.privilege_setup import saved_no_sudo
+
+    restricted = restricted_polkit_user()
+    if restricted == new_username or (setup and saved_no_sudo(setup) and restricted != old_username):
+        raise RenameError("Check the managed --no-sudo policy before renaming this account")
     _read_maintenance_baseline()
     existing_group_memberships = _group_member_references(new_username)
     if existing_group_memberships:
@@ -813,6 +819,7 @@ def _preflight(manifest: dict[str, Any]) -> dict[str, Any]:
         "managed_units": unit_state,
         "machine_state_present": state is not None,
         "setup_config_present": setup is not None,
+        **({"rename_polkit_user": True} if restricted == old_username else {}),
         "linger_enabled": os.path.isfile(linger_path),
     }
 
@@ -1515,6 +1522,13 @@ def _restore_login_shell_after_failure(manifest: dict[str, Any]) -> None:
             or account.pw_shell != "/usr/sbin/nologin"
         ):
             continue
+        if manifest.get("rename_polkit_user"):
+            from common.privilege_broker_steps import restricted_polkit_user
+
+            # Leave the temporary shell in place until the rename can resume
+            # if the rule still covers only the old login.
+            if restricted_polkit_user() != username:
+                return
         _run(["usermod", "-s", old_shell, username], check=False)
         return
 
@@ -1571,6 +1585,11 @@ def _validate_reconciled_identity(manifest: dict[str, Any]) -> None:
         raise RenameError("Renamed account home does not match requested path")
     if account.pw_shell != manifest["old_shell"]:
         raise RenameError("Account shell changed outside the rename operation")
+    if manifest.get("rename_polkit_user"):
+        from common.privilege_broker_steps import restricted_polkit_user
+
+        if restricted_polkit_user() != new_username:
+            raise RenameError("The managed polkit rule was not updated")
     for path, presence_key in (
         (STATE_FILE, "machine_state_present"),
         (SETUP_CONFIG_FILE, "setup_config_present"),
@@ -1666,6 +1685,10 @@ def _run_migration_locked(manifest: dict[str, Any]) -> int:
                     pass
                 else:
                     _run(["groupmod", "-n", new_username, old_username])
+            if manifest.get("rename_polkit_user"):
+                from common.privilege_broker_steps import rename_polkit_user
+
+                rename_polkit_user(old_username, new_username)
             _run(["usermod", "-s", manifest["old_shell"], new_username])
             temporary_shell_owned = False
             _rename_cron_and_mail(old_username, new_username, int(manifest["old_uid"]))

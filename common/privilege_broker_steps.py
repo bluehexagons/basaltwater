@@ -456,6 +456,18 @@ def _requester_has_sudo_grants(username: str) -> bool:
     return has_sudo_grants(username, run)
 
 
+def preflight_vm_operator(username: str) -> None:
+    """Reject service identities before setup_user can change their groups."""
+    if username in {WEB_USER, "www-data", "root"}:
+        raise ValueError("The VM operator must be a non-system account")
+    try:
+        account = pwd.getpwnam(username)
+    except KeyError:
+        return  # setup_user will create a regular account
+    if account.pw_uid < 1000 or account.pw_uid == 65534:
+        raise ValueError("The VM operator must be a non-system account")
+
+
 def _check_restricted_account(account) -> None:
     from common.agent_security_steps import _AGENT_DENIED_GROUPS, _account_groups
 
@@ -467,7 +479,43 @@ def _check_restricted_account(account) -> None:
         raise ValueError("--no-sudo requires an account with no sudoers grants. Remove per-user rules as administrator.")
 
 
+def _polkit_rule(username: str) -> str:
+    if not validate_username(username):
+        raise ValueError("Invalid polkit username")
+    return (_marker(POLKIT_PATH) + "\n" +
+            'polkit.addRule(function(action, subject) {\n'
+            f'    if (subject.user === "{username}") return polkit.Result.NO;\n'
+            '});\n')
+
+
+def restricted_polkit_user() -> str | None:
+    """Read only the exact rule installed by setup, including older installations."""
+    if not os.path.lexists(POLKIT_PATH):
+        return None
+    protected_path(POLKIT_PATH)
+    snapshot = snapshot_unit_file(POLKIT_PATH)
+    content = snapshot["content"] if snapshot else ""
+    match = re.search(r'subject\.user === "([^"]+)"', content)
+    if not match or content != _polkit_rule(match[1]):
+        raise ValueError(f"Refusing to change unmanaged or modified file: {POLKIT_PATH}")
+    return match[1]
+
+
+def rename_polkit_user(old_username: str, new_username: str) -> None:
+    current = restricted_polkit_user()
+    if current == new_username:
+        return
+    if current != old_username:
+        raise ValueError("The managed polkit rule does not match the account being renamed")
+    _managed_write(POLKIT_PATH, _polkit_rule(new_username))
+
+
 def _reconcile_polkit(config) -> None:
+    if config.no_sudo is None:
+        return
+    current = restricted_polkit_user()
+    if current is not None and current != config.username:
+        raise ValueError("The managed polkit rule belongs to another account")
     if config.no_sudo:
         for directory in (os.path.dirname(os.path.dirname(POLKIT_PATH)), os.path.dirname(POLKIT_PATH)):
             if not os.path.lexists(directory):
@@ -475,15 +523,8 @@ def _reconcile_polkit(config) -> None:
                 with directory_fd(directory, create=True, mode=0o755):
                     pass
             protected_path(directory, directory=True)
-        _managed_write(POLKIT_PATH, _marker(POLKIT_PATH) + "\n" +
-                       'polkit.addRule(function(action, subject) {\n'
-                       f'    if (subject.user === "{config.username}") return polkit.Result.NO;\n'
-                       '});\n')
-    elif os.path.lexists(POLKIT_PATH):
-        protected_path(POLKIT_PATH)
-        previous = snapshot_unit_file(POLKIT_PATH)
-        if previous is None or not previous["content"].startswith(_marker(POLKIT_PATH) + "\n"):
-            raise ValueError(f"Refusing to remove unmanaged file: {POLKIT_PATH}")
+        _managed_write(POLKIT_PATH, _polkit_rule(config.username))
+    elif current is not None:
         remove_file_durable(POLKIT_PATH)
 
 
@@ -495,6 +536,23 @@ def configure_sudo_policy(config) -> None:
     if config.no_sudo:
         _check_restricted_account(pwd.getpwnam(config.username))
     _reconcile_polkit(config)
+
+
+def preflight_approval_panel_auth(config) -> dict:
+    """Check the standalone login before setup changes the operator account."""
+    installed = os.path.lexists(AUTH_PATH)
+    if installed:
+        protected_path(AUTH_PATH)
+    if config.privilege_broker_auth:
+        auth = validate_auth(json.loads(config.privilege_broker_auth))
+    elif installed:
+        with open(AUTH_PATH, encoding="utf-8") as source:
+            auth = validate_auth(json.load(source))
+    else:
+        raise ValueError("First installation requires --approval-panel-password")
+    if auth["username"] != config.username:
+        raise ValueError("Supply --approval-panel-password to update the approval login after a user rename")
+    return auth
 
 
 def configure_privilege_broker(config) -> None:
@@ -554,16 +612,7 @@ def _configure_privilege_broker(config, begin_changes) -> None:
     for path in (POLICY_PATH, AUTH_PATH, CONFIG_DIR + "/server.crt", CONFIG_DIR + "/server.key"):
         if os.path.lexists(path):
             protected_path(path)
-    auth = None
-    if standalone and config.privilege_broker_auth:
-        auth = validate_auth(json.loads(config.privilege_broker_auth))
-    elif standalone and os.path.exists(AUTH_PATH):
-        with open(AUTH_PATH, encoding="utf-8") as source:
-            auth = validate_auth(json.load(source))
-    elif standalone:
-        raise ValueError("First installation requires --approval-panel-password")
-    if auth and auth["username"] != config.username:
-        raise ValueError("Supply --approval-panel-password to update the approval login after a user rename")
+    auth = preflight_approval_panel_auth(config) if standalone else None
     if os.path.exists(POLICY_PATH):
         policy = load_policy()
         if policy["requester_uid"] != account.pw_uid:

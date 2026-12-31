@@ -564,6 +564,8 @@ def config_from_remote_args(
     
     config = SetupConfig.from_args(args, system_type)
     config.machine_type = resolve_machine_type(config.machine_type)
+    if config.custom_steps and config.no_sudo is not None:
+        raise ValueError("--sudo and --no-sudo require a full VM setup")
     if config.no_sudo is not None or config.privilege_broker_port is not None:
         # Recheck "auto" after target detection, before changing user groups.
         from lib.privilege_setup import validate_broker_settings
@@ -609,6 +611,7 @@ def _run_setup_args(argv: list[str]) -> int:
     )
     parser.add_argument("--artifact-releases-json", help=argparse.SUPPRESS)
     parser.add_argument("--expected-setup-revision", help=argparse.SUPPRESS)
+    parser.add_argument("--account-policy-request", help=argparse.SUPPRESS)
     parser.add_argument("--prepare-tailscale-client", action="store_true", help=argparse.SUPPRESS)
     
     args = parser.parse_args(argv)
@@ -718,6 +721,30 @@ def _run_configured_setup(config: SetupConfig, args: argparse.Namespace) -> int:
     return _run_configured_setup_locked(config, args)
 
 
+def _resolve_sudo_policy(config: SetupConfig, args: argparse.Namespace) -> None:
+    """Check target restrictions before setup_user, even on a new controller."""
+    from common.privilege_broker_steps import restricted_polkit_user
+    from lib.machine_state import _validate_setup_config
+    from lib.privilege_setup import no_sudo_receipt, preserve_no_sudo, saved_no_sudo
+    from lib.state_read import read_state_object
+
+    # The managed rule can already be active if setup stopped before saving.
+    restricted = restricted_polkit_user()
+    if config.no_sudo is None:
+        previous = read_state_object(SETUP_CONFIG_FILE)
+        if previous is not None and _validate_setup_config(previous):
+            raise ValueError("Invalid saved setup. Restore the target account policy before running setup.")
+        if restricted == config.username or (
+            previous and previous["username"] == config.username and saved_no_sudo(previous)
+        ):
+            preserve_no_sudo(config)
+            if request_id := getattr(args, "account_policy_request", None):
+                print(no_sudo_receipt(request_id), flush=True)
+            print("Preserving the saved --no-sudo policy. Use --sudo to restore password-required sudo.")
+    if config.no_sudo is not None and restricted not in (None, config.username):
+        raise ValueError("The managed polkit rule belongs to another account")
+
+
 def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) -> int:
     """Apply the ordinary plan, optionally inside caller-held artifact exclusion."""
     enable_detected_build_runtimes(config)
@@ -734,19 +761,8 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
         print("✓ Samba share update complete")
         return 0
     
-    if config.username != "root" and config.no_sudo is None and not args.dry_run:
-        # Saved shell commands may be replayed from a controller that has
-        # never seen the target. Check its last applied policy before setup_user.
-        from lib.machine_state import _validate_setup_config
-        from lib.privilege_setup import preserve_no_sudo, saved_no_sudo
-        from lib.state_read import read_state_object
-
-        previous = read_state_object(SETUP_CONFIG_FILE)
-        if previous is not None and _validate_setup_config(previous):
-            raise ValueError("Invalid saved setup. Restore the target account policy before running setup.")
-        if previous and previous["username"] == config.username and saved_no_sudo(previous):
-            preserve_no_sudo(config)
-            print("Preserving the saved --no-sudo policy. Use --sudo to restore password-required sudo.")
+    if config.username != "root" and not args.dry_run:
+        _resolve_sudo_policy(config, args)
 
     print_setup_summary(config, f"Remote Setup ({config.system_type})")
     sys.stdout.flush()
@@ -767,11 +783,24 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
     
     with machine_type_context(config.machine_type):
         steps = get_steps_for_system_type(config)
-    if (config.integrated_broker or (config.no_sudo and config.web_panel_port is not None)) and not args.dry_run:
-        from common.web_panel_steps import preflight_web_panel_auth
+    if not args.dry_run and not config.custom_steps:
+        # Check the selected logins before changing the account or replacing
+        # an existing listener. Each installer checks its own login again.
+        from lib.privilege_setup import AGENT_VM_PROFILES
 
         try:
-            preflight_web_panel_auth(config.username)
+            if config.username != "root" and config.system_type in AGENT_VM_PROFILES | {"server_github_runner"}:
+                from common.privilege_broker_steps import preflight_vm_operator
+
+                preflight_vm_operator(config.username)
+            if config.web_panel_port is not None:
+                from common.web_panel_steps import preflight_web_panel_auth
+
+                preflight_web_panel_auth(config.username)
+            if config.privilege_broker_port is not None:
+                from common.privilege_broker_steps import preflight_approval_panel_auth
+
+                preflight_approval_panel_auth(config)
         except (OSError, RuntimeError, ValueError) as exc:
             print(f"Error: {exc}")
             return 1

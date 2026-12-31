@@ -1791,6 +1791,7 @@ def _render_user_data(
     pubkey_contents: Optional[str],
     create_setup_user: bool = True,
     nopasswd: bool = False,
+    no_sudo: bool = False,
 ) -> str:
     """Build a minimal cloud-init user-data document.
 
@@ -1800,6 +1801,8 @@ def _render_user_data(
     locked passwords until target setup explicitly configures a password;
     standard users do not need a temporary passwordless bootstrap rule.
     """
+    if no_sudo and nopasswd:
+        raise ProvisionError("A restricted VM account cannot have passwordless sudo")
     if not validate_username(username):
         raise ProvisionError(f"Invalid VM setup username: {username!r}")
     normalized_pubkey = pubkey_contents.strip() if pubkey_contents else None
@@ -1850,9 +1853,11 @@ def _render_user_data(
         lines.append("    ssh_authorized_keys:")
         lines.append(f"      - {pubkey_yaml}")
     if create_setup_user and username and username != "root":
+        lines.append(f"  - name: {username}")
+        # A bootstrap SSH session can outlive the later account setup.
+        if not no_sudo:
+            lines.append("    groups: sudo")
         lines.extend([
-            f"  - name: {username}",
-            "    groups: sudo",
             "    shell: /bin/bash",
             "    lock_passwd: true",
         ])
@@ -2686,6 +2691,7 @@ def _provision_vm_locked(
         username=config.username, pubkey_contents=pubkey_contents,
         create_setup_user=not has_home_mount(config),
         nopasswd=config.nopasswd,
+        no_sudo=bool(config.no_sudo or config.harden_agent),
     )
     user_data_path: Optional[str] = None
     vm_started = False

@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import secrets
 import shlex
 import shutil
 import stat
@@ -1748,6 +1749,23 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
             config.ci_registration_payload = False
 
         remote_arg_tokens = _expand_remote_args(config.to_remote_args())
+        # Setup streams package and project output too. Only accept the reply
+        # for this private request, and only in the direction of less access.
+        from lib.privilege_setup import AGENT_VM_PROFILES, no_sudo_receipt
+
+        receipt = None
+        if (config.no_sudo is None and not (config.dry_run or client_preparation or config.custom_steps)
+                and config.system_type in AGENT_VM_PROFILES | {GITHUB_RUNNER_PROFILE}):
+            request_id = secrets.token_hex(16)
+            receipt = no_sudo_receipt(request_id)
+            remote_arg_tokens.extend(("--account-policy-request", request_id))
+
+        def relay_output(line: str) -> None:
+            if receipt and line.rstrip("\r\n") == receipt:
+                config.no_sudo = True
+                return
+            _relay_setup_output(line)
+
         if client_preparation:
             remote_arg_tokens.append("--prepare-tailscale-client")
         if expected_json is not None:
@@ -1830,7 +1848,7 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
                         command_tokens[-1] = os.path.join(payload, REMOTE_ARGS_FILENAME)
                         returncode = run_streamed(
                             command_tokens, timeout=setup_timeout,
-                            on_output=_relay_setup_output, env=setup_env, cwd=REMOTE_INSTALL_DIR,
+                            on_output=relay_output, env=setup_env, cwd=REMOTE_INSTALL_DIR,
                             **prompt_options,
                         )
                 return finish_network_transition(config, returncode)
@@ -1895,7 +1913,7 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
             def relay_remote_output(line: str) -> None:
                 nonlocal received_output
                 received_output = received_output or bool(line.strip())
-                _relay_setup_output(line)
+                relay_output(line)
 
             try:
                 returncode = run_streamed(
