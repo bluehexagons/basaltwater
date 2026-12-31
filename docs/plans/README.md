@@ -20,6 +20,7 @@ and the [release matrix](../release-qualification.md) for publication criteria.
 
 | Area | Plan |
 | --- | --- |
+| Agent tooling | [Guided agent VM setup and configuration](agent-vm-guided-setup.md) |
 | Enrollment | [Git and SMB clients](storage-enrollment.md) |
 | Trust and signing | [Implementation sequence](trust.md) · [Private certificates](private-pki.md) · [Artifact signing](artifact-signing.md) |
 | Credentials | [Password management, sync and optional sharing](password-management.md) · [Secret store follow-up](secret-store.md) |
