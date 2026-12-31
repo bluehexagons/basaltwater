@@ -1171,9 +1171,11 @@ def _add_panel_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -
     from lib.privilege_setup import DEFAULT_PRIVILEGE_BROKER_PORT
     broker_group.add_argument("--approval-panel", dest="privilege_broker", nargs="?", const=DEFAULT_PRIVILEGE_BROKER_PORT,
                               type=_approval_panel_port, metavar="PORT",
-                              help="Install the standalone HTTPS approval panel with its own password (default port: 9444); the main web panel includes approvals by default")
+                              help="Install a standalone HTTPS approval panel (default port 9444). "
+                                   "Combine with --web-panel for two logins to the same request queue")
     broker_group.add_argument("--privilege-broker", dest="privilege_broker", action="store_const", const=0,
-                              help="Enable web panel approvals using the web panel login. On agent VMs this replaces the standalone listener")
+                              help="Enable approvals with the web panel login (the default). On agent VMs, "
+                                   "remove the standalone panel unless a standalone password flag selects it")
     broker_group.add_argument("--no-privilege-broker", dest="disable_privilege_broker", action="store_true",
                               help="Disable privileged requests and remove the approval listener; retain audit history")
     broker_group.add_argument("--no-approval-panel", dest="disable_approval_panel", action="store_true",
@@ -1184,9 +1186,11 @@ def _add_panel_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -
     else:
         parser.add_argument("--approval-panel-password", "--privilege-broker-password", dest="privilege_broker_password", nargs="?", const="", metavar="PASSWORD",
                             help=(
-                                "Set a separate approval password; omit the value to prompt "
-                                "securely. A command-line value may appear in shell history "
-                                "and process arguments"
+                                "Both names enable the standalone approval panel, even with "
+                                "--privilege-broker. Set its own password or omit the value to "
+                                "prompt securely. Keep --approval-panel and omit the password "
+                                "flag to reuse the installed password. A command-line value may "
+                                "appear in shell history and process arguments"
                             ))
     web_panel_group.add_argument(
         "--web-panel",
@@ -1232,7 +1236,8 @@ def _add_panel_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -
             const=True,
             metavar="PASSWORD",
             help=(
-                "Prompt for the web panel password, or supply it explicitly. "
+                "Set the web panel password, including for /approvals. "
+                "Omit the value to prompt securely. "
                 "The password is hashed before staging. A command-line value "
                 "may appear in shell history and process arguments"
             ),

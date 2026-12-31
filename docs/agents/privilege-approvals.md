@@ -28,6 +28,7 @@ policy.
 | Options | Approval login | Direct sudo |
 | --- | --- | --- |
 | `--web-panel` or `--web-panel --privilege-broker` | Web panel | Password required |
+| `--web-panel --approval-panel` | Web panel and separate HTTPS login, one shared queue | Password required |
 | `--web-panel --no-privilege-broker` | Approvals disabled | Password required |
 | `--web-panel --no-sudo` | Web panel | Removed |
 | `--approval-panel` | Separate HTTPS login | Password required |
@@ -53,6 +54,31 @@ is needed. A patch without a username uses the saved account. Switching an
 agent VM with a standalone listener to `--privilege-broker` removes that
 listener and its separate credentials. Leave out both standalone password
 flags, since supplying either one selects a standalone listener.
+
+## Keep both approval logins
+
+Use `--web-panel --approval-panel` together. The main panel includes the
+broker, so leave out `--privilege-broker`. Both panels review the same
+requests. The main panel uses its usual login at `/approvals`. The standalone
+panel uses the same username and a separate password on HTTPS port 9444.
+
+```bash
+# First setup prompts for the two passwords.
+basaltw setup agent_vm 192.0.2.21 agent --codex --ssl \
+  --web-panel --web-panel-password --approval-panel --approval-panel-password
+
+# Replay on the same VM with both installed passwords.
+basaltw setup agent_vm 192.0.2.21 agent --codex --ssl \
+  --web-panel --approval-panel
+```
+
+A saved command using `--web-panel --privilege-broker --privilege-broker-password`
+also enables both logins. The last flag is an alias for
+`--approval-panel-password` and sets or replaces **only** the standalone
+password. To keep both logins without prompting, replace the last two flags
+together with `--approval-panel` and retain any custom port. Dropping only
+the password flag would remove the standalone panel on an agent VM.
+A patch that omits all approval options keeps the existing configuration.
 
 ## Change direct sudo access
 
@@ -177,14 +203,11 @@ The password flag prompts privately. Pick a 16–256 character password that is
 different from the Linux, Git, T3, and web-panel passwords. Only a salted hash
 is uploaded; saved configuration and reconstructed setup commands omit it.
 
-Supplying `--approval-panel-password` or its legacy alias
-`--privilege-broker-password` also selects the standalone panel on port 9444
-when no standalone port is specified. This works with `--web-panel` and
-`--privilege-broker` too. A password-only patch keeps an existing standalone
-port; an explicit `--approval-panel PORT` overrides it. A dry run selects the
-same listener without prompting for a password. The independent password
-protects the standalone page; approvals inside the main web panel continue
-to use the main panel login.
+Either standalone password flag selects the panel on port 9444 by default.
+A password-only patch keeps an existing standalone port. An explicit
+`--approval-panel PORT` overrides it. A dry run reports the selected listener
+and password change without prompting. To use this panel alongside the main
+web panel, see [Keep both approval logins](#keep-both-approval-logins).
 
 The approval page uses the managed VM host and HTTPS port 9444. If setup uses an
 IPv4 address with a CIDR prefix, the approval origin uses that address and drops

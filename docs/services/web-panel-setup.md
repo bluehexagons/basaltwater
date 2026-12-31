@@ -183,16 +183,17 @@ cancel unclaimed requests, or open the exact action to approve or deny it using
 the panel login. **Review all requests** opens the full queue.
 Use `--no-privilege-broker` to disable the engine and `--privilege-broker` to
 re-enable it. Patches preserve an explicit opt-out. On agent VMs, explicitly
-selecting `--privilege-broker` replaces a standalone listener with the web
-panel login. Both choices preserve the account policy. Use
+selecting `--privilege-broker` without a standalone password flag removes
+the standalone listener. Both choices preserve the account policy. Use
 [`--no-sudo`](../agents/privilege-approvals.md#change-direct-sudo-access)
 to restrict the account independently.
 
 For a minimal VM, `--approval-panel [PORT] --approval-panel-password` installs
-an independent HTTPS panel without the dashboard or Nginx. Its password remains
-separate even when both surfaces are installed. `--no-approval-panel` removes
-only that listener and credential. Use [Privilege approvals](../agents/privilege-approvals.md) for the
-agent and user workflow.
+an independent HTTPS panel without the dashboard or Nginx. Combine
+`--web-panel --approval-panel` for [two logins to the same queue](../agents/privilege-approvals.md#keep-both-approval-logins).
+`--privilege-broker-password` is an alias for `--approval-panel-password`.
+Either flag selects the standalone panel and sets its password.
+`--no-approval-panel` removes only that listener and credential.
 
 ## Inspect web reports
 

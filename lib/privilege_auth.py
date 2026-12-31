@@ -49,13 +49,19 @@ def auth_from_args(args, username: str) -> str | None:
     """Hash on the controller; only the hash travels in private setup arguments."""
     import getpass
     import json
+    import warnings
 
     password = getattr(args, "privilege_broker_password", None)
     if isinstance(password, str):
         if password == "":
             if getattr(args, "dry_run", False):
                 return None
-            password = getpass.getpass("Separate privilege approval password: ")
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                try:
+                    password = getpass.getpass("Standalone approval panel password (hidden, 16–256 characters): ")
+                except (getpass.GetPassWarning, EOFError, OSError):
+                    raise ValueError("Run from a terminal that can hide the standalone approval panel password") from None
         return json.dumps(password_record(username, password))
     record = getattr(args, "privilege_broker_auth", None)
     if isinstance(record, str):

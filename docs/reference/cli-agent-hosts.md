@@ -83,10 +83,11 @@ boundaries and supply-chain guidance.
 
 `--approval-panel [PORT]` installs a standalone HTTPS approval service with
 its own password on the managed host, using port 9444 by default. The main
-web panel includes approvals with its existing login. Both support a request
-queue, exact command review, approve/deny decisions and execution status.
-Use `--no-privilege-broker` to disable the engine. On agent VMs, explicit
-`--privilege-broker` requires the main panel and replaces a standalone listener.
+web panel includes approvals with its existing login. Use
+`--web-panel --approval-panel` for two logins to the same request queue.
+Use `--no-privilege-broker` to disable the engine. On agent VMs,
+`--privilege-broker` without a standalone password flag requires the main
+panel and removes any standalone listener.
 Neither panel changes the account's sudo policy. Use
 [`--no-sudo`](../agents/privilege-approvals.md#change-direct-sudo-access)
 to remove direct sudo independently, or `--sudo` to restore it.
@@ -174,9 +175,9 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 | `--t3code-ready` | Add GitHub CLI and the T3 web service. Defaults to read-write Git on setup. Requires explicit provider selection. |
 | `--nopasswd` / `--no-nopasswd` | Retain or remove unrestricted passwordless sudo for the VM setup identity; capability opt-in |
 | `--no-sudo` / `--sudo` | [Remove direct sudo](../agents/privilege-approvals.md#change-direct-sudo-access), privileged groups and polkit access for the agent or runner VM account, or explicitly restore password-required sudo. |
-| `--privilege-broker` / `--no-privilege-broker` | Enable [web panel approvals](../agents/privilege-approvals.md) or disable the engine without changing sudo policy. On agent VMs, enabling replaces the standalone listener. Disabling keeps audit history. |
+| `--privilege-broker` / `--no-privilege-broker` | Enable [web panel approvals](../agents/privilege-approvals.md) or disable the engine without changing sudo policy. On agent VMs, enabling removes the standalone panel unless a standalone password flag selects it. Disabling keeps audit history. |
 | `--approval-panel [PORT]` / `--no-approval-panel` | Enable or remove a separately authenticated standalone HTTPS panel at the managed host (port 9444 by default); main-panel approvals remain available when only this listener is removed |
-| `--approval-panel-password [PASSWORD]` | Assign or rotate the standalone panel password; omitting the value prompts privately and the stored setup command excludes the password hash. Alias: `--privilege-broker-password`. A command-line value may appear in shell history and process arguments. |
+| `--approval-panel-password [PASSWORD]` or `--privilege-broker-password [PASSWORD]` | Both spellings enable the standalone panel and set its password. Omit the value to prompt privately. To [keep both logins](../agents/privilege-approvals.md#keep-both-approval-logins) on reruns, use `--web-panel --approval-panel` without password flags. A command-line value may appear in shell history and process arguments. |
 | `--harden-agent` / `--no-harden-agent` | Apply or remove administrator/root-equivalent supplementary-group restrictions and the stricter agent policy |
 | `--harden-user` / `--no-harden-user` | Apply or remove the password lock, private home, sensitive system-data/device-group restrictions, SSH forwarding/user-rc restrictions, and disabled lingering; enabling implies agent hardening and is incompatible with RDP |
 | `--codex`, `--claude`, `--opencode` | Select coding providers; combine flags to install more than one; agent setups require at least one |

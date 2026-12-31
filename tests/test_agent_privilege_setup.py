@@ -640,6 +640,58 @@ class PasswordCLITests(unittest.TestCase):
                 self.assert_password_transport(port)
         self.prompt.assert_not_called()
 
+    def test_both_logins_share_requests_and_saved_command_replays_without_passwords(self):
+        from lib.display import print_service_access_summary
+
+        self.assertEqual(self.run_command("setup", "--machine", "vm", "--ssl", "--web-panel", "--web-panel-password",
+                                         "test-only main login", "--privilege-broker", "--privilege-broker-password"), 0,
+                         self.output.getvalue())
+        self.prompt.assert_called_once()
+        self.assertIn("Standalone approval panel password", self.prompt.call_args.args[0])
+        self.assert_password_transport(9444)
+        config = self.remote.call_args.args[0]
+        self.assertEqual(approval_origin(config), "https://vm.example:443")
+        self.assertTrue(build_web_panel_manifest(config, ["vm.example"])["features"]["approvals"])
+        print_service_access_summary(config)
+        output = self.output.getvalue()
+        self.assertIn("selects --approval-panel 9444", output)
+        self.assertIn("Both panels review the same requests", output)
+        self.assertIn("Privilege approvals: https://vm.example/approvals — use the web panel login", output)
+        self.assertIn("Standalone approvals: https://vm.example:9444/ — use the separate approval panel password", output)
+        self.assertNotIn("test-only main login", output)
+        saved = load_setup_command("vm.example")
+        replay = shlex.split(" ".join(saved.to_setup_command()))[1:]
+        self.assertIn("--web-panel", replay)
+        self.assertIn("--approval-panel", replay)
+        self.assertNotIn("--privilege-broker", replay)
+        self.assertNotIn("test-only main login", replay)
+        self.assertFalse(any(flag.endswith("-password") for flag in replay))
+        self.prompt.reset_mock()
+        self.assertEqual(run_setup_command(self.parser.parse_args(replay)), 0, self.output.getvalue())
+        self.prompt.assert_not_called()
+        rerun = self.remote.call_args.args[0]
+        self.assertEqual(approval_origin(rerun), "https://vm.example:443")
+        self.assertEqual(rerun.privilege_broker_port, 9444)
+        self.assertIsNone(rerun.privilege_broker_auth)
+        self.assertIsNone(rerun.web_panel_auth_password)
+
+    def test_password_prompt_stops_before_falling_back_to_visible_input(self):
+        import getpass
+        import warnings
+
+        def insecure_prompt(prompt):
+            warnings.warn("Cannot hide input", getpass.GetPassWarning)
+            self.fail("Must stop before reading an echoed password")
+
+        self.prompt.side_effect = insecure_prompt
+        for command in ("setup", "patch"):
+            with self.subTest(command=command):
+                if command == "patch":
+                    save_setup_command(SetupConfig(host="vm.example", username="agent", system_type="agent_vm"))
+                self.assertEqual(self.run_command(command, "--approval-panel-password"), 1)
+                self.assertIn("terminal that can hide", self.output.getvalue())
+                self.remote.assert_not_called()
+
     def test_prompt_only_password_selects_standalone_and_dry_run_never_prompts(self):
         self.assertEqual(self.run_command("setup", "--web-panel", "--privilege-broker-password"), 0,
                          self.output.getvalue())
@@ -649,6 +701,7 @@ class PasswordCLITests(unittest.TestCase):
         self.assertEqual(self.run_command("setup", "--web-panel", "--approval-panel-password", "--dry-run"), 0,
                          self.output.getvalue())
         self.prompt.assert_not_called()
+        self.assertIn("Would set or replace the standalone approval panel password", self.output.getvalue())
         config = self.remote.call_args.args[0]
         self.assertEqual(config.privilege_broker_port, 9444)
         self.assertIsNone(config.privilege_broker_auth)

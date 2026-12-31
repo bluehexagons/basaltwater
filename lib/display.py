@@ -121,10 +121,6 @@ def print_service_access_summary(
 
     ssh_username = "root" if config.system_type == "server_proxmox" else config.username
     lines.append(("SSH", f"ssh {ssh_username}@{config.host}", "shell access"))
-    if config.privilege_broker_port is not None:
-        from lib.privilege_setup import privilege_broker_origin
-
-        lines.append(("Privilege approvals", privilege_broker_origin(config) + "/", "separate approval password"))
 
     panel_url = None
     if config.web_panel_port is not None:
@@ -148,6 +144,11 @@ def print_service_access_summary(
         fingerprint = access_details.get("web-panel-ca-sha256")
         if panel_url and fingerprint:
             lines.extend(_certificate_trust_lines(config, panel_url, fingerprint, lan_only=public))
+
+    if config.privilege_broker_port is not None:
+        from lib.privilege_setup import privilege_broker_origin
+
+        lines.append(("Standalone approvals", privilege_broker_origin(config) + "/", "use the separate approval panel password"))
 
     if config.system_type == "server_web":
         lines.append(
@@ -315,6 +316,7 @@ def print_service_access_summary(
 
     web_labels = {
         "Privilege approvals",
+        "Standalone approvals",
         "Web server",
         "Web panel",
         "Web panel over Tailscale",
@@ -406,15 +408,24 @@ def print_web_interface_summary(config: SetupConfig) -> None:
 def print_approval_summary(config: SetupConfig) -> None:
     from lib.privilege_setup import integrated_approvals, privilege_broker_origin
 
-    if integrated_approvals(config):
+    integrated = integrated_approvals(config)
+    if integrated:
         print(f"Privilege approvals: /approvals using the web panel login ({config.username})")
     if config.privilege_broker_port is not None:
-        print(f"Standalone approvals: {privilege_broker_origin(config)} (independent password)")
+        print(f"Standalone approvals: {privilege_broker_origin(config)} (independent password for {config.username})")
+        if integrated:
+            print("  Both panels review the same requests.")
+        if config.privilege_broker_auth:
+            print(f"  To reuse this password, use --approval-panel {config.privilege_broker_port} "
+                  "without --privilege-broker or a standalone password flag.")
+    elif config.integrated_broker or config.disable_approval_panel:
+        print("Standalone approvals: remove any separate listener and password")
     if config.disable_privilege_broker:
         print("Privilege approvals: disable")
     if config.no_sudo:
         print(f"Account policy: remove direct sudo, privileged groups and polkit access for {config.username}")
         print("  End existing sessions after setup to discard old group memberships.")
+        print("  Reruns keep this restriction unless you explicitly request --sudo.")
     elif config.no_sudo is False:
         print(f"Account policy: restore password-required sudo for {config.username}")
 

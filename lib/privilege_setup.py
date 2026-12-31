@@ -28,6 +28,9 @@ def resolve_approval_panel_args(args: argparse.Namespace, *, saved_port: int | N
         raise ValueError("Cannot change approval panel credentials while removing it")
     if getattr(args, "privilege_broker", None) in {None, 0}:
         args.privilege_broker = saved_port if saved_port is not None else DEFAULT_PRIVILEGE_BROKER_PORT
+        print(f"The standalone password flag selects --approval-panel {args.privilege_broker}.")
+    if getattr(args, "dry_run", False):
+        print("  [DRY-RUN] Would set or replace the standalone approval panel password.")
 
 
 def broker_enabled(config) -> bool:
