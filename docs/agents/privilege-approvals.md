@@ -25,9 +25,10 @@ configuration. Use `--ssl` to protect the login and let the approval pages
 policy in place. **Explicitly adding `--privilege-broker` removes direct sudo
 access on agent VMs.** The account loses the same privileged groups and polkit
 authority as with `--approval-panel`. Setup checks for remaining sudoers grants.
-Ordinary command reviews work with either account policy. Protected secret
-grants also require that the account has no independent route to root, even
-when sudo normally requires a password.
+Ordinary command reviews work with either account policy. On HTTPS panels,
+[protected secret grants](secrets.md#before-you-start) also work with the
+default password-required sudo policy when only the operator can authenticate.
+Passwordless sudo and other privileged groups such as `docker` block grants.
 
 ```bash
 basaltw setup agent_vm 192.0.2.21 agent --codex \

@@ -347,12 +347,13 @@ class SecretPageTests(PageCase):
         self.assertEqual(len(self.messages), sent)
 
     def test_notices_explain_what_needs_attention(self):
-        self.root_path = "example can use sudo"
+        self.root_path = "example can use sudo without a password"
         self.add(value="same")
         self.save(value="same")
         self.store.damaged.append("x.json")
         page = re.sub(r"<[^>]+>", "", self.get("/secrets"))
-        for expected in ("example can use sudo", "agent/example/token holds the same value as your secret example/token", "1 stored file"):
+        for expected in (self.root_path, "Password-required sudo is allowed", "--web-panel --privilege-broker",
+                         "agent/example/token holds the same value as your secret example/token", "1 stored file"):
             self.assertIn(expected, page)
 
     def test_reviews_list_every_secret_and_use(self):

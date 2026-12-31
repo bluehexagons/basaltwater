@@ -12,12 +12,18 @@ in the web panel under **Secrets**, with the panel login you already use.
 
 - Set up the panel [with HTTPS and approvals](privilege-approvals.md). The
   Secrets page and access requests need `--ssl`.
-- Keep the agent account out of `sudo`, `docker` and similar groups. The broker
-  refuses to grant access otherwise, because approval would protect nothing.
-  Setup adds the account to `sudo` by default. Use
-  [`--privilege-broker` with the web panel](privilege-approvals.md#use-only-the-web-panel-on-an-agent-vm)
-  on agent VMs to remove it and keep it removed. Standalone approvals and
-  [agent hardening](agent-security.md) also remove direct sudo.
+- The default Debian agent account can request protected access with
+  password-required sudo. Keep the password private and use a separate
+  terminal for administration. Sudo can remember a recent authentication.
+  This setup assumes the agent cannot use that authentication or obtain
+  the password. Every protected grant still needs your approval.
+- Passwordless sudo, even for one command, and other privileged groups such
+  as `docker` block grants. The broker also refuses grants when it cannot
+  [verify the sudo policy](privilege-broker-policy.md#stored-secrets).
+- To remove direct sudo on an agent VM, use
+  [`--web-panel --ssl --privilege-broker`](privilege-approvals.md#use-only-the-web-panel-on-an-agent-vm).
+  Choose this when the agent shares your terminal or you cannot keep
+  administrative access separate.
 
 ## Choose a level
 

@@ -390,8 +390,9 @@ def notices(overview: dict) -> str:
     if overview["disabled"]:
         urgent.append("The broker policy refuses requests for access. Agents can still use open secrets.")
     if overview["unprotected"]:
-        urgent.append(f'<strong>New access is refused because {escape(overview["unprotected"])}.</strong> An agent there could read every secret '
-                      'without asking. Setup with <code>--approval-panel</code> or <code>--harden-agent</code> removes that path.')
+        urgent.append(f'<strong>New access is refused because {escape(overview["unprotected"])}.</strong> '
+                      'Check privileged groups and sudo rules. Password-required sudo is allowed if only the operator '
+                      'can authenticate. To remove sudo on an agent VM, use <code>--web-panel --privilege-broker</code>.')
     if overview["damaged"]:
         urgent.append(f'{count(len(overview["damaged"]), "stored file")} could not be read. Restore from a backup.')
     if overview["expiring"]:

@@ -175,6 +175,21 @@ database. A grant records the exact version of each secret at review, so a
 changed secret drops out of it. Grants exist only in memory. Values never enter
 the request database, plans, events, logs or arguments.
 
+The broker checks the requester's groups and sudo policy when a protected
+grant is requested and again when issuing it. The default Debian `sudo`
+group and named rules requiring authentication are eligible. This assumes
+only the operator knows the password and the agent cannot use a previously
+authenticated session. The broker reads the policy with `sudo -n -l -U`.
+It cannot verify who controls a session or how a custom authentication
+provider verifies the user.
+
+Any passwordless command, disabled authentication, an `exempt_group`
+setting, a shared sudo timestamp or another privileged group such as
+`docker` blocks a grant. An unreadable or unrecognized policy also blocks
+it. Use [restricted setup](privilege-approvals.md#use-only-the-web-panel-on-an-agent-vm)
+to remove sudo entirely. Changing sudo rules does not revoke grants already
+issued. Revoke those separately from the Secrets page.
+
 The broker identifies a thread from the process at the other end of the socket:
 its T3 Code thread ID, or without one its outermost agent or shell process. All
 threads run as one account and could copy that identity, so this keeps

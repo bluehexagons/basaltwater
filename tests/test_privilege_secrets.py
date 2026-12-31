@@ -208,19 +208,18 @@ class AccessTests(SecretCase):
                     self.broker.secrets.tick()
                 self.refused("needs approval", "read", SHELL, name="example/token")
 
-    def test_accounts_that_can_become_root_are_refused(self):
+    def test_passwordless_access_blocks_requests_and_immediately_invalidates_pending_approval(self):
         self.add()
         self.root_path = "example belongs to the docker group"
         self.refused("docker group", "request", target="entry", name="example/token", reason="Why")
         self.root_path = None
-        self.elapsed += 61
         request = self.ask("request", target="entry", name="example/token", reason="Example work")
-        self.root_path = "example can use sudo"
-        self.elapsed += 61
+        self.root_path = "example can use sudo without a password"
         result = self.decide(request)
         self.assertEqual(result["state"], "failed")
-        self.assertIn("can use sudo", result["execution"]["failure"])
-        self.assertEqual(self.own("overview")["unprotected"], "example can use sudo")
+        self.assertIn(self.root_path, result["execution"]["failure"])
+        self.assertEqual(self.own("overview")["unprotected"], self.root_path)
+        self.assertEqual(self.broker.secrets.grants, {})
         self.assertEqual(self.save()["access"], "now")
 
     def test_only_https_origins_can_approve(self):
@@ -530,7 +529,13 @@ class KeyTests(SecretCase):
         self.refused("one OpenSSH public key", "certify", name="example/ca", public_key="ssh-ed25519")
 
 
-class RootPathTests(unittest.TestCase):
+class RootPathTests(SecretCase):
+    @staticmethod
+    def listing(rules="(ALL : ALL) ALL", defaults="env_reset, mail_badpass, use_pty"):
+        return SimpleNamespace(returncode=0, stderr="", stdout=(
+            f"Matching Defaults entries for example on vm:\n    {defaults}\n\n"
+            f"User example may run the following commands on vm:\n    {rules}\n"))
+
     def check(self, groups, *, sudo=None, installed=True):
         names = dict(enumerate(groups, 100))
         with patch.object(privilege_escalation.pwd, "getpwuid", return_value=SimpleNamespace(pw_name="example", pw_gid=100)), \
@@ -543,14 +548,55 @@ class RootPathTests(unittest.TestCase):
         denied = SimpleNamespace(returncode=0, stdout="User example is not allowed to run sudo on vm.example.\n", stderr="")
         self.assertIsNone(self.check(["example", "users"], sudo=denied))
         self.assertIsNone(self.check(["example"], installed=False))
-        self.assertIn("docker group", self.check(["example", "docker"]))
-        self.assertIn("can use sudo", self.check(["example"], sudo=SimpleNamespace(returncode=0, stdout="(ALL) ALL", stderr="")))
+        self.assertIn("docker group", self.check(["example", "sudo", "docker"], sudo=self.listing()))
+        self.assertIn("unknown", self.check(["example", "sudo"], installed=False))
+        self.assertIn("root", privilege_escalation.root_path(0, Mock()))
+
+    def test_password_required_sudo_still_needs_owner_approval(self):
+        self.broker.secrets.escalation = lambda uid: self.check(["example", "sudo"], sudo=self.listing())
+        self.add(level="strict")
+        self.assertIsNone(self.own("overview")["unprotected"])
+        self.refused("needs approval", "read", name="example/token")
+        self.grant("example/token")
+        self.assertEqual(self.value("example/token"), b"example-value")
+        self.refused("was used", "read", name="example/token")
+
+    def test_named_password_rules_are_allowed_for_secrets_but_still_rejected_by_restricted_setup(self):
+        listing = self.listing("(root) PASSWD: /usr/bin/id\n    (root) /usr/bin/true")
+        self.assertIsNone(self.check(["example"], sudo=listing))
+        listing.stdout = listing.stdout.split("\n\n")[1]
+        self.assertIsNone(self.check(["example"], sudo=listing))
+        run = Mock(return_value=listing)
+        self.assertTrue(privilege_escalation.has_sudo_grants("example", run))
+        run.assert_called_once_with(["sudo", "-n", "-l", "-U", "example"], capture_output=True, check=False)
+
+    def test_passwordless_exceptions_and_shared_authentication_block_grants(self):
+        for listing in (self.listing("(ALL) NOPASSWD: ALL"),
+                        self.listing("(ALL : ALL) ALL\n    (root) NOPASSWD: /usr/bin/id"),
+                        self.listing("(root) /usr/bin/id, NOPASSWD: /usr/bin/true, PASSWD: /usr/bin/false"),
+                        self.listing(defaults="env_reset, !authenticate"),
+                        self.listing(defaults="env_reset\n\nRunas and Command-specific defaults for example:\n"
+                                              "    Defaults!/usr/bin/true !authenticate"),
+                        self.listing(defaults="exempt_group=sudo"),
+                        self.listing(defaults="timestamp_type=global"),
+                        self.listing(defaults="!tty_tickets")):
+            with self.subTest(listing=listing):
+                for groups in (["example"], ["example", "sudo"]):
+                    self.assertIn("sudo", self.check(groups, sudo=listing))
+        self.broker.secrets.escalation = lambda uid: self.check(["example", "sudo"], sudo=self.listing("(ALL) NOPASSWD: ALL"))
+        self.add()
+        self.refused("without a password", "request", target="entry", name="example/token", reason="Why")
 
     def test_an_unanswered_check_is_not_treated_as_safe(self):
         for sudo in (SimpleNamespace(returncode=1, stdout="", stderr="unable to open /etc/sudoers"), OSError("gone"),
+                     SimpleNamespace(returncode=0, stdout="", stderr=""),
+                     SimpleNamespace(returncode=0, stdout="User other may run the following commands on vm:\n    (ALL) ALL", stderr=""),
+                     SimpleNamespace(returncode=0, stdout=self.listing().stdout, stderr="sudo: incomplete policy"),
+                     SimpleNamespace(returncode=0, stdout="unknown policy\n\n" + self.listing().stdout, stderr=""),
+                     self.listing(""), self.listing("(ALL) ALL\n    unrecognized entry"),
                      subprocess.TimeoutExpired("sudo", 10)):
             with self.subTest(sudo=sudo):
-                self.assertIn("unknown", self.check(["example"], sudo=sudo))
+                self.assertIn("unknown", self.check(["example", "sudo"], sudo=sudo))
 
 
 class LeaseRunnerTests(unittest.TestCase):

@@ -22,8 +22,9 @@ vaults, browser use and delivery of selected credentials to other machines.
 
 - **One login.** Secrets use the approval queue, pages and panel login. A second
   password would add little, since the same login already approves root commands.
-- **No path to root.** The broker refuses grants while the requester can use sudo
-  or belongs to a root-equivalent group.
+- **Operator-controlled sudo.** [Password-required sudo](../agents/secrets.md#before-you-start)
+  permits reviewed grants when only the operator can authenticate. Passwordless
+  rules and other root-equivalent groups block them.
 - **Prefer use over reading.** The owner's private keys are used through a socket
   or a certificate and never handed over.
 - **Grants cover what was reviewed.** They record each secret's version, never
@@ -44,7 +45,6 @@ vaults, browser use and delivery of selected credentials to other machines.
 | Values agents cannot read | Bars reading a value, leaving only reviewed commands. Needs those first |
 | SSH destination limits | `ssh-add -h` with pinned host keys stored beside the key. Test against a client that skips session binding |
 | T3 Code provider | Lets T3 settings and tools use an open secret without retyping. Needs a T3 Code change |
-| Keep `sudo` off without hardening | A setup option for panel installs, so secrets work without `--approval-panel` or `--harden-agent` |
 | Passkey confirmation | A second check for strict secrets and exports |
 | Other consumers | Setup and [runtime values](deploy-secrets.md) resolving from the store, and external sources behind the same entries |
 
@@ -54,7 +54,8 @@ Checked on 2026-12-22 with a disposable Debian VM, real Nginx, systemd and
 OpenSSH, and with Chromium and Firefox against a hostile panel process:
 
 - No approval or secret page can be read or decided by the panel.
-- The requester cannot read the store, and is refused while in `sudo`.
+- The requester cannot read the store directly. At the time, membership in
+  `sudo` blocked all grants. The current policy is described above.
 - Group, single and strict access behave as reviewed. Another thread is refused.
 - A key socket refuses processes outside its session and closes when access ends.
 - An SSH server accepts an issued certificate, and other accounts are refused.

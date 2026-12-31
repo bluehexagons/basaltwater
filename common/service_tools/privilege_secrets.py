@@ -41,7 +41,6 @@ WRITES_PER_HOUR = 120
 PAGE = 25
 TEXT_FIELDS = ("action", "field", "group", "id", "kind", "level", "name", "query", "scope", "target")
 MAINTAIN_SECONDS = 60
-ESCALATION_CACHE_SECONDS = 60
 
 
 def _requests_enabled(policy: dict, key: str) -> bool:
@@ -166,7 +165,6 @@ class SecretService:
         self.leases: dict[str, Lease] = {}
         self._calls: deque[float] = deque()
         self._writes: deque[float] = deque()
-        self._escalation: tuple[float, int, str | None] | None = None
         self._next_maintenance = 0.0
         self.lease_runner.stop_all()
 
@@ -188,16 +186,12 @@ class SecretService:
             raise SecretError("Invalid secret request fields")
         return arguments
 
-    def _root_path(self, uid: int) -> str | None:
-        now = self.clock()
-        if self._escalation is None or self._escalation[1] != uid or not 0 <= now - self._escalation[0] < ESCALATION_CACHE_SECONDS:
-            self._escalation = (now, uid, self.escalation(uid))
-        return self._escalation[2]
-
-    def _require_no_root_path(self, uid: int) -> None:
-        if reason := self._root_path(uid):
-            raise SecretError(f"Access cannot be granted because {reason}, so approval would protect nothing. "
-                              "The owner can rerun agent VM setup with --web-panel --privilege-broker, --approval-panel or --harden-agent")
+    def _check_grant_account(self, uid: int) -> None:
+        # Recheck at issue time even if approval immediately followed the request.
+        if reason := self.escalation(uid):
+            raise SecretError(f"Access cannot be granted because {reason}. "
+                              "The owner can check sudo rules and privileged groups or use "
+                              "--web-panel --privilege-broker on an agent VM")
 
     def _covering(self, entry: dict, holder: Holder) -> Grant | None:
         now = self.clock()
@@ -331,7 +325,7 @@ class SecretService:
             for row in plan["secrets"]:
                 self._archive(self.store.get(row["id"]), f"{request['actor']}, proposed by {parameters['holder']['label']}", request["reason"])
             return
-        self._require_no_root_path(plan["uid"])
+        self._check_grant_account(plan["uid"])
         shared = parameters["scope"] == "account"
         self.grants[request["id"]] = Grant(
             request["id"], None if shared else parameters["holder"]["key"],
@@ -535,7 +529,7 @@ class SecretService:
         target, scope = given["target"], given.get("scope", "thread")
         if target not in {"entry", "group"} or scope not in {"thread", "account"}:
             raise SecretError("Request one secret or one group, for this thread or the whole account")
-        self._require_no_root_path(uid)
+        self._check_grant_account(uid)
         name = given["name"]
         entries = self.store.members(validate_group(name)) if target == "group" else [self._visible(name)]
         guarded = [entry for entry in entries if entry["level"] in LEVEL_LIMITS and (target == "entry" or entry["level"] == "guarded")]
@@ -688,7 +682,7 @@ class SecretService:
             "open": sum(entry["level"] == "open" for entry in active),
             "expiring": sorted(entry["name"] for entry in active if entry["expires"] and entry["expires"] - now <= EXPIRY_NOTICE_SECONDS)[:20],
             "copied": {self.store.entries[key]["name"]: name for key, name in list(copied.items())[:20]},
-            "damaged": self.store.damaged[:20], "unprotected": self._root_path(policy["requester_uid"]),
+            "damaged": self.store.damaged[:20], "unprotected": self.escalation(policy["requester_uid"]),
             "disabled": policy.get("secrets") == "deny", "grants": rows, "more": False}, "grants")
 
     def _list(self, _actor: str, arguments: object) -> dict:
