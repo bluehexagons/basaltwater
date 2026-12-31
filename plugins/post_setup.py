@@ -221,6 +221,15 @@ def build_post_setup_steps(
 
         steps.append(("Configuring storage operations service", configure_storage_operations))
 
+    if config.system_type != "agent_cachyos" and (
+        config.web_panel_port is not None or config.disable_web_panel
+        or "web" in (config.godot_bundles or [])
+        or "t3code" in (config.web_interfaces or []) or config.disable_web_interface
+    ):
+        from common.web_certificate_steps import configure_web_certificate_renewal
+
+        steps.append(("Scheduling internal HTTPS certificate renewal", configure_web_certificate_renewal))
+
     maintenance_requested = config.maintenance_agent is not None or config.web_panel_port is not None or any(
         getattr(config, name) is not None for name in config.__dataclass_fields__ if name.startswith("maintenance_agent_")
     )

@@ -23,6 +23,7 @@ _TOOLS = (
     ("common.service_tools.auto_update_uv", "run_uv_command"),
     ("common.service_tools.headscale_certificates", "enrolled_names"),
     ("common.service_tools.machine_certificate", "collect"),
+    ("common.service_tools.web_certificate_renewal", "renew"),
 )
 
 

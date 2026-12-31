@@ -340,8 +340,14 @@ def _ensure_local_server_certificate(identities: list[str]) -> bool:
         raise RuntimeError("The managed internal-web server certificate is incomplete")
 
     _ensure_managed_directory(GODOT_WEB_PKI_DIR, 0o700)
+    _issue_local_server_certificate(identities, GODOT_WEB_PKI_DIR)
+    return True
+
+
+def _issue_local_server_certificate(identities: list[str], directory: str) -> None:
+    """Issue a fresh key and leaf under the existing VM CA in a private directory."""
     with tempfile.TemporaryDirectory(
-        prefix=".server-", dir=GODOT_WEB_PKI_DIR
+        prefix=".server-", dir=directory
     ) as temporary_dir:
         key_path = os.path.join(temporary_dir, "server.key")
         request_path = os.path.join(temporary_dir, "server.csr")
@@ -371,9 +377,8 @@ def _ensure_local_server_certificate(identities: list[str]) -> bool:
         )
         os.chmod(key_path, 0o600)
         os.chmod(cert_path, 0o644)
-        _fsync_and_replace(key_path, GODOT_WEB_KEY)
-        _fsync_and_replace(cert_path, GODOT_WEB_CERT)
-    return True
+        _fsync_and_replace(key_path, os.path.join(directory, "server.key"))
+        _fsync_and_replace(cert_path, os.path.join(directory, "server.crt"))
 
 
 def _install_local_ca_trust() -> bool:

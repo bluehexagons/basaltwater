@@ -542,7 +542,11 @@ class ConfigurationTests(unittest.TestCase):
         functions = [function.__name__ for _, function in
                      get_steps_for_system_type(runner) + build_post_setup_steps(runner, lambda *_: ("", ""))]
         self.assertEqual(functions[:3], ["check_runner_platform", "create_remoteusers_group", "setup_user"])
-        self.assertEqual(functions[-3:], ["setup_github_runner", "configure_privilege_broker", "configure_web_panel"])
+        self.assertEqual(functions[-4:], [
+            "setup_github_runner", "configure_privilege_broker", "configure_web_panel",
+            "configure_web_certificate_renewal",
+        ])
+        self.assertEqual(build_post_setup_steps(config(), lambda *_: ("", "")), [])
         for step in ("configure_firewall", "harden_ssh", "configure_security_monitor",
                      "configure_auto_updates", "configure_fail2ban"):
             self.assertLess(functions.index(step), functions.index("setup_github_runner"))

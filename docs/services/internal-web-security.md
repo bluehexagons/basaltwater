@@ -27,6 +27,23 @@ an authenticated forward, a `401` response with a `WWW-Authenticate` challenge
 confirms that the protected endpoint is reachable; other error responses still
 fail the check.
 
+## Automatic certificate renewal
+
+Setup enables `basaltwater-web-certificate.timer` when an active Basaltwater
+panel, internal site, or HTTPS forward uses the VM-local CA. The timer runs
+daily and catches up after downtime. Within 30 days of expiry it issues a
+fresh key and server certificate for the existing DNS names and IP addresses.
+The CA stays the same, so enrolled clients and webhook senders keep working.
+Public certificates have their own renewal schedules.
+
+The job checks the new pair before publishing it, tests and reloads Nginx,
+and verifies the certificate served on each managed port over loopback.
+If activation fails, it restores the previous pair and attempts a reload.
+It also corrects a missed reload when the certificate on disk is current.
+Use `journalctl -u basaltwater-web-certificate.service` to inspect the result.
+The job leaves an incomplete CA or unexpected files in the private certificate
+directory for an administrator to inspect. It never generates a replacement CA.
+
 ## Security and state
 
 The configured account can publish and manage its own live routes without
