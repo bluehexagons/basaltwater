@@ -25,10 +25,11 @@ def configure_live_checks(config: SetupConfig) -> None:
     from common.agent_steps import install_git_for_agent_repositories
 
     install_git_for_agent_repositories(config)
+    workspace = ("--workspace", config.agent_workspace) if config.agent_workspace else ()
     if not configure_maintenance_timer(
         service_name=NAME, service_desc="Check the live services of selected projects",
         timer_desc="Check the live services of selected projects regularly",
-        script_path=SCRIPT, script_args=tuple(config.live_checks), isolated_python=True, user=config.username,
+        script_path=SCRIPT, script_args=(*config.live_checks, *workspace), isolated_python=True, user=config.username,
         schedule="*:0/15", randomized_delay="2min", timeout="6h", persistent=False,
         check_name="Live", purpose="checks",
     ):

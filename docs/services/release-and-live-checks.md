@@ -103,20 +103,37 @@ basaltw manifest live-checks --check public
 ### Run them automatically
 
 Choose a machine that stays on and is not the server being checked. An agent VM
-works well. Name the repositories once:
+works well. Turn them on once:
 
 ```bash
-basaltw patch agents.example.com \
-  --live-checks https://github.com/example/game \
-  --live-checks https://github.com/example/server
+basaltw patch agents.example.com --live-checks
 ```
 
 This installs `basaltwater-live-checks.timer`, which looks for due checks every
-15 minutes. It reads each repository's default branch, so you can later add,
-change or remove checks and intervals by pushing to the project.
+15 minutes. It finds the projects checked out in `~/repos`, or in the directory
+set with `--agent-workspace`, that:
 
-The checks run that repository's code as the setup account, with its files and
-credentials. Select only repositories you trust that far. The machine needs the
+- have `live_checks` with an interval on their default branch, as last fetched
+  or pushed there; and
+- belong to the GitHub account that `gh` is logged in to on that machine.
+
+A new project is picked up on the next run. The checks themselves come from a
+separate copy of the default branch on GitHub, so you can add, change or remove
+them by pushing. Deleting a project's last checkout there stops its checks.
+
+If the search fails, such as after the GitHub login is lost, known projects stay
+watched and you are notified.
+
+To check another repository, such as one that belongs to an organization or is
+hosted elsewhere, give its URL. Combine it with the search or use it alone:
+
+```bash
+basaltw patch agents.example.com --live-checks --live-checks https://github.com/example-team/game
+```
+
+The checks run the repository's code as the setup account, with its files and
+credentials. That is why projects of other owners are only listed by
+`--scheduled` until you select them by URL. The machine needs the
 tools the checks use. Node is chosen from the project's `.nvmrc` or `engines`.
 A private GitHub repository uses the account's GitHub credential.
 
@@ -135,5 +152,5 @@ See the last results on that machine, with the path of each failure's output:
 basaltw manifest live-checks --scheduled
 ```
 
-Naming repositories again replaces the list. `--no-live-checks` removes the
+Using `--live-checks` again replaces the selection. `--no-live-checks` removes the
 timer. Copies and results stay in `~/.local/state/basaltwater/live-checks`.

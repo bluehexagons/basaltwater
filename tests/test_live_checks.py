@@ -21,7 +21,7 @@ from lib import live_checks
 from lib.arg_parser import add_setup_arguments
 from lib.cache import merge_setup_configs
 from lib.config import SetupConfig
-from lib.live_checks import ScheduledChecks, repository_slug, scheduled_results
+from lib.live_checks import DETECTION, ScheduledChecks, repository_slug, scheduled_results, skipped_repositories
 from lib.manifest_init import add_project_manifest_subparser, run_project_manifest_command
 
 URL = "https://git.example.com/team/game.git"
@@ -176,6 +176,63 @@ exit "$code"
         self.assertTrue(unrelated.exists())
         self.assertFalse(self.sent[-1]["failing"])
 
+    def checkout(self, name: str, origin: str, *, declares: bool = True) -> Path:
+        """Clone the remote, then point origin at the address a real clone would have."""
+        path = self.base / "repos" / name
+        subprocess.run(["git", "clone", "--quiet", str(self.remote), str(path)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(path), "remote", "set-url", "origin", origin], check=True)
+        if not declares:
+            subprocess.run(["git", "-C", str(path), "update-ref", "-d", "refs/remotes/origin/main"], check=True)
+        return path
+
+    def test_auto_follows_own_checkouts_and_skips_other_owners(self) -> None:
+        own, login = "https://github.com/example/game.git", ["Example"]
+
+        def runner(command, **kwargs):
+            if command[0] == "gh":
+                return subprocess.CompletedProcess(command, 0 if login else 1, "".join(login), "")
+            return subprocess.run([str(self.remote) if item in (own, URL) else item for item in command], **kwargs)
+
+        self.checks.runner = runner
+        workspace = self.base / "repos"
+        first = self.checkout("game", "https://hidden:secret@github.com/example/game")
+        self.checkout("game-copy", "git@github.com:Example/game.git")
+        self.checkout("library", "https://github.com/stranger/library.git")
+        # Declared only in local files, so nothing was pushed yet.
+        self.checkout("draft", "https://github.com/example/draft.git", declares=False)
+        (workspace / "notes").mkdir()
+        self.assertEqual(self.checks.run([], workspace), ["game: site passed"])
+        self.assertEqual(skipped_repositories(self.root), ["https://github.com/stranger/library.git"])
+        self.assertEqual([item["repository"] for item in scheduled_results(self.root)], [own])
+        self.assertNotIn("secret", "".join(path.read_text() for path in self.root.glob("*/state.json")))
+
+        # A lost login is reported once, and known projects stay watched.
+        name = login.pop()
+        self.clock += 3600
+        lines = self.checks.run([], workspace)
+        self.assertIn("No GitHub login", lines[0])
+        self.assertEqual(lines[1:], ["game: site passed"])
+        self.assertEqual([item["subject"] for item in self.sent], [f"{DETECTION} live checks failed"])
+        login.append(name)
+        self.checks.run([], workspace)
+        self.assertEqual([item["failing"] for item in self.sent], [True, False])
+
+        # A selected URL adds to the detected ones. Dropping auto keeps only it.
+        self.clock += 3600
+        self.assertEqual(sorted(self.checks.run([URL], workspace)), ["game: site passed"] * 2)
+        self.assertIn(f"{own}: no longer checked", self.checks.run([URL]))
+        self.assertEqual(skipped_repositories(self.root), [])
+
+        # A project that stops declaring checks, or whose checkouts are gone, is dropped without a report.
+        self.checks.run([], workspace)
+        self.write(None)
+        self.checks.run([], workspace)
+        self.assertEqual(scheduled_results(self.root), [])
+        shutil.rmtree(first)
+        shutil.rmtree(workspace / "game-copy")
+        self.assertEqual(self.checks.run([], workspace), [f"{own}: no longer checked"])
+        self.assertEqual(len(self.sent), 2)
+
     def test_missing_tool_names_the_node_problem(self) -> None:
         self.write({"site": {"argv": ["no-such-program"], "every": "1h"}})
         self.assertIn("Node 99 is not installed", self.tick()[0])
@@ -245,6 +302,18 @@ class LiveChecksSetupTests(unittest.TestCase):
         for command in (cleared.to_remote_args(), cleared.to_setup_command()):
             self.assertIn("--no-live-checks", command)
         self.assertNotIn("live-checks", " ".join(self.config().to_remote_args()))
+
+    def test_option_without_a_value_detects_projects_and_combines_with_urls(self) -> None:
+        self.assertEqual(self.config("--live-checks").live_checks, ["auto"])
+        config = self.config("--live-checks", "--live-checks", URL)
+        self.assertEqual(config.live_checks, ["auto", URL])
+        self.assertIn("--live-checks auto --live-checks", " ".join(config.to_remote_args()))
+        with patch("sys.argv", ["live_checks.py", "auto", URL, "--workspace", "/srv/work"]), \
+                patch.object(tool, "ScheduledChecks") as checks, \
+                patch.object(Path, "read_text", return_value="9000.0 1.0"):
+            checks.return_value.run.return_value = []
+            self.assertEqual(tool.main(), 0)
+            checks.return_value.run.assert_called_once_with([URL], Path("/srv/work"))
 
     def test_unsafe_or_unsupported_selections_are_refused(self) -> None:
         for flags in (("--live-checks", "git@example.com:team/game"), ("--live-checks", "https://a:b@example.com/x"),

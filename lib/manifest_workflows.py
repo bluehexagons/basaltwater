@@ -119,14 +119,19 @@ def _live_checks(root: Path, manifest: Manifest | None, args: argparse.Namespace
 
 
 def _scheduled_live_checks() -> dict:
-    from lib.live_checks import scheduled_results
+    from lib.live_checks import scheduled_results, skipped_repositories
 
     results = scheduled_results()
+    guidance = [f"{url} also declares live checks but does not belong to this machine's GitHub login. "
+                "Select it with --live-checks GIT_URL to run them." for url in skipped_repositories()]
+    if not results:
+        guidance.append("No scheduled results on this machine. Use setup or patch --live-checks to run the checks "
+                        "of your projects here.")
     failed = sum(item["status"] == "failed" for item in results)
     if failed:
-        return failure("command_failed", f"{failed} scheduled live check(s) failing.", effect="none", live_checks=results)
-    return success(status="scheduled", effect="none", live_checks=results, guidance=[] if results else [
-        "No scheduled results on this machine. Select repositories with setup or patch --live-checks GIT_URL."])
+        return failure("command_failed", f"{failed} scheduled live check(s) failing.", effect="none", live_checks=results,
+                       guidance=guidance)
+    return success(status="scheduled", effect="none", live_checks=results, guidance=guidance)
 
 
 def review_build(root: Path, manifest: Manifest) -> tuple[dict, list[str]]:

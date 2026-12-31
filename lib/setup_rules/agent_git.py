@@ -67,9 +67,11 @@ def validate_agent_repositories(repositories: Optional[list[str]], flag: str = "
 
 def validate_live_check_repositories(repositories: Optional[list[str]]) -> None:
     """Validate the repositories whose live checks run on a schedule."""
-    if repositories and len(repositories) > 20:
+    # auto selects the projects that the machine finds in its own checkouts.
+    urls = [url for url in repositories or [] if url != "auto"]
+    if len(urls) > 20:
         raise ValueError("--live-checks accepts at most 20 repositories")
-    validate_agent_repositories(repositories, "--live-checks")
+    validate_agent_repositories(urls, "--live-checks")
 
 
 def validate_github_auth_sources(config: Any) -> None:

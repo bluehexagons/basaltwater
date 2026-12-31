@@ -69,8 +69,8 @@ See [release and live checks](https://github.com/bluehexagons/basaltwater/blob/m
 "live_checks": {"public": {"argv": ["node", "scripts/check-live.mjs"], "every": "1h"}}
 ```
 
-Run them with `basaltw manifest live-checks`. The user selects the repositories
-that run on a schedule with setup or patch `--live-checks GIT_URL`.
+Run them with `basaltw manifest live-checks`. A machine that the user set up with
+`--live-checks` also runs them on their schedule for its checked out projects.
 
 ## Before the first remote build
 

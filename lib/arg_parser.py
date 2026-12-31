@@ -916,9 +916,10 @@ def _add_software_arguments(parser: argparse.ArgumentParser, *, for_remote: bool
 def _add_live_check_arguments(parser: argparse.ArgumentParser) -> None:
     """Scheduled checks of public services and sites."""
     live_checks = parser.add_mutually_exclusive_group()
-    live_checks.add_argument("--live-checks", action="append", metavar="GIT_URL",
-                             help="Run the live_checks in this repository's basaltwater.json on their schedule and "
-                                  "report failures; runs its code as the setup account; repeat as needed")
+    live_checks.add_argument("--live-checks", action="append", nargs="?", const="auto", metavar="GIT_URL",
+                             help="Run live_checks from basaltwater.json on their schedule and report failures, for "
+                                  "your projects checked out on this machine (auto, the default) or for this "
+                                  "repository; runs their code as the setup account; repeat to combine")
     live_checks.add_argument("--no-live-checks", dest="live_checks", action="store_const", const=[],
                              help="Remove the scheduled live checks")
 

@@ -531,9 +531,10 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
 
         print(f"Default GitHub release archive storage: {publishing_archive_mount(config) or 'local'}")
     if config.live_checks:
-        from lib.live_checks import repository_name
+        from lib.live_checks import AUTO, repository_name
 
-        print(f"Scheduled live checks: {', '.join(map(repository_name, config.live_checks))}")
+        names = ["your projects on this machine" if url == AUTO else repository_name(url) for url in config.live_checks]
+        print(f"Scheduled live checks: {', '.join(names)}")
     software = selected_software(config)
     if software:
         debian = config.system_type != "agent_cachyos"

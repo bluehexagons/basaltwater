@@ -2,7 +2,8 @@
 
 Scheduled runs use their own copy of each repository, so unpushed work in a
 checkout cannot change what is checked. The setup account selects the
-repositories, because a check runs that repository's code.
+repositories, because a check runs that repository's code. "auto" selects the
+checkouts on this machine that belong to its own GitHub login.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from collections import deque
 from collections.abc import Callable
 from contextlib import contextmanager
 import fcntl
+import json
 import os
 from pathlib import Path
 import re
@@ -22,10 +24,11 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from lib.atomic_io import read_json_file, write_json_atomic
+from lib.command_display import redacted_git_url
 from lib.command_results import command_error
 from lib.diagnostic_redaction import redact_diagnostic_text
 from lib.github_api import run_github_git
-from lib.project_manifest import LiveCheck, load_manifest
+from lib.project_manifest import MANIFEST_FILENAME, LiveCheck, load_manifest
 from lib.setup_directories import directory_fd
 from lib.streamed_process import run_streamed
 
@@ -41,6 +44,11 @@ GIT_SECONDS = 10 * 60
 LOG_CHUNKS = 400
 MESSAGE_CHARACTERS = 300
 _COPY = "refs/basaltwater/live-checks"
+AUTO = "auto"
+# Its own state entry reports a failed search like a failed check.
+DETECTION = "Project detection"
+_GITHUB_ORIGIN = re.compile(
+    r"(?:https://(?:[^/@]*@)?github\.com/|(?:ssh://)?git@github\.com[:/])([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?")
 
 Notifier = Callable[..., bool]
 
@@ -57,6 +65,50 @@ def repository_slug(url: str) -> str:
 
 def repository_name(url: str) -> str:
     return url.rstrip("/").removesuffix(".git").rsplit("/", 1)[-1]
+
+
+def _read(command: list[str], runner) -> str:
+    result = runner(command, check=False, capture_output=True, text=True, errors="replace", timeout=60)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _declares_scheduled_checks(checkout: Path, runner) -> bool:
+    """Read the default branch as last fetched or pushed, so local edits do not count."""
+    for branch in ("HEAD", "main", "master"):
+        text = _read(["git", "-C", str(checkout), "cat-file", "blob",
+                      f"refs/remotes/origin/{branch}:{MANIFEST_FILENAME}"], runner)
+        if text:
+            break
+    try:
+        checks = json.loads(text)["live_checks"]
+        return any(check.get("every") for check in checks.values())
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return False
+
+
+def detect_repositories(workspace: Path, runner=subprocess.run) -> tuple[list[str], list[str]]:
+    """Return this login's checked out projects with scheduled checks, and those of other owners.
+
+    A checkout alone is no reason to run code unattended, so another owner's
+    project has to be selected by its URL.
+    """
+    if not workspace.is_dir():
+        raise RuntimeError(f"{workspace} is not a directory")
+    login = _read(["gh", "config", "get", "user", "--host", "github.com"], runner).lower()
+    if not login:
+        raise RuntimeError("No GitHub login shows which projects are yours. Run gh auth login")
+    found: dict[str, tuple[str, bool]] = {}
+    for checkout in sorted(workspace.iterdir()):
+        if not (checkout / ".git").exists():
+            continue
+        origin = _read(["git", "-C", str(checkout), "config", "--get", "remote.origin.url"], runner)
+        match = _GITHUB_ORIGIN.fullmatch(origin)
+        url = f"https://github.com/{match[1]}/{match[2]}.git" if match else redacted_git_url(origin)
+        # Clones and worktrees of one project can be at different commits.
+        slug = repository_slug(url)
+        if origin and slug not in found and _declares_scheduled_checks(checkout, runner):
+            found[slug] = url, bool(match) and match[1].lower() == login
+    return [url for url, own in found.values() if own], [url for url, own in found.values() if not own]
 
 
 def run_check(root: Path, check: LiveCheck, env: dict[str, str], output: Callable[[str], None]) -> tuple[str, str]:
@@ -163,13 +215,20 @@ class ScheduledChecks:
                 raise RuntimeError("Another live check run is in progress") from None
             yield
 
-    def run(self, urls: list[str]) -> list[str]:
-        """Check each repository and return one line for each result."""
+    def run(self, urls: list[str], workspace: Path | None = None) -> list[str]:
+        """Check each repository, and those detected in workspace, and return one line for each result."""
         lines = []
         with self._ownership():
+            wanted = {repository_slug(url) for url in urls}
+            detected = []
+            if workspace is not None:
+                detected, lines = self._detect(workspace)
+                detected = [url for url in detected if repository_slug(url) not in wanted]
+                wanted |= {repository_slug(url) for url in (DETECTION, *detected)}
             for url in urls:
                 lines += self._repository(url)
-            wanted = {repository_slug(url) for url in urls}
+            for url in detected:
+                lines += self._repository(url, detected=True)
             for directory in sorted(self.root.iterdir()):
                 state = _state(directory) if directory.is_dir() and directory.name not in wanted else {}
                 if state:
@@ -180,7 +239,25 @@ class ScheduledChecks:
                     lines.append(f"{state.get('repository', directory.name)}: no longer checked")
         return lines
 
-    def _repository(self, url: str) -> list[str]:
+    def _detect(self, workspace: Path) -> tuple[list[str], list[str]]:
+        """Find projects. After a failed search, keep watching the ones already known."""
+        directory = self.root / repository_slug(DETECTION)
+        directory.mkdir(exist_ok=True, mode=0o700)
+        state = _state(directory)
+        state.update(schema=1, repository=DETECTION)
+        try:
+            detected, state["skipped"] = detect_repositories(workspace, self.runner)
+            self._settle(state, "", "passed", "")
+            lines = []
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            known = [_state(item) for item in sorted(self.root.iterdir()) if item.is_dir() and item != directory]
+            detected = [item["repository"] for item in known if item]
+            self._settle(state, "", "failed", str(exc)[:MESSAGE_CHARACTERS])
+            lines = [f"{DETECTION} failed: {exc}"]
+        self._save(directory, state)
+        return detected, lines
+
+    def _repository(self, url: str, *, detected: bool = False) -> list[str]:
         directory = self.root / repository_slug(url)
         directory.mkdir(exist_ok=True, mode=0o700)
         source, state = directory / "source", _state(directory)
@@ -201,7 +278,8 @@ class ScheduledChecks:
             manifest = load_manifest(str(source)) if source.is_dir() else None
             checks = manifest.live_checks if manifest else {}
             if not problem:
-                due = any(check.every for check in checks.values())
+                # A detected project may stop declaring checks. A selected one should have some.
+                due = detected or any(check.every for check in checks.values())
                 self._settle(state, "", "passed" if due else "failed",
                              "" if due else "basaltwater.json has no live_checks with an interval")
         except (OSError, ValueError) as exc:
@@ -281,6 +359,12 @@ class ScheduledChecks:
     @staticmethod
     def _save(directory: Path, state: dict[str, Any]) -> None:
         write_json_atomic(str(directory / "state.json"), state, mode=0o600)
+
+
+def skipped_repositories(root: Path | None = None) -> list[str]:
+    """Return projects that declare checks but belong to someone else, as of the last search."""
+    skipped = _state((default_root() if root is None else root) / repository_slug(DETECTION)).get("skipped")
+    return [url for url in skipped if isinstance(url, str)] if isinstance(skipped, list) else []
 
 
 def scheduled_results(root: Path | None = None) -> list[dict[str, Any]]:

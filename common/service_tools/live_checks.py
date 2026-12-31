@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the due live checks of the repositories that setup selected."""
+"""Run the due live checks of the repositories that setup selected or this machine has."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, "/opt/basaltwater")
 
-from lib.live_checks import ScheduledChecks, default_root
+from lib.live_checks import AUTO, ScheduledChecks, default_root
 from lib.notifications import load_notification_configs_from_state, send_notification_safe
 from lib.setup_rules.agent_git import validate_live_check_repositories
 
@@ -30,7 +30,8 @@ def notify(*, subject: str, message: str, failing: bool, dedup_key: str) -> bool
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("repositories", nargs="+", metavar="GIT_URL")
+    parser.add_argument("repositories", nargs="+", metavar="GIT_URL|auto")
+    parser.add_argument("--workspace", type=Path, default=Path.home() / "repos", help="Where auto looks for checkouts")
     args = parser.parse_args()
     try:
         validate_live_check_repositories(args.repositories)
@@ -39,7 +40,9 @@ def main() -> int:
     if float(Path("/proc/uptime").read_text().split()[0]) < SETTLE_SECONDS:
         return 0
     # A failed check is a report about the project, not a failure of this job.
-    for line in ScheduledChecks(default_root(), notify).run(args.repositories):
+    urls = [url for url in args.repositories if url != AUTO]
+    workspace = args.workspace if AUTO in args.repositories else None
+    for line in ScheduledChecks(default_root(), notify).run(urls, workspace):
         print(line, flush=True)
     return 0
 
