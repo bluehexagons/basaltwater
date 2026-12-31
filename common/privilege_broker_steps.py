@@ -456,6 +456,47 @@ def _requester_has_sudo_grants(username: str) -> bool:
     return has_sudo_grants(username, run)
 
 
+def _check_restricted_account(account) -> None:
+    from common.agent_security_steps import _AGENT_DENIED_GROUPS, _account_groups
+
+    if not is_vm() or account.pw_uid < 1000 or account.pw_name in {WEB_USER, "www-data"}:
+        raise ValueError("--no-sudo requires a non-system VM account")
+    if _AGENT_DENIED_GROUPS & _account_groups(account.pw_name, account.pw_gid):
+        raise ValueError("Remove requester privileged groups before applying --no-sudo")
+    if _requester_has_sudo_grants(account.pw_name):
+        raise ValueError("--no-sudo requires an account with no sudoers grants. Remove per-user rules as administrator.")
+
+
+def _reconcile_polkit(config) -> None:
+    if config.no_sudo:
+        for directory in (os.path.dirname(os.path.dirname(POLKIT_PATH)), os.path.dirname(POLKIT_PATH)):
+            if not os.path.lexists(directory):
+                protected_path(os.path.dirname(directory), directory=True)
+                with directory_fd(directory, create=True, mode=0o755):
+                    pass
+            protected_path(directory, directory=True)
+        _managed_write(POLKIT_PATH, _marker(POLKIT_PATH) + "\n" +
+                       'polkit.addRule(function(action, subject) {\n'
+                       f'    if (subject.user === "{config.username}") return polkit.Result.NO;\n'
+                       '});\n')
+    elif os.path.lexists(POLKIT_PATH):
+        protected_path(POLKIT_PATH)
+        previous = snapshot_unit_file(POLKIT_PATH)
+        if previous is None or not previous["content"].startswith(_marker(POLKIT_PATH) + "\n"):
+            raise ValueError(f"Refusing to remove unmanaged file: {POLKIT_PATH}")
+        remove_file_durable(POLKIT_PATH)
+
+
+def configure_sudo_policy(config) -> None:
+    """Enforce the account policy even on a VM without an approval service."""
+    if is_dry_run():
+        print("  [DRY-RUN] Would check account privileges and reconcile polkit access")
+        return
+    if config.no_sudo:
+        _check_restricted_account(pwd.getpwnam(config.username))
+    _reconcile_polkit(config)
+
+
 def configure_privilege_broker(config) -> None:
     validate_broker_settings(config)
     if not broker_enabled(config) and not (config.disable_privilege_broker or config.disable_approval_panel or config.disable_web_panel):
@@ -476,9 +517,12 @@ def configure_privilege_broker(config) -> None:
 
 def _configure_privilege_broker(config, begin_changes) -> None:
     if not broker_enabled(config):
+        if config.no_sudo:
+            _check_restricted_account(pwd.getpwnam(config.username))
         stop = begin_changes()
         stop()
-        for path in (f"{UNIT_ROOT}/{WEB}.service", f"{UNIT_ROOT}/{BROKER}.service", POLKIT_PATH):
+        _reconcile_polkit(config)
+        for path in (f"{UNIT_ROOT}/{WEB}.service", f"{UNIT_ROOT}/{BROKER}.service"):
             if os.path.lexists(path):
                 protected_path(path)
                 with open(path, encoding="utf-8") as source:
@@ -493,9 +537,8 @@ def _configure_privilege_broker(config, begin_changes) -> None:
         stop()
         return
     standalone = config.privilege_broker_port is not None
-    restricted = config.brokered_account
-    if restricted and not is_vm():
-        raise ValueError("Brokered accounts are supported on VMs only")
+    if standalone and not is_vm():
+        raise ValueError("Standalone approvals are supported on VMs only")
     if config.username == "root":
         from common.web_panel_steps import _ensure_web_panel_service_account
 
@@ -503,15 +546,10 @@ def _configure_privilege_broker(config, begin_changes) -> None:
     else:
         account = pwd.getpwnam(config.username)
     if (account.pw_name in {WEB_USER, "www-data"} or account.pw_uid == 0
-            or restricted and account.pw_uid < 1000):
+            or standalone and account.pw_uid < 1000):
         raise ValueError("Privilege requester must be a non-system account")
-    from common.agent_security_steps import _AGENT_DENIED_GROUPS, _account_groups
-
-    if restricted and _AGENT_DENIED_GROUPS & _account_groups(account.pw_name, account.pw_gid):
-        raise ValueError("Remove requester privileged groups before installing the broker")
-    # Named-user sudoers entries can bypass the group-based posture.
-    if restricted and _requester_has_sudo_grants(account.pw_name):
-        raise ValueError("Brokered account must have no sudoers grants; remove per-user rules through the administrator channel")
+    if config.no_sudo:
+        _check_restricted_account(account)
     _approval_account()
     for path in (POLICY_PATH, AUTH_PATH, CONFIG_DIR + "/server.crt", CONFIG_DIR + "/server.key"):
         if os.path.lexists(path):
@@ -604,13 +642,7 @@ def _configure_privilege_broker(config, begin_changes) -> None:
             if os.path.lexists(path):
                 protected_path(path)
                 remove_file_durable(path)
-    if restricted:
-        _managed_write(POLKIT_PATH, _marker(POLKIT_PATH) + "\n" +
-                   'polkit.addRule(function(action, subject) {\n'
-                   f'    if (subject.user === "{config.username}") return polkit.Result.NO;\n'
-                   '});\n')
-    elif os.path.lexists(POLKIT_PATH):
-        remove_file_durable(POLKIT_PATH)
+    _reconcile_polkit(config)
     if not units_unchanged_loaded:
         for name, unit in units.items():
             _managed_write(f"{UNIT_ROOT}/{name}.service", unit)

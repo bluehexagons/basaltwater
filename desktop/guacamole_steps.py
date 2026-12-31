@@ -432,7 +432,7 @@ def configure_guacamole(config: SetupConfig, identities: list[str]) -> None:
                         "username": config.username, "uid": account.pw_uid,
                         "origins": origins, "certificate": fingerprint,
                         "ssh_host_key": prepare_ssh_host_key(),
-                        "admin": config.brokered_account,
+                        "admin": not config.disable_privilege_broker,
                         "socket_gid": pwd.getpwnam("www-data").pw_gid},
                        render_units(config.username, account.pw_uid, account.pw_gid, build))
     print("  ✓ Guacamole browser desktop configured (HTTPS panel only)")

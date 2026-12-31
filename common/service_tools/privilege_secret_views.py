@@ -392,7 +392,7 @@ def notices(overview: dict) -> str:
     if overview["unprotected"]:
         urgent.append(f'<strong>New access is refused because {escape(overview["unprotected"])}.</strong> '
                       'Check privileged groups and sudo rules. Password-required sudo is allowed if only the operator '
-                      'can authenticate. To remove sudo on an agent VM, use <code>--web-panel --privilege-broker</code>.')
+                      'can authenticate. To remove sudo on an agent VM, use <code>--no-sudo</code>.')
     if overview["damaged"]:
         urgent.append(f'{count(len(overview["damaged"]), "stored file")} could not be read. Restore from a backup.')
     if overview["expiring"]:

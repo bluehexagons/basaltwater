@@ -78,10 +78,10 @@ Never allowlist the broker or approval service themselves.
 
 ## Trust boundaries
 
-On an agent VM, both `--web-panel --privilege-broker` and `--approval-panel`
-require a coding account with no sudoers grants, privileged supplementary
-groups, or polkit authorization. The main panel's default approvals without
-either flag preserve the setup account's selected sudo policy. Root-profile
+The approval interface leaves the setup account's sudo policy in place.
+[Selecting `--no-sudo`](privilege-approvals.md#change-direct-sudo-access)
+requires an account with no sudoers grants, privileged supplementary groups
+or polkit authorization. Root-profile
 panels use their dedicated non-root service UID as requester.
 The root broker accepts requests only from the configured requester's
 kernel-authenticated Unix-socket identity. The locked `basaltwater-approval` service
@@ -186,7 +186,7 @@ provider verifies the user.
 Any passwordless command, disabled authentication, an `exempt_group`
 setting, a shared sudo timestamp or another privileged group such as
 `docker` blocks a grant. An unreadable or unrecognized policy also blocks
-it. Use [restricted setup](privilege-approvals.md#use-only-the-web-panel-on-an-agent-vm)
+it. Use [`--no-sudo`](privilege-approvals.md#change-direct-sudo-access)
 to remove sudo entirely. Changing sudo rules does not revoke grants already
 issued. Revoke those separately from the Secrets page.
 

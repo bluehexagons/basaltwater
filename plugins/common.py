@@ -475,6 +475,10 @@ def extend_web_panel_steps(
         from common.privilege_broker_steps import configure_privilege_broker
 
         steps.append(("Configuring privilege approval broker", configure_privilege_broker))
+    elif config.no_sudo is not None:
+        from common.privilege_broker_steps import configure_sudo_policy
+
+        steps.append(("Checking account privileges and polkit access", configure_sudo_policy))
 
     if config.web_panel_port is None and not config.disable_web_panel:
         return

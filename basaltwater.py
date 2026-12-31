@@ -1523,6 +1523,9 @@ _KEPT_WHEN_OMITTED = (
 def _patch_preserve_keys(args: argparse.Namespace) -> set[str]:
     preserve_keys = _swap_preserve_keys(args)
     preserve_keys.update(field for field in _KEPT_WHEN_OMITTED if getattr(args, field, None) is None)
+    if getattr(args, "no_sudo", None) is not None:
+        # Both --sudo and --no-sudo retire the managed passwordless grant.
+        preserve_keys.discard("nopasswd")
     # Every software choice follows the same rule.
     preserve_keys.update(
         field for field, value in vars(args).items() if field.startswith("install_") and value is None
@@ -1540,7 +1543,7 @@ def _patch_preserve_keys(args: argparse.Namespace) -> set[str]:
         # rejects the conflict instead of treating omission as its removal.
         preserve_keys.add("include_desktop")
     if getattr(args, "privilege_broker", None) is None and not getattr(args, "disable_privilege_broker", False):
-        preserve_keys.update({"privilege_broker_port", "disable_privilege_broker", "brokered_agent"})
+        preserve_keys.update({"privilege_broker_port", "disable_privilege_broker", "integrated_broker"})
     if getattr(args, "hosted_node", None) is None:
         preserve_keys.update(
             {
@@ -2446,6 +2449,10 @@ def run_setup_command(args: argparse.Namespace) -> int:
         cached_config = load_setup_command(_provisioning_cache_target(args.host))
         resolve_cli_selection(args, cached_config)
         config = setup_config_with_saved_build_roles(args, cached_config)
+        if cached_config is not None and cached_config.username == config.username and cached_config.no_sudo is True:
+            from lib.privilege_setup import preserve_no_sudo
+
+            preserve_no_sudo(config)
         if config.hosted_node and "/" in config.host:
             _normalize_provisioned_target(config)
         if cached_config is not None:

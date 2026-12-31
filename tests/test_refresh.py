@@ -1290,6 +1290,7 @@ class DebianT3CompletionTests(unittest.TestCase):
         events = []
         self.config.notify_specs = [("discord", "https://example.invalid/webhook")]
         with ExitStack() as stack:
+            stack.enter_context(patch.object(remote_setup, "SETUP_CONFIG_FILE", str(self.root / "setup.json")))
             stack.enter_context(patch.object(remote_setup, "enable_detected_build_runtimes"))
             stack.enter_context(patch.object(remote_setup, "print_setup_summary"))
             stack.enter_context(patch.object(remote_setup, "detect_os", return_value="Debian"))

@@ -21,13 +21,21 @@ configuration. Use `--ssl` to protect the login and let the approval pages
 
 ## Use only the web panel on an agent VM
 
-`--web-panel` alone includes approvals and leaves the account's selected sudo
-policy in place. **Explicitly adding `--privilege-broker` removes direct sudo
-access on agent VMs.** The account loses the same privileged groups and polkit
-authority as with `--approval-panel`. Setup checks for remaining sudoers grants.
+Choose the approval interface and the coding account's privileges separately.
+On a new VM, the following choices apply unless you select another account
+policy.
+
+| Options | Approval login | Direct sudo |
+| --- | --- | --- |
+| `--web-panel` or `--web-panel --privilege-broker` | Web panel | Password required |
+| `--web-panel --no-privilege-broker` | Approvals disabled | Password required |
+| `--web-panel --no-sudo` | Web panel | Removed |
+| `--approval-panel` | Separate HTTPS login | Password required |
+| `--approval-panel --no-sudo` | Separate HTTPS login | Removed |
+
 Ordinary command reviews work with either account policy. On HTTPS panels,
-[protected secret grants](secrets.md#before-you-start) also work with the
-default password-required sudo policy when only the operator can authenticate.
+[protected secret grants](secrets.md#before-you-start) also work with
+password-required sudo when only the operator can authenticate.
 Passwordless sudo and other privileged groups such as `docker` block grants.
 
 ```bash
@@ -46,13 +54,35 @@ agent VM with a standalone listener to `--privilege-broker` removes that
 listener and its separate credentials. Leave out both standalone password
 flags, since supplying either one selects a standalone listener.
 
-Keep a working root SSH recovery path. End old sessions after changing the
-account so they drop their previous group memberships. Both restricted
-modes require a non-root operator and conflict with `--nopasswd`,
-`--harden-agent` and `--harden-user`. To restore the ordinary agent account
-while keeping approvals, rerun the full setup command with `--web-panel`
-and omit `--privilege-broker`. Patching with `--no-privilege-broker` also
-restores the ordinary account policy and disables approvals.
+## Change direct sudo access
+
+Use `--no-sudo` with either panel or without approvals. Setup removes the
+account from privileged groups, checks for remaining sudoers grants and
+denies polkit authorization. Keep a working root SSH recovery path. End old
+sessions after changing the account to discard previous group memberships.
+Use this option with a non-root agent or runner VM operator. It conflicts
+with `--nopasswd`, `--harden-agent` and `--harden-user`.
+
+```bash
+# Keep the existing panel settings and remove direct sudo.
+basaltw patch 192.0.2.21 --no-sudo --dry-run
+basaltw patch 192.0.2.21 --no-sudo
+
+# Restore password-required sudo and previously removed groups.
+basaltw patch 192.0.2.21 --sudo
+```
+
+Older configurations that removed sudo through `--privilege-broker` or
+`--approval-panel` retain that restriction. The controller includes
+`--no-sudo` in reconstructed commands. Setup also checks the same account's
+last applied settings on the VM when replaying from a different controller.
+**Add `--no-sudo` to saved shell commands for rebuilding a restricted VM.**
+A fresh machine and controller have no record of a previous restriction.
+
+Removing a panel, disabling approvals or omitting `--no-sudo` on a rerun
+keeps the restriction. Use `--sudo` once to restore direct access. Setup
+does not save that authorization for future replays. `--no-nopasswd`
+only removes a managed passwordless rule.
 
 For a lighter agent VM without the web panel, install the standalone HTTPS panel
 below. It has its own password and service identity and requires neither Nginx
@@ -155,8 +185,8 @@ requests; see [Client CA trust](../services/client-ca-trust.md).
 The standalone panel is available on VM `agent_vm_lite`, `agent_vm`, `agent_code_vm`, `agent_workstation`
 and `server_github_runner` setups. Runner hosts grant request access to the
 non-root setup/panel operator, never the dedicated build account. It cannot coexist with `--nopasswd`,
-`--harden-agent`, or `--harden-user`. On an existing VM, end old coding-user
-sessions after setup so they cannot retain removed group memberships.
+`--harden-agent`, or `--harden-user`. Add `--no-sudo` to remove direct sudo
+independently of the listener.
 
 ## Request and approve an action
 
@@ -344,8 +374,9 @@ Omitting these flags preserves the feature and current standalone password.
 Removing the standalone panel retains integrated approvals when the main panel
 is installed; removing the main panel retains an explicitly selected standalone
 panel. Removing the last surface stops the approval engine. Rotation
-expires outstanding approvals. Disabling removes the managed services,
-credentials, and polkit rule but retains policy and audit history for review.
+expires outstanding approvals. Disabling removes the managed services and
+credentials. It keeps the account policy, including any `--no-sudo` polkit
+rule, and retains audit history for review.
 
 ## Administrator reference
 

@@ -66,9 +66,44 @@ def privilege_broker_origin(config) -> str:
     return f"https://{displayed_host}:{config.privilege_broker_port}"
 
 
-def validate_broker_settings(config, *, partial_patch: bool = False) -> None:
-    if type(config.brokered_agent) is not bool:
+def saved_no_sudo(data: dict) -> bool | None:
+    """Older records coupled both approval modes to removal of sudo."""
+    legacy = data.get("brokered_agent", False)
+    if type(legacy) is not bool:
         raise ValueError("brokered_agent must be a boolean")
+    if legacy or ("no_sudo" not in data and data.get("privilege_broker_port") is not None):
+        return True
+    value = data.get("no_sudo")
+    if value is not None and type(value) is not bool:
+        raise ValueError("no_sudo must be a boolean")
+    # Only the current command line can authorize --sudo.
+    return True if value else None
+
+
+def preserve_no_sudo(config) -> None:
+    """A full setup replay also needs an explicit --sudo to lift a restriction."""
+    if config.no_sudo is None:
+        config.no_sudo = True
+        validate_broker_settings(config)
+
+
+def _validate_vm_operator(config, option: str) -> None:
+    if config.username == "root" or config.system_type not in AGENT_VM_PROFILES | {"custom_steps", "server_github_runner"}:
+        raise ValueError(f"{option} requires a non-root agent or runner VM operator")
+    if config.machine_type not in {"auto", "vm"}:
+        raise ValueError(f"{option} is supported on VMs only")
+
+
+def validate_broker_settings(config, *, partial_patch: bool = False) -> None:
+    if config.no_sudo is not None:
+        if type(config.no_sudo) is not bool:
+            raise ValueError("no_sudo must be a boolean")
+        option = "--no-sudo" if config.no_sudo else "--sudo"
+        _validate_vm_operator(config, option)
+        if config.nopasswd or config.harden_agent or config.harden_user:
+            raise ValueError(f"{option} cannot be combined with --nopasswd or hardened modes")
+    if type(config.integrated_broker) is not bool:
+        raise ValueError("integrated_broker must be a boolean")
     if config.disable_approval_panel is not None and type(config.disable_approval_panel) is not bool:
         raise ValueError("disable_approval_panel must be a boolean")
     if config.disable_approval_panel:
@@ -79,7 +114,7 @@ def validate_broker_settings(config, *, partial_patch: bool = False) -> None:
         if config.privilege_broker_auth:
             raise ValueError("Cannot change approval credentials while disabling the broker")
         config.privilege_broker_port = None
-        config.brokered_agent = False
+        config.integrated_broker = False
         return
     if config.privilege_broker_auth:
         validate_auth(json.loads(config.privilege_broker_auth))
@@ -87,22 +122,16 @@ def validate_broker_settings(config, *, partial_patch: bool = False) -> None:
         validate_policy({"version": 1, "machine": "0" * 32, "origin": approval_origin(config),
                          "requester_uid": 1000, "ttl_seconds": DEFAULT_REQUEST_TTL_SECONDS,
                          "services": {}, "reboot": "approve"})
-    if not config.brokered_account:
-        return
-    option = "--privilege-broker" if config.brokered_agent else "--approval-panel"
-    if config.brokered_agent:
+    if config.integrated_broker:
         if config.system_type not in AGENT_VM_PROFILES or config.privilege_broker_port is not None:
-            raise ValueError("--privilege-broker account restrictions require an agent VM with integrated approvals")
+            raise ValueError("Invalid integrated approval selection")
         if config.web_panel_port is None and (not partial_patch or config.disable_web_panel):
             raise ValueError("--privilege-broker requires --web-panel on agent VMs. Use --approval-panel for standalone approvals")
-    if config.nopasswd or config.harden_agent or config.harden_user:
-        raise ValueError(f"{option} cannot be combined with --nopasswd or hardened modes; explicitly disable the other posture")
-    if config.username == "root" or config.system_type not in AGENT_VM_PROFILES | {"custom_steps", "server_github_runner"}:
-        raise ValueError(f"{option} requires a non-root agent or runner VM operator")
-    if config.machine_type not in {"auto", "vm"}:
-        raise ValueError(f"{option} is supported on VMs only")
     if config.privilege_broker_port is None:
         return
+    _validate_vm_operator(config, "--approval-panel")
+    if config.nopasswd or config.harden_agent or config.harden_user:
+        raise ValueError("--approval-panel cannot be combined with --nopasswd or hardened modes")
     if type(config.privilege_broker_port) is not int or not 1024 <= config.privilege_broker_port <= 65535:
         raise ValueError("--approval-panel port must be between 1024 and 65535")
     validate_policy({"version": 1, "machine": "0" * 32, "origin": privilege_broker_origin(config),

@@ -205,6 +205,11 @@ def _add_account_arguments(parser: argparse.ArgumentParser, *, for_remote: bool)
             "and process arguments"
         ),
     )
+    sudo_group = parser.add_mutually_exclusive_group()
+    sudo_group.add_argument("--no-sudo", dest="no_sudo", action="store_true", default=None,
+                            help="Remove direct sudo, privileged groups and polkit access for the agent or runner VM account")
+    sudo_group.add_argument("--sudo", dest="no_sudo", action="store_false", default=None,
+                            help="Restore password-required sudo for a previously restricted VM account")
     _add_toggle(
         parser, "--nopasswd", for_remote=for_remote,
         help=(
@@ -1168,7 +1173,7 @@ def _add_panel_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -
                               type=_approval_panel_port, metavar="PORT",
                               help="Install the standalone HTTPS approval panel with its own password (default port: 9444); the main web panel includes approvals by default")
     broker_group.add_argument("--privilege-broker", dest="privilege_broker", action="store_const", const=0,
-                              help="Enable web panel approvals. On agent VMs, remove direct sudo and privileged groups and use only the web panel login")
+                              help="Enable web panel approvals using the web panel login. On agent VMs this replaces the standalone listener")
     broker_group.add_argument("--no-privilege-broker", dest="disable_privilege_broker", action="store_true",
                               help="Disable privileged requests and remove the approval listener; retain audit history")
     broker_group.add_argument("--no-approval-panel", dest="disable_approval_panel", action="store_true",

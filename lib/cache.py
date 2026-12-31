@@ -890,7 +890,9 @@ def merge_setup_configs(
         elif value is not None:
             merged_dict[key] = value
 
-    if new_config.brokered_agent:
+    if new_config.disable_web_panel and not new_config.integrated_broker:
+        merged_dict["integrated_broker"] = False
+    if new_config.integrated_broker:
         # An explicit integrated selection replaces the standalone listener.
         merged_dict["privilege_broker_port"] = None
         merged_dict["privilege_broker_auth"] = None

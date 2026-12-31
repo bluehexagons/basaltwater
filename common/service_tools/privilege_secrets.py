@@ -191,7 +191,7 @@ class SecretService:
         if reason := self.escalation(uid):
             raise SecretError(f"Access cannot be granted because {reason}. "
                               "The owner can check sudo rules and privileged groups or use "
-                              "--web-panel --privilege-broker on an agent VM")
+                              "--no-sudo on an agent VM")
 
     def _covering(self, entry: dict, holder: Holder) -> Grant | None:
         now = self.clock()

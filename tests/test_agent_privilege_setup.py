@@ -238,7 +238,7 @@ class SetupTests(unittest.TestCase):
             if enabled:
                 self.assertEqual(approval_origin(received), "http://vm.example:80")
 
-    def test_explicit_integrated_agent_policy_survives_save_replay_and_remote_setup(self):
+    def test_integrated_login_and_no_sudo_survive_save_replay_and_remote_setup(self):
         from lib.display import print_service_access_summary, print_setup_summary
 
         remote = argparse.ArgumentParser()
@@ -246,7 +246,7 @@ class SetupTests(unittest.TestCase):
         for profile in ("agent_vm", "agent_vm_lite", "agent_code_vm", "agent_workstation"):
             with self.subTest(profile=profile):
                 args = self.parser.parse_args(["setup", profile, "vm.example", "agent", "--codex", "--web-panel",
-                                               "--ssl", "--privilege-broker", "--web-panel-password", "test-only login"])
+                                               "--ssl", "--privilege-broker", "--no-sudo", "--web-panel-password", "test-only login"])
                 config = SetupConfig.from_args(args, profile)
                 self.assertNotIn("test-only login", str(config.to_dict()))
                 saved = SetupConfig.from_dict(config.host, profile, config.to_dict())
@@ -255,7 +255,8 @@ class SetupTests(unittest.TestCase):
                 target = remote.parse_args(shlex.split(" ".join(reapplied.to_remote_args())))
                 target.host = "localhost"
                 for resolved in (config, saved, reapplied, SetupConfig.from_args(target, profile)):
-                    self.assertTrue(resolved.brokered_account)
+                    self.assertTrue(resolved.no_sudo)
+                    self.assertIn("--no-sudo", resolved.to_setup_command())
                     self.assertIsNone(resolved.privilege_broker_port)
                     self.assertIsNone(resolved.privilege_broker_auth)
                     self.assertNotIn(9444, resolved.effective_web_ports())
@@ -270,9 +271,9 @@ class SetupTests(unittest.TestCase):
                 self.assertNotIn("test-only login", output.getvalue())
 
     def test_integrated_patch_uses_saved_account_and_drops_only_standalone_credentials(self):
-        cached = self.config(web_panel_port=9443, enable_ssl=True, privilege_broker_port=9444, agent_tools=["codex"])
-        for flags, restricted in ((["--privilege-broker"], True), (["--go"], True),
-                                  (["--no-approval-panel"], True), (["--no-privilege-broker"], False)):
+        cached = self.config(web_panel_port=9443, enable_ssl=True, privilege_broker_port=9444, agent_tools=["codex"], no_sudo=True)
+        for flags, enabled in ((["--privilege-broker"], True), (["--go"], True),
+                               (["--no-approval-panel"], True), (["--no-privilege-broker"], False)):
             args = self.parser.parse_args(["patch", "vm.example", *flags])
             with (patch("basaltwater.load_setup_command", return_value=cached),
                   patch("basaltwater._execute_patch_config", return_value=0) as execute,
@@ -281,29 +282,68 @@ class SetupTests(unittest.TestCase):
                 self.assertEqual(run_patch_command(args), 0)
             cached = execute.call_args.args[0]
             self.assertEqual(cached.username, "agent")
-            self.assertEqual(cached.brokered_account, restricted)
-            self.assertEqual(broker_enabled(cached), restricted)
+            self.assertTrue(cached.no_sudo)
+            self.assertEqual(broker_enabled(cached), enabled)
             self.assertEqual(cached.web_panel_port, 9443)
             self.assertIsNone(cached.privilege_broker_port)
             self.assertIsNone(cached.privilege_broker_auth)
 
-    def test_restricted_approvals_require_a_panel_and_compatible_agent_vm(self):
-        self.assertFalse(self.config(web_panel_port=443).brokered_account)
+    def test_approval_modes_are_independent_of_sudo_on_setup_replay_and_target(self):
+        remote = argparse.ArgumentParser()
+        add_setup_arguments(remote, for_remote=True)
+        for flags, enabled in (([], False), (["--web-panel"], True),
+                               (["--web-panel", "--privilege-broker"], True),
+                               (["--web-panel", "--no-privilege-broker"], False),
+                               (["--approval-panel"], True)):
+            for restricted in (False, True):
+                with self.subTest(flags=flags, restricted=restricted):
+                    args = self.parser.parse_args(["setup", "agent_vm", "vm.example", "agent", "--codex",
+                                                   *flags, *(["--no-sudo"] if restricted else [])])
+                    config = SetupConfig.from_args(args, "agent_vm")
+                    saved = SetupConfig.from_dict(config.host, config.system_type, config.to_dict())
+                    self.assertIs(saved.no_sudo, True if restricted else None)
+                    replay = self.parser.parse_args(shlex.split(" ".join(saved.to_setup_command()))[1:])
+                    target = remote.parse_args(shlex.split(" ".join(saved.to_remote_args())))
+                    target.host = "localhost"
+                    for resolved in (config, saved, SetupConfig.from_args(replay, "agent_vm"),
+                                     SetupConfig.from_args(target, "agent_vm")):
+                        self.assertEqual(bool(resolved.no_sudo), restricted)
+                        self.assertEqual(broker_enabled(resolved), enabled)
+                        self.assertEqual("--no-sudo" in resolved.to_setup_command(), restricted)
+                        self.assertEqual(resolved.privilege_broker_port is not None, "--approval-panel" in flags)
+
+    def test_account_policy_and_panel_validation(self):
+        for flags in (["--machine", "hardware"], ["--nopasswd"], ["--harden-agent"], ["--harden-user"]):
+            args = self.parser.parse_args(["setup", "agent_vm", "vm.example", "agent", "--codex", "--no-sudo", *flags])
+            with self.subTest(flags=flags), self.assertRaisesRegex(ValueError, "--no-sudo"):
+                SetupConfig.from_args(args, "agent_vm")
+        for fields in ({"username": "root"}, {"system_type": "server_lite"}, {"no_sudo": "yes"}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                SetupConfig(**{"host": "vm.example", "username": "agent", "system_type": "agent_vm",
+                               "no_sudo": True, **fields})
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.parser.parse_args(["patch", "vm.example", "--sudo", "--no-sudo"])
+        args = self.parser.parse_args(["patch", "vm.example", "agent", "--privilege-broker"])
+        with self.assertRaisesRegex(ValueError, "requires --web-panel"):
+            merge_setup_configs(self.config(), SetupConfig.from_args(args, "agent_vm"), preserve_keys=_patch_preserve_keys(args))
+
+    def test_old_saved_approvals_migrate_once_and_keep_restrictions_after_removing_panels(self):
+        for settings, remove in (({"web_panel_port": 443, "brokered_agent": True}, "--no-web-panel"),
+                                 ({"privilege_broker_port": 9444, "brokered_agent": False}, "--no-approval-panel"),
+                                 ({"privilege_broker_port": 9445}, "--no-privilege-broker")):
+            with self.subTest(settings=settings):
+                config = SetupConfig.from_dict("vm.example", "agent_vm", {"username": "agent", **settings})
+                self.assertTrue(config.no_sudo)
+                self.assertNotIn("brokered_agent", config.to_dict())
+                self.assertIn("--no-sudo", config.to_setup_command())
+                args = self.parser.parse_args(["patch", "vm.example", "agent", remove])
+                merged = merge_setup_configs(config, SetupConfig.from_args(args, "agent_vm"), preserve_keys=_patch_preserve_keys(args))
+                self.assertFalse(broker_enabled(merged))
+                self.assertTrue(merged.no_sudo)
+                self.assertIn("--no-sudo", merged.to_remote_args())
         self.assertFalse(SetupConfig.from_dict("vm.example", "agent_vm", {
             "username": "agent", "web_panel_port": 443, "disable_approval_panel": False,
-        }).brokered_account)
-        for flags in ([], ["--web-panel", "--machine", "hardware"], ["--web-panel", "--nopasswd"],
-                      ["--web-panel", "--harden-agent"], ["--web-panel", "--harden-user"]):
-            args = self.parser.parse_args(["setup", "agent_vm", "vm.example", "agent", "--codex", "--privilege-broker", *flags])
-            with self.subTest(flags=flags), self.assertRaisesRegex(ValueError, "--privilege-broker"):
-                SetupConfig.from_args(args, "agent_vm")
-        args = self.parser.parse_args(["setup", "server_lite", "vm.example", "operator", "--web-panel", "--privilege-broker"])
-        self.assertFalse(SetupConfig.from_args(args, "server_lite").brokered_account)
-        for cached, flag in ((self.config(), "--privilege-broker"),
-                             (self.config(web_panel_port=443, brokered_agent=True), "--no-web-panel")):
-            args = self.parser.parse_args(["patch", "vm.example", "agent", flag])
-            with self.assertRaisesRegex(ValueError, "requires --web-panel"):
-                merge_setup_configs(cached, SetupConfig.from_args(args, "agent_vm"), preserve_keys=_patch_preserve_keys(args))
+        }).no_sudo)
 
     def test_remove_standalone_retains_default_panel_approvals(self):
         cached = self.config(web_panel_port=443, enable_ssl=True, privilege_broker_port=9444)
@@ -330,8 +370,10 @@ class SetupTests(unittest.TestCase):
             with self.subTest(existing_policy=existing_policy), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 saved, manifest, policy_path = (root / name for name in ("setup.json", "panel.json", "policy.json"))
-                config = self.config(web_panel_port=443, enable_ssl=True, brokered_agent=existing_policy)
-                saved.write_text(json.dumps({**config.to_dict(), "system_type": "agent_vm"}))
+                config = self.config(web_panel_port=443, enable_ssl=True)
+                legacy = {**config.to_dict(), "system_type": "agent_vm", "brokered_agent": existing_policy}
+                del legacy["no_sudo"], legacy["integrated_broker"]
+                saved.write_text(json.dumps(legacy))
                 saved.chmod(0o600)
                 manifest.write_text(json.dumps({"panel_url": "https://vm.example/"}))
                 if existing_policy:
@@ -346,7 +388,7 @@ class SetupTests(unittest.TestCase):
                       patch("common.web_panel_steps.WEB_PANEL_MANIFEST", str(manifest))):
                     restored = refresh._debian_setup()
                 self.assertEqual(approval_origin(restored), "https://vm.example:443")
-                self.assertEqual(restored.brokered_account, existing_policy)
+                self.assertEqual("--no-sudo" in restored.to_remote_args(), existing_policy)
                 self.assertEqual("--privilege-broker" in restored.to_remote_args(), existing_policy)
                 protect.assert_any_call(str(manifest))
 
@@ -363,7 +405,7 @@ class SetupTests(unittest.TestCase):
         import remote_setup
         from common import web_panel_steps
 
-        config = self.config(web_panel_port=443, enable_ssl=True, brokered_agent=True, machine_type="vm")
+        config = self.config(web_panel_port=443, enable_ssl=True, no_sudo=True, machine_type="vm")
         step = Mock()
         with (tempfile.TemporaryDirectory() as directory,
               patch.object(web_panel_steps, "WEB_PANEL_CONFIG_DIR", directory),
@@ -503,6 +545,23 @@ class PasswordCLITests(unittest.TestCase):
         for path in self.workspace.rglob("*.json"):
             self.assertNotIn("test-only independent password", path.read_text())
             self.assertNotIn(config.privilege_broker_auth, path.read_text())
+
+    def test_setup_preserves_a_restricted_account_until_explicit_restore(self):
+        save_setup_command(SetupConfig(host="vm.example", username="agent", system_type="agent_vm",
+                                       web_panel_port=80, no_sudo=True, integrated_broker=True))
+        self.assertEqual(self.run_command("setup", "--web-panel", "--privilege-broker"), 0)
+        self.assertTrue(self.remote.call_args.args[0].no_sudo)
+        self.assertTrue(load_setup_command("vm.example").no_sudo)
+        self.assertEqual(self.run_command("patch", "--sudo"), 0)
+        self.assertIn("--sudo", self.remote.call_args.args[0].to_remote_args())
+        saved = load_setup_command("vm.example")
+        self.assertIsNone(saved.no_sudo)
+        self.assertNotIn("--sudo", saved.to_setup_command())
+        self.assertTrue(broker_enabled(saved))
+        self.assertEqual(self.run_command("patch", "--no-sudo"), 0)
+        self.assertTrue(load_setup_command("vm.example").no_sudo)
+        self.assertEqual(self.run_command("setup", "--sudo", "--web-panel"), 0)
+        self.assertIn("--sudo", self.remote.call_args.args[0].to_remote_args())
 
     def test_setup_password_selects_standalone_with_either_alias_and_panel_mode(self):
         cases = (
@@ -700,7 +759,8 @@ class LifecycleTests(unittest.TestCase):
         self.config.privilege_broker_auth = json.dumps(changed)
         self.steps.configure_privilege_broker(self.config)
         self.assertEqual(json.loads(self.auth_path.read_text()), changed)
-        self.assertTrue(self.polkit_path.read_text().startswith("// Managed"))
+        self.assertFalse(self.polkit_path.exists())
+        self.assertFalse(any(call.args[0][0] == "sudo" for call in self.run.call_args_list))
 
     def test_missing_secret_store_programs_are_installed(self):
         self.steps.configure_privilege_broker(self.config)
@@ -722,11 +782,44 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(json.loads(self.policy_path.read_text())["origin"], "http://vm.example:80")
         self.assertIn("BASALTWATER_STANDALONE=0", (self.units / (self.steps.WEB + ".service")).read_text())
 
+    def test_no_sudo_works_without_panels_and_preserves_unmanaged_rules(self):
+        config = SetupConfig(host="vm.example", username="agent", system_type="agent_vm", no_sudo=True)
+        steps = []
+        extend_web_panel_steps(config, steps)
+        self.assertEqual([step for _, step in steps], [self.steps.configure_sudo_policy])
+        self.steps.configure_sudo_policy(config)
+        self.assertIn('subject.user === "agent"', self.polkit_path.read_text())
+        self.assertFalse(self.policy_path.exists())
+        self.assertEqual(list(self.units.glob("*.service")), [])
+        self.run.return_value.returncode = 0
+        self.run.return_value.stderr = ""
+        with self.assertRaisesRegex(ValueError, "sudoers"):
+            self.steps.configure_sudo_policy(config)
+        config.no_sudo = False
+        self.steps.configure_sudo_policy(config)
+        self.assertFalse(self.polkit_path.exists())
+        self.polkit_path.write_text("External policy")
+        with self.assertRaisesRegex(ValueError, "unmanaged"):
+            self.steps.configure_sudo_policy(config)
+        self.assertEqual(self.polkit_path.read_text(), "External policy")
+
+    def test_disabling_broker_preserves_explicit_no_sudo(self):
+        self.config.no_sudo = True
+        self.steps.configure_privilege_broker(self.config)
+        rule = self.polkit_path.read_text()
+        self.config.disable_privilege_broker = True
+        self.config.privilege_broker_auth = None
+        self.steps.configure_privilege_broker(self.config)
+        self.assertEqual(self.polkit_path.read_text(), rule)
+        self.assertFalse(self.auth_path.exists())
+        self.assertFalse(list(self.units.glob("*.service")))
+
     def test_explicit_integrated_approvals_keep_restrictions_without_a_second_login(self):
+        self.config.no_sudo = True
         self.steps.configure_privilege_broker(self.config)
         previous_rule = self.polkit_path.read_text()
         self.config = SetupConfig(host="vm.example", username="agent", system_type="agent_vm",
-                                  web_panel_port=443, enable_ssl=True, brokered_agent=True)
+                                  web_panel_port=443, enable_ssl=True, integrated_broker=True, no_sudo=True)
         self.gateway.reset_mock()
         self.steps.configure_privilege_broker(self.config)
         self.gateway.assert_not_called()
@@ -1221,6 +1314,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse((self.units / ".basaltwater-privilege-operation.json").exists())
 
     def test_sudo_grants_and_missing_password_fail_before_install(self):
+        self.config.no_sudo = True
         self.run.return_value.returncode = 0
         self.run.return_value.stderr = ""
         with self.assertRaisesRegex(ValueError, "sudoers"):

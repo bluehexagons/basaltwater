@@ -111,6 +111,8 @@ def _ssh(args: OptionList, config: SetupConfig) -> None:
 
 def _account_policy(args: OptionList, config: SetupConfig) -> None:
     args.switch("--nopasswd", config.nopasswd)
+    if config.no_sudo is not None:
+        args.add("--no-sudo" if config.no_sudo else "--sudo")
     if config.harden_user:
         args.add("--harden-user")
     elif config.harden_agent:
@@ -430,7 +432,7 @@ def _remote_approvals(args: OptionList, config: SetupConfig) -> None:
 
     if config.disable_privilege_broker:
         args.add("--no-privilege-broker")
-    elif config.brokered_agent:
+    elif config.integrated_broker:
         args.add("--privilege-broker")
     elif config.disable_approval_panel:
         args.add("--no-approval-panel")
@@ -628,7 +630,7 @@ def _setup_approvals(args: OptionList, config: SetupConfig) -> None:
 
     if config.disable_privilege_broker:
         args.add("--no-privilege-broker")
-    elif config.brokered_agent:
+    elif config.integrated_broker:
         args.add("--privilege-broker")
     elif config.disable_approval_panel:
         args.add("--no-approval-panel")

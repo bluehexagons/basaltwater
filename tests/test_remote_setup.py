@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import ssl
 import sys
@@ -597,6 +598,26 @@ class TestRemoteSetupArgsFile(unittest.TestCase):
         create_service.assert_called_once_with(config)
         schedule_update.assert_called_once_with()
 
+    def test_fresh_controller_cannot_silently_lift_target_restrictions(self):
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(remote_setup, "SETUP_CONFIG_FILE", os.path.join(directory, "setup.json")),
+              patch.object(remote_setup, "enable_detected_build_runtimes"),
+              patch.object(remote_setup, "detect_os", return_value="Debian"),
+              patch.object(remote_setup, "get_steps_for_system_type", side_effect=RuntimeError("plan built")),
+              redirect_stdout(io.StringIO())):
+            for saved, expected in (({"brokered_agent": True}, True), ({"privilege_broker_port": 9444}, True),
+                                    ({"no_sudo": True}, True), ({"no_sudo": None, "privilege_broker_port": 9444}, None),
+                                    ({"username": "other", "no_sudo": True}, None)):
+                with self.subTest(saved=saved):
+                    with open(remote_setup.SETUP_CONFIG_FILE, "w", encoding="utf-8") as file:
+                        json.dump({"system_type": "agent_vm", "username": "agent", **saved}, file)
+                    for override in (None, False):
+                        config = SetupConfig(host="localhost", username="agent", system_type="agent_vm",
+                                             machine_type="vm", no_sudo=override)
+                        with self.assertRaisesRegex(RuntimeError, "plan built"):
+                            remote_setup._run_configured_setup_locked(config, SimpleNamespace(dry_run=False))
+                        self.assertIs(config.no_sudo, expected if override is None else False)
+
     def test_pairing_auth_is_preflighted_before_any_setup_step(self):
         from common import t3code_steps
 
@@ -607,6 +628,7 @@ class TestRemoteSetupArgsFile(unittest.TestCase):
         package_step = MagicMock()
         self.assertIn("t3code", config.device_pairing_providers)
         with tempfile.TemporaryDirectory() as directory, \
+                patch.object(remote_setup, "SETUP_CONFIG_FILE", os.path.join(directory, "setup.json")), \
                 patch.object(t3code_steps, "DEVICE_PAIRING_AUTH_FILE", os.path.join(directory, "saved")), \
                 patch.object(t3code_steps, "DEVICE_PAIRING_PAYLOAD_FILE", os.path.join(directory, "uploaded")), \
                 patch.object(remote_setup, "detect_os", return_value="Debian"), \

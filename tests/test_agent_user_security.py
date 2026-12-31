@@ -68,11 +68,27 @@ class TestAgentUserSecurity(unittest.TestCase):
     def test_harden_agent_removes_and_later_restores_privileged_groups(self):
         self._check_group_removal_and_restore(self._config(harden_agent=True))
 
-    def test_integrated_broker_removes_sudo_and_privileged_groups_without_hardening(self):
+    def test_approval_panels_keep_password_required_sudo_by_default(self):
+        from common.common_steps import setup_user
+
+        for settings in ({"web_panel_port": 443, "enable_ssl": True, "integrated_broker": True},
+                         {"privilege_broker_port": 9444}):
+            config = SetupConfig(host="testhost", username="agent", system_type="agent_vm",
+                                 machine_type="vm", **settings)
+            with (self.subTest(settings=settings),
+                  patch("common.common_steps._ensure_vm_setup_user_sudoers") as sudoers,
+                  patch("common.common_steps.run", return_value=SimpleNamespace(
+                      returncode=0, stdout="agent remoteusers")) as run):
+                setup_user(config)
+                run.assert_any_call("usermod -aG sudo agent")
+                self.assertFalse(config.nopasswd)
+                sudoers.assert_called_once_with(config)
+
+    def test_no_sudo_removes_privileged_groups_without_hardening_or_panels(self):
         from common.common_steps import setup_user
 
         config = SetupConfig(host="testhost", username="agent", system_type="agent_vm",
-                             machine_type="vm", web_panel_port=443, enable_ssl=True, brokered_agent=True)
+                             machine_type="vm", no_sudo=True)
         self.assertFalse(config.harden_agent)
         with (patch("common.common_steps._ensure_vm_setup_user_sudoers") as sudoers,
               patch("common.common_steps.run", return_value=SimpleNamespace(

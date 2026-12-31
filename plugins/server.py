@@ -87,7 +87,8 @@ def build_github_runner_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]
         ("Creating remoteusers group", create_remoteusers_group),
         ("Setting up operator account", setup_user),
     ]
-    if config.privilege_broker_port is not None or config.disable_privilege_broker or config.disable_approval_panel:
+    if (config.no_sudo is not None or config.privilege_broker_port is not None
+            or config.disable_privilege_broker or config.disable_approval_panel):
         from common.agent_security_steps import configure_agent_user_security
 
         steps.append(("Configuring operator account security", configure_agent_user_security))

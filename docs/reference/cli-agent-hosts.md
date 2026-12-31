@@ -81,18 +81,15 @@ from hardened Codex and Claude Code sessions only. See
 [Agentic coding security](../agents/agent-security.md) for the exact
 boundaries and supply-chain guidance.
 
-`--approval-panel [PORT]` provides a standalone option for an agent that needs
-occasional, user-approved privileged work without a reusable sudo grant. It
-uses the managed host at HTTPS port 9444 unless a port is specified.
-It removes the coding account's privileged groups and rejects remaining
-sudoers grants, then installs an independent HTTPS approval service with its
-own password, without installing the main web panel or Nginx. The main web
-panel includes approvals by default using its existing login, with a request
-queue, exact command review, approve/deny decisions, and execution status.
+`--approval-panel [PORT]` installs a standalone HTTPS approval service with
+its own password on the managed host, using port 9444 by default. The main
+web panel includes approvals with its existing login. Both support a request
+queue, exact command review, approve/deny decisions and execution status.
 Use `--no-privilege-broker` to disable the engine. On agent VMs, explicit
-`--privilege-broker` requires the main panel, applies the same restricted
-account policy as standalone approvals and removes any standalone listener.
-The web panel alone preserves the selected account policy.
+`--privilege-broker` requires the main panel and replaces a standalone listener.
+Neither panel changes the account's sudo policy. Use
+[`--no-sudo`](../agents/privilege-approvals.md#change-direct-sudo-access)
+to remove direct sudo independently, or `--sudo` to restore it.
 The standalone flag replaces the former `--privilege-broker [PORT]` syntax;
 saved standalone configurations retain their listener.
 See [Privilege approvals](../agents/privilege-approvals.md)
@@ -176,7 +173,8 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 |------|-------------|
 | `--t3code-ready` | Add GitHub CLI and the T3 web service. Defaults to read-write Git on setup. Requires explicit provider selection. |
 | `--nopasswd` / `--no-nopasswd` | Retain or remove unrestricted passwordless sudo for the VM setup identity; capability opt-in |
-| `--privilege-broker` / `--no-privilege-broker` | On agent VMs use the web panel login for approvals and remove direct sudo, or disable approvals. See [Privilege approvals](../agents/privilege-approvals.md) |
+| `--no-sudo` / `--sudo` | [Remove direct sudo](../agents/privilege-approvals.md#change-direct-sudo-access), privileged groups and polkit access for the agent or runner VM account, or explicitly restore password-required sudo. |
+| `--privilege-broker` / `--no-privilege-broker` | Enable [web panel approvals](../agents/privilege-approvals.md) or disable the engine without changing sudo policy. On agent VMs, enabling replaces the standalone listener. Disabling keeps audit history. |
 | `--approval-panel [PORT]` / `--no-approval-panel` | Enable or remove a separately authenticated standalone HTTPS panel at the managed host (port 9444 by default); main-panel approvals remain available when only this listener is removed |
 | `--approval-panel-password [PASSWORD]` | Assign or rotate the standalone panel password; omitting the value prompts privately and the stored setup command excludes the password hash. Alias: `--privilege-broker-password`. A command-line value may appear in shell history and process arguments. |
 | `--harden-agent` / `--no-harden-agent` | Apply or remove administrator/root-equivalent supplementary-group restrictions and the stricter agent policy |

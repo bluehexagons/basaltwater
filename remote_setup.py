@@ -564,7 +564,7 @@ def config_from_remote_args(
     
     config = SetupConfig.from_args(args, system_type)
     config.machine_type = resolve_machine_type(config.machine_type)
-    if config.brokered_account:
+    if config.no_sudo is not None or config.privilege_broker_port is not None:
         # Recheck "auto" after target detection, before changing user groups.
         from lib.privilege_setup import validate_broker_settings
 
@@ -734,6 +734,20 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
         print("✓ Samba share update complete")
         return 0
     
+    if config.username != "root" and config.no_sudo is None and not args.dry_run:
+        # Saved shell commands may be replayed from a controller that has
+        # never seen the target. Check its last applied policy before setup_user.
+        from lib.machine_state import _validate_setup_config
+        from lib.privilege_setup import preserve_no_sudo, saved_no_sudo
+        from lib.state_read import read_state_object
+
+        previous = read_state_object(SETUP_CONFIG_FILE)
+        if previous is not None and _validate_setup_config(previous):
+            raise ValueError("Invalid saved setup. Restore the target account policy before running setup.")
+        if previous and previous["username"] == config.username and saved_no_sudo(previous):
+            preserve_no_sudo(config)
+            print("Preserving the saved --no-sudo policy. Use --sudo to restore password-required sudo.")
+
     print_setup_summary(config, f"Remote Setup ({config.system_type})")
     sys.stdout.flush()
 
@@ -753,7 +767,7 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
     
     with machine_type_context(config.machine_type):
         steps = get_steps_for_system_type(config)
-    if config.brokered_agent and not args.dry_run:
+    if (config.integrated_broker or (config.no_sudo and config.web_panel_port is not None)) and not args.dry_run:
         from common.web_panel_steps import preflight_web_panel_auth
 
         try:

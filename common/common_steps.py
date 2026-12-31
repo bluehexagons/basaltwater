@@ -423,7 +423,7 @@ def setup_user(config: SetupConfig) -> None:
         if group_probe.returncode == 0 and isinstance(getattr(group_probe, "stdout", None), str):
             current_groups = set(group_probe.stdout.split())
 
-    if config.harden_agent or config.brokered_account:
+    if config.harden_agent or config.no_sudo:
         if current_groups is None or "sudo" in current_groups:
             # gpasswd also fails when the user is already absent. Only tolerate a
             # failure after verifying that the requested restriction holds.

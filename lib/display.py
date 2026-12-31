@@ -412,9 +412,11 @@ def print_approval_summary(config: SetupConfig) -> None:
         print(f"Standalone approvals: {privilege_broker_origin(config)} (independent password)")
     if config.disable_privilege_broker:
         print("Privilege approvals: disable")
-    if config.brokered_account:
-        print(f"Brokered account: remove direct sudo and privileged groups for {config.username}")
+    if config.no_sudo:
+        print(f"Account policy: remove direct sudo, privileged groups and polkit access for {config.username}")
         print("  End existing sessions after setup to discard old group memberships.")
+    elif config.no_sudo is False:
+        print(f"Account policy: restore password-required sudo for {config.username}")
 
 
 def print_setup_summary(config: SetupConfig, description: Optional[str] = None) -> None:

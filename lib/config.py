@@ -414,6 +414,7 @@ class SetupConfig:
     machine_type: str = DEFAULT_MACHINE_TYPE
     password: MaybeStr = None
     nopasswd: bool = False
+    no_sudo: Optional[bool] = None  # None preserves a target's existing restriction.
     harden_agent: bool = False
     harden_user: bool = False
     ssh_key: MaybeStr = None
@@ -575,7 +576,7 @@ class SetupConfig:
     maintenance_agent_daily_escalations: Optional[int] = None
     maintenance_agent_timeout: Optional[int] = None
     privilege_broker_port: Optional[int] = None
-    brokered_agent: bool = False  # Explicit integrated-only restriction on agent VMs.
+    integrated_broker: bool = False  # Explicit web-panel selection on agent VMs.
     privilege_broker_host: MaybeStr = None
     privilege_broker_auth: MaybeStr = None
     disable_privilege_broker: bool = False
@@ -1229,11 +1230,6 @@ class SetupConfig:
                 "--codex, --claude, --opencode, or --antigravity"
             )
 
-    @property
-    def brokered_account(self) -> bool:
-        """Apply the restricted Linux account policy independently of the listener."""
-        return self.brokered_agent or self.privilege_broker_port is not None
-
     def has_agent_features(self) -> bool:
         """Return whether this setup declares an agent-oriented workload."""
 
@@ -1248,7 +1244,7 @@ class SetupConfig:
             or self.git_author_name is not None
             or self.git_author_email is not None
             # Runner host approvals belong to the operator, not an agent workload.
-            or (self.brokered_account and self.system_type != "server_github_runner")
+            or (self.privilege_broker_port is not None and self.system_type != "server_github_runner")
             or self.publishing_tools
         )
 
@@ -1495,6 +1491,9 @@ class SetupConfig:
         # would make a later deploy retry a sensitive address change without
         # the operator explicitly requesting another handoff.
         data.pop('activate_network', None)
+        # --sudo restores access for this run. Never give a later replay
+        # permission to lift a newer restriction on the target.
+        data["no_sudo"] = bool(self.no_sudo)
         data['samba_shares'] = _strip_passwords_from_samba_shares(self.samba_shares)
         data['smb_mounts'] = _strip_passwords_from_smb_mounts(self.smb_mounts)
         if self.tags:
@@ -1507,6 +1506,11 @@ class SetupConfig:
         validate_current_setup_fields(data)
         data = dict(data)
         data.pop("_partial_patch", None)
+        from lib.privilege_setup import saved_no_sudo
+
+        data["no_sudo"] = saved_no_sudo(data)
+        if data.pop("brokered_agent", False):
+            data["integrated_broker"] = True
         if system_type not in {"server_proxmox", "server_wsl", "agent_cachyos", "custom_steps", "server_github_runner"}:
             data.setdefault('install_jupyterlab', data.get('install_data_analysis_tools') is True)
         data.pop('share_credentials', None)
@@ -1945,6 +1949,7 @@ class SetupConfig:
             machine_type=machine_type,
             password=getattr(args, 'password', None),
             nopasswd=_optional_bool_arg(args, 'nopasswd') is True,
+            no_sudo=_optional_bool_arg(args, 'no_sudo'),
             harden_agent=_optional_bool_arg(args, 'harden_agent'),
             harden_user=_optional_bool_arg(args, 'harden_user'),
             ssh_key=getattr(args, 'ssh_key', None),
@@ -2078,7 +2083,7 @@ class SetupConfig:
             maintenance_agent_daily_escalations=_optional_int_arg(args, 'maintenance_agent_daily_escalations'),
             maintenance_agent_timeout=_optional_int_arg(args, 'maintenance_agent_timeout'),
             privilege_broker_port=broker_selection or None,
-            brokered_agent=broker_selection == 0 and system_type in AGENT_VM_PROFILES,
+            integrated_broker=broker_selection == 0 and system_type in AGENT_VM_PROFILES,
             disable_approval_panel=(True if getattr(args, 'disable_approval_panel', False)
                                     else False if broker_selection is not None else None),
             privilege_broker_host=_optional_str_arg(args, 'privilege_broker_host'),

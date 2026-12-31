@@ -381,7 +381,7 @@ class IntegratedApprovalTests(ApprovalTests):
         # Run the entire decision suite without creating standalone credentials
         # or starting a second listener.
         cls.panel = SetupConfig(host="vm.example", username="operator", system_type="agent_vm",
-                                web_panel_port=443, enable_ssl=True, brokered_agent=True)
+                                web_panel_port=443, enable_ssl=True, integrated_broker=True)
         cls.review_origin = approval_origin(cls.panel)
 
     def start_listener(self):

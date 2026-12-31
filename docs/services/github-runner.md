@@ -131,14 +131,14 @@ basaltw patch ci.example.net operator --privilege-broker
 This preserves saved runner settings and the operator's account posture; the
 build account remains separate. Use `--no-privilege-broker` to disable approvals.
 For a lighter VM without the main panel, select `--approval-panel` and
-`--approval-panel-password` instead. That standalone mode has its own login and
-removes the operator's sudo/group privileges; finish old operator sessions
-afterward. Keep root SSH for recovery. See [privilege approvals](../agents/privilege-approvals.md)
-for access restrictions and trust boundaries. Drain jobs before maintenance.
+`--approval-panel-password` instead. That standalone mode has its own login.
+Remove that listener with `--no-approval-panel` to retain main-panel approvals.
 
-Remove the standalone panel with `--no-approval-panel` to retain main-panel
-approvals. Setup restores operator groups previously removed by brokered mode;
-start a new operator session to pick up those memberships.
+To restrict the operator independently of approvals, use
+[`--no-sudo`](../agents/privilege-approvals.md#change-direct-sudo-access).
+Existing restricted operators keep their restrictions until you explicitly
+restore password-required sudo with `--sudo`. End old operator sessions
+afterward and keep root SSH for recovery. Drain jobs before maintenance.
 
 ## Check and use it
 

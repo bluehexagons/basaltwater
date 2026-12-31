@@ -21,7 +21,7 @@ in the web panel under **Secrets**, with the panel login you already use.
   as `docker` block grants. The broker also refuses grants when it cannot
   [verify the sudo policy](privilege-broker-policy.md#stored-secrets).
 - To remove direct sudo on an agent VM, use
-  [`--web-panel --ssl --privilege-broker`](privilege-approvals.md#use-only-the-web-panel-on-an-agent-vm).
+  [`--no-sudo`](privilege-approvals.md#change-direct-sudo-access).
   Choose this when the agent shares your terminal or you cannot keep
   administrative access separate.
 

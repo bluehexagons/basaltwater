@@ -122,6 +122,7 @@ basaltw setup agent_vm 192.168.1.50 agent --codex \
   --git-access read \
   --repo https://github.com/example/project.git \
   --access-source 192.168.1.0/24 \
+  --no-sudo \
   --approval-panel \
   --approval-panel-password
 ```
@@ -162,6 +163,7 @@ basaltw setup agent_code_vm 192.168.1.60 agent \
   --lan-access \
   --web-panel 9443 --ssl \
   --web-panel-password "$PANEL_PASSWORD" \
+  --no-sudo \
   --approval-panel \
   --approval-panel-password
 ```
@@ -179,8 +181,8 @@ origin using its own password and service identity. Keep both
 passwords out of agent-controlled browsers. To keep the same restricted
 account and use only the main panel login, replace the two standalone
 options with [`--privilege-broker`](privilege-approvals.md#use-only-the-web-panel-on-an-agent-vm).
-Omitting all three options keeps integrated approvals and the account's
-normal sudo policy.
+On a new VM, omit `--no-sudo` to keep password-required sudo with either
+panel. On an existing restricted VM, [restore sudo explicitly](privilege-approvals.md#change-direct-sudo-access).
 
 This is a fully capable development machine, not an unrestricted root machine.
 Codex/OpenCode can use the normal standard capabilities, T3 Code and browser
@@ -214,7 +216,7 @@ basaltw setup agent_code_vm 192.168.1.70 maintainer \
   --nopasswd
 ```
 
-Do not combine `--nopasswd` with `--approval-panel`, `--harden-agent`, or
+Do not combine `--nopasswd` with `--no-sudo`, `--approval-panel`, `--harden-agent`, or
 `--harden-user`. Keep it off machines that hold personal credentials, trusted
 network access, or data you cannot readily replace. A VM snapshot before work
 and a short-lived project-specific credential set make this mode more practical
@@ -294,8 +296,8 @@ basaltw patch 192.168.1.60 agent \
 
 Changing from `--nopasswd` or a hardened posture requires explicitly removing
 that posture as described in [Privilege approvals](privilege-approvals.md).
-Terminate old coding-user sessions after enabling the broker so they cannot
-retain removed group memberships.
+Adding a panel keeps the existing account policy. To restrict the account,
+include `--no-sudo` and end old sessions to discard previous group memberships.
 
 ## Related guides
 

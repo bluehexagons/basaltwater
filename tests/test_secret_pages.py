@@ -352,7 +352,7 @@ class SecretPageTests(PageCase):
         self.save(value="same")
         self.store.damaged.append("x.json")
         page = re.sub(r"<[^>]+>", "", self.get("/secrets"))
-        for expected in (self.root_path, "Password-required sudo is allowed", "--web-panel --privilege-broker",
+        for expected in (self.root_path, "Password-required sudo is allowed", "--no-sudo",
                          "agent/example/token holds the same value as your secret example/token", "1 stored file"):
             self.assertIn(expected, page)
 
