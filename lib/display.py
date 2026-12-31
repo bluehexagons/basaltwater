@@ -140,6 +140,8 @@ def print_service_access_summary(
                     "sign in with the setup username",
                 )
             )
+            if not config.disable_privilege_broker:
+                lines.append(("Privilege approvals", panel_url + "approvals", "use the web panel login"))
             if tailscale_url := access_details.get("web-panel-tailscale"):
                 lines.append(("Web panel over Tailscale", tailscale_url, "works on any network, on your enrolled devices" +
                               ("; no certificate to install" if public else "")))
@@ -401,6 +403,20 @@ def print_web_interface_summary(config: SetupConfig) -> None:
         print("  Use direct HTTP only over localhost or in a controlled test environment. Prefer the HTTPS gateway.")
 
 
+def print_approval_summary(config: SetupConfig) -> None:
+    from lib.privilege_setup import integrated_approvals, privilege_broker_origin
+
+    if integrated_approvals(config):
+        print(f"Privilege approvals: /approvals using the web panel login ({config.username})")
+    if config.privilege_broker_port is not None:
+        print(f"Standalone approvals: {privilege_broker_origin(config)} (independent password)")
+    if config.disable_privilege_broker:
+        print("Privilege approvals: disable")
+    if config.brokered_account:
+        print(f"Brokered account: remove direct sudo and privileged groups for {config.username}")
+        print("  End existing sessions after setup to discard old group memberships.")
+
+
 def print_setup_summary(config: SetupConfig, description: Optional[str] = None) -> None:
     """Print a summary of the setup configuration."""
     if description:
@@ -610,12 +626,7 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
             print("Web panel auth: supplied for this setup")
     elif config.disable_web_panel:
         print("Web panel: remove")
-    if config.privilege_broker_port is not None:
-        from lib.privilege_setup import privilege_broker_origin
-
-        print(f"Privilege approvals: {privilege_broker_origin(config)} (independent password; brokered account)")
-    elif config.disable_privilege_broker:
-        print("Privilege approvals: disable")
+    print_approval_summary(config)
 
     if config.deploy_specs:
         print(f"Deployments: {len(config.deploy_specs)} repository(ies)")

@@ -182,8 +182,11 @@ service restarts and commands. Review status, expiry and safe execution results,
 cancel unclaimed requests, or open the exact action to approve or deny it using
 the panel login. **Review all requests** opens the full queue.
 Use `--no-privilege-broker` to disable the engine and `--privilege-broker` to
-re-enable it. Patches preserve an explicit opt-out. Existing installations gain
-the default on setup or refresh. This preserves the setup account's sudo policy.
+re-enable it. Patches preserve an explicit opt-out. The default web panel
+preserves the setup account's sudo policy. On agent VMs, explicitly selecting
+[`--privilege-broker`](../agents/privilege-approvals.md#use-only-the-web-panel-on-an-agent-vm)
+removes direct sudo access and replaces a standalone listener with the web
+panel login.
 
 For a minimal VM, `--approval-panel [PORT] --approval-panel-password` installs
 an independent HTTPS panel without the dashboard or Nginx. Its password remains

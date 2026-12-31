@@ -890,6 +890,11 @@ def merge_setup_configs(
         elif value is not None:
             merged_dict[key] = value
 
+    if new_config.brokered_agent:
+        # An explicit integrated selection replaces the standalone listener.
+        merged_dict["privilege_broker_port"] = None
+        merged_dict["privilege_broker_auth"] = None
+
     if not {"ssh_access_sources", "clear_ssh_access_sources"}.intersection(preserve_keys):
         if new_config.clear_ssh_access_sources:
             merged_dict["ssh_access_sources"] = None

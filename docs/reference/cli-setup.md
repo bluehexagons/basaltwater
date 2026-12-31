@@ -38,7 +38,7 @@ step. See [CachyOS package behavior](../workstations/cachyos-profile-reference.m
 | `-k, --key PATH` | SSH private key |
 | `-p, --password PASS` | Target Unix account password, also used for RDP when enabled. A command-line value may appear in shell history and process arguments. |
 | `--nopasswd` / `--no-nopasswd` | Retain or remove the VM setup user's unrestricted passwordless sudo capability rule; disabled by default |
-| `--privilege-broker` / `--no-privilege-broker` | Re-enable or disable the approval engine included by default with the web panel; disabling removes approval listeners and retains audit history |
+| `--privilege-broker` / `--no-privilege-broker` | Enable web panel approvals or disable the engine. On agent VMs, explicitly enabling it [removes direct sudo and replaces any standalone listener](../agents/privilege-approvals.md#use-only-the-web-panel-on-an-agent-vm). Disabling keeps audit history. |
 | `--approval-panel [PORT]` / `--no-approval-panel` | Install or remove the standalone HTTPS approval panel (default port 9444), independently of main-panel approvals; requires a non-root operator on an agent or GitHub runner VM and conflicts with `--nopasswd` and hardened modes |
 | `--approval-panel-password [PASSWORD]` | Set the standalone panel's independent password; omit `PASSWORD` to prompt securely, and omit the flag on a patch to retain the existing password. Legacy alias: `--privilege-broker-password`. A command-line value may appear in shell history and process arguments. |
 | `--harden-agent` / `--no-harden-agent` | Apply or remove administrator/root-equivalent group restrictions and the hardened coding-agent policy; mutually exclusive with `--nopasswd` when enabled |

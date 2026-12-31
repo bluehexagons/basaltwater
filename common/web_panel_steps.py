@@ -29,7 +29,7 @@ from common.web_panel_events import (
     load_ingest_token,
     notification_acknowledgments_path,
 )
-from lib.atomic_io import write_json_atomic, write_text_atomic
+from lib.atomic_io import read_regular_file, write_json_atomic, write_text_atomic
 from lib.auth_failure_bans import (
     configure_nginx_auth_failure_ban,
     remove_nginx_auth_failure_ban,
@@ -597,17 +597,15 @@ server {{
 """, public_name)
 
 
-def _validate_htpasswd_file(
+def _read_htpasswd_file(
     path: str,
     expected_username: str | None = None,
-) -> None:
+) -> bytes:
     if os.path.islink(path) or not os.path.isfile(path):
         raise RuntimeError(f"Web panel auth must be a regular file: {path}")
-    if not 0 < os.path.getsize(path) <= 64 * 1024:
-        raise RuntimeError("Web panel auth file is empty or too large")
+    payload = read_regular_file(path, max_bytes=64 * 1024, label="Web panel auth")
     try:
-        with open(path, encoding="utf-8") as file_obj:
-            records = [line.rstrip("\n") for line in file_obj if line.rstrip("\n")]
+        records = [line for line in payload.decode("utf-8").replace("\r\n", "\n").split("\n") if line]
     except UnicodeDecodeError as exc:
         raise RuntimeError("Web panel auth file must be UTF-8 text") from exc
     if not records:
@@ -628,6 +626,7 @@ def _validate_htpasswd_file(
             "Web panel auth must contain exactly the setup username; "
             "supply --web-panel-password to replace it"
         )
+    return payload
 
 
 def _replace_auth_file(payload: bytes) -> None:
@@ -642,35 +641,30 @@ def _replace_auth_file(payload: bytes) -> None:
             os.unlink(temporary)
 
 
-def _install_auth_file(expected_username: str) -> tuple[bool, bytes | None]:
+def preflight_web_panel_auth(expected_username: str) -> tuple[bytes | None, bytes | None]:
+    """Validate the login that will protect the panel before changing the requester."""
     validate_filesystem_path(WEB_PANEL_CONFIG_DIR, must_exist=False)
     if os.path.lexists(WEB_PANEL_CONFIG_DIR) and (
         os.path.islink(WEB_PANEL_CONFIG_DIR)
         or not os.path.isdir(WEB_PANEL_CONFIG_DIR)
     ):
         raise RuntimeError(f"Refusing unsafe web panel config path: {WEB_PANEL_CONFIG_DIR}")
-    os.makedirs(WEB_PANEL_CONFIG_DIR, mode=0o750, exist_ok=True)
-    existing = None
-    if os.path.lexists(WEB_PANEL_AUTH_FILE):
-        _validate_htpasswd_file(WEB_PANEL_AUTH_FILE)
-        with open(WEB_PANEL_AUTH_FILE, "rb") as file_obj:
-            existing = file_obj.read()
+    staged = existing = None
     if os.path.lexists(WEB_PANEL_PAYLOAD_FILE):
-        _validate_htpasswd_file(WEB_PANEL_PAYLOAD_FILE, expected_username)
-        with open(WEB_PANEL_PAYLOAD_FILE, "rb") as file_obj:
-            desired = file_obj.read()
-        if existing != desired:
-            _replace_auth_file(desired)
-            changed = True
-        else:
-            changed = False
-    elif existing is None:
-        raise RuntimeError(
-            "The web panel needs --web-panel-password on first setup"
-        )
-    else:
-        _validate_htpasswd_file(WEB_PANEL_AUTH_FILE, expected_username)
-        changed = False
+        staged = _read_htpasswd_file(WEB_PANEL_PAYLOAD_FILE, expected_username)
+    if os.path.lexists(WEB_PANEL_AUTH_FILE):
+        existing = _read_htpasswd_file(WEB_PANEL_AUTH_FILE, None if staged else expected_username)
+    elif staged is None:
+        raise RuntimeError("The web panel needs --web-panel-password on first setup")
+    return existing, staged
+
+
+def _install_auth_file(expected_username: str) -> tuple[bool, bytes | None]:
+    existing, desired = preflight_web_panel_auth(expected_username)
+    os.makedirs(WEB_PANEL_CONFIG_DIR, mode=0o750, exist_ok=True)
+    changed = desired is not None and existing != desired
+    if desired is not None and changed:
+        _replace_auth_file(desired)
     web_account = pwd.getpwnam("www-data")
     os.chown(WEB_PANEL_CONFIG_DIR, 0, web_account.pw_gid)
     os.chmod(WEB_PANEL_CONFIG_DIR, 0o750)

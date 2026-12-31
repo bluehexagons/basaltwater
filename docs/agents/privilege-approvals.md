@@ -14,18 +14,48 @@ focused reviews create no request until approval and expire after five minutes.
 The standalone panel offers the same catalog through **Host actions**, with
 availability reasons for actions blocked by policy or outstanding maintenance.
 
-Use `--no-privilege-broker` to disable approvals, or `--privilege-broker` to
-re-enable them on a panel installation. An omitted option preserves an explicit
-opt-out on patches. Existing panels gain approvals on their next setup or refresh;
-no additional password or public port is needed. Integrated approvals follow the
-panel's HTTP/HTTPS configuration. Use `--ssl`: it protects the login and lets the
-approval pages [refuse requests from other pages](privilege-broker-policy.md#trust-boundaries).
+Use `--no-privilege-broker` to disable approvals. An omitted option preserves
+the saved choice on patches. Integrated approvals follow the panel's HTTP/HTTPS
+configuration. Use `--ssl` to protect the login and let the approval pages
+[refuse requests from other pages](privilege-broker-policy.md#trust-boundaries).
+
+## Use only the web panel on an agent VM
+
+`--web-panel` alone includes approvals and leaves the account's selected sudo
+policy in place. **Explicitly adding `--privilege-broker` removes direct sudo
+access on agent VMs.** The account loses the same privileged groups and polkit
+authority as with `--approval-panel`. Setup checks for remaining sudoers grants.
+Ordinary command reviews work with either account policy. Protected secret
+grants also require that the account has no independent route to root, even
+when sudo normally requires a password.
+
+```bash
+basaltw setup agent_vm 192.0.2.21 agent --codex \
+  --web-panel --ssl --web-panel-password --privilege-broker
+
+# Switch a saved agent VM with an existing web panel to integrated approvals.
+basaltw patch 192.0.2.21 --privilege-broker --dry-run
+basaltw patch 192.0.2.21 --privilege-broker
+```
+
+On first setup, enter the web panel password at the prompt. Open
+`/approvals` on the panel using that same login. No second password or port
+is needed. A patch without a username uses the saved account. Switching an
+agent VM with a standalone listener to `--privilege-broker` removes that
+listener and its separate credentials. Leave out both standalone password
+flags, since supplying either one selects a standalone listener.
+
+Keep a working root SSH recovery path. End old sessions after changing the
+account so they drop their previous group memberships. Both restricted
+modes require a non-root operator and conflict with `--nopasswd`,
+`--harden-agent` and `--harden-user`. To restore the ordinary agent account
+while keeping approvals, rerun the full setup command with `--web-panel`
+and omit `--privilege-broker`. Patching with `--no-privilege-broker` also
+restores the ordinary account policy and disables approvals.
 
 For a lighter agent VM without the web panel, install the standalone HTTPS panel
 below. It has its own password and service identity and requires neither Nginx
-nor dashboard/agent-browser components. This mode removes reusable sudo access
-from the coding account. Installing integrated approvals alone preserves the
-account's existing sudo posture.
+nor dashboard/agent-browser components.
 
 The agent can request an exact command and argument vector for one-time root
 execution. The approval page shows every argument; shell strings, environment

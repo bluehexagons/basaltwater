@@ -532,7 +532,7 @@ def _populate_patch_parser(patch_parser: argparse.ArgumentParser) -> None:
         "username",
         nargs="?",
         default=None,
-        help="Username (defaults to current user)"
+        help="Username (defaults to the saved setup account)"
     )
     _lazy("add_setup_arguments")(patch_parser, allow_steps=True, include_host=False)
     patch_parser.add_argument(
@@ -1405,6 +1405,9 @@ def _execute_patch_config(config: SetupConfig, *, retry_build_setup: bool = Fals
 
     try:
         runtime_config = prepare_validated_runtime_config(config)
+        from lib.display import print_approval_summary
+
+        print_approval_summary(config)
         if config.dry_run:
             from lib.setup_preview import print_setup_changes
 
@@ -1537,7 +1540,7 @@ def _patch_preserve_keys(args: argparse.Namespace) -> set[str]:
         # rejects the conflict instead of treating omission as its removal.
         preserve_keys.add("include_desktop")
     if getattr(args, "privilege_broker", None) is None and not getattr(args, "disable_privilege_broker", False):
-        preserve_keys.update({"privilege_broker_port", "disable_privilege_broker"})
+        preserve_keys.update({"privilege_broker_port", "disable_privilege_broker", "brokered_agent"})
     if getattr(args, "hosted_node", None) is None:
         preserve_keys.update(
             {
@@ -2850,7 +2853,7 @@ def run_patch_command(args: argparse.Namespace) -> int:
     """Execute the patch command."""
     _ensure_imports(
         "LIFECYCLE_FIELD_FLAGS", "ResourceBusyError", "ResourceLockSafetyError",
-        "SetupConfig", "WEB_PANEL_DEFAULT_PORT_SENTINEL", "get_current_username",
+        "SetupConfig", "WEB_PANEL_DEFAULT_PORT_SENTINEL",
         "load_setup_command", "merge_setup_configs",
         "prompt_for_web_panel_password", "resolve_approval_panel_args",
         "resolve_cli_selection", "validate_final_selection",
@@ -2873,16 +2876,18 @@ def run_patch_command(args: argparse.Namespace) -> int:
         print(f"Error: Invalid IP address or hostname: {args.host}")
         return 1
     
-    username = args.username if args.username else get_current_username()
-    
-    if not validate_username(username):
-        print(f"Error: Invalid username: {username}")
-        return 1
-    
     cached_config = load_setup_command(args.host)
     if not cached_config:
         print(f"Error: No cached setup found for {args.host}")
         print(f"Please run the initial setup first using 'basaltw setup <system_type> {args.host}'")
+        return 1
+
+    # Approval policy and panel authentication must use the same saved
+    # identity even when the controller operator has another login.
+    if args.username is None:
+        args.username = cached_config.username
+    if not validate_username(args.username):
+        print(f"Error: Invalid username: {args.username}")
         return 1
 
     # A saved desktop stays unless this patch changes what selects it.

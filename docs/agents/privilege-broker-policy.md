@@ -78,9 +78,10 @@ Never allowlist the broker or approval service themselves.
 
 ## Trust boundaries
 
-In standalone approval-panel mode, the coding account has no sudoers grants,
-privileged supplementary groups, or polkit authorization. Integrated main-panel
-approvals preserve the setup account's existing sudo policy. Root-profile
+On an agent VM, both `--web-panel --privilege-broker` and `--approval-panel`
+require a coding account with no sudoers grants, privileged supplementary
+groups, or polkit authorization. The main panel's default approvals without
+either flag preserve the setup account's selected sudo policy. Root-profile
 panels use their dedicated non-root service UID as requester.
 The root broker accepts requests only from the configured requester's
 kernel-authenticated Unix-socket identity. The locked `basaltwater-approval` service

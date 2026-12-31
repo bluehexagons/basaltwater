@@ -1168,7 +1168,7 @@ def _add_panel_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -
                               type=_approval_panel_port, metavar="PORT",
                               help="Install the standalone HTTPS approval panel with its own password (default port: 9444); the main web panel includes approvals by default")
     broker_group.add_argument("--privilege-broker", dest="privilege_broker", action="store_const", const=0,
-                              help="Re-enable the main web panel's default approval service")
+                              help="Enable web panel approvals. On agent VMs, remove direct sudo and privileged groups and use only the web panel login")
     broker_group.add_argument("--no-privilege-broker", dest="disable_privilege_broker", action="store_true",
                               help="Disable privileged requests and remove the approval listener; retain audit history")
     broker_group.add_argument("--no-approval-panel", dest="disable_approval_panel", action="store_true",

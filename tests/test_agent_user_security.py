@@ -66,6 +66,24 @@ class TestAgentUserSecurity(unittest.TestCase):
                     configure_agent_user_security(self._config())
 
     def test_harden_agent_removes_and_later_restores_privileged_groups(self):
+        self._check_group_removal_and_restore(self._config(harden_agent=True))
+
+    def test_integrated_broker_removes_sudo_and_privileged_groups_without_hardening(self):
+        from common.common_steps import setup_user
+
+        config = SetupConfig(host="testhost", username="agent", system_type="agent_vm",
+                             machine_type="vm", web_panel_port=443, enable_ssl=True, brokered_agent=True)
+        self.assertFalse(config.harden_agent)
+        with (patch("common.common_steps._ensure_vm_setup_user_sudoers") as sudoers,
+              patch("common.common_steps.run", return_value=SimpleNamespace(
+                  returncode=0, stdout="agent sudo remoteusers")) as run):
+            setup_user(config)
+            run.assert_any_call("gpasswd -d agent sudo", check=False)
+            self.assertFalse(any("usermod -aG sudo" in str(item) for item in run.call_args_list))
+            sudoers.assert_called_once_with(config)
+        self._check_group_removal_and_restore(config)
+
+    def _check_group_removal_and_restore(self, config):
         with tempfile.TemporaryDirectory() as temporary:
             home = os.path.join(temporary, "home")
             state_dir = os.path.join(temporary, "state")
@@ -98,7 +116,7 @@ class TestAgentUserSecurity(unittest.TestCase):
             ), patch(
                 "common.agent_security_steps.run"
             ) as mock_run:
-                configure_agent_user_security(self._config(harden_agent=True))
+                configure_agent_user_security(config)
 
                 state_path = os.path.join(state_dir, f"{account.pw_uid}.json")
                 with open(state_path, "r", encoding="utf-8") as file_obj:

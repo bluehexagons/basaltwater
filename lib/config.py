@@ -575,6 +575,7 @@ class SetupConfig:
     maintenance_agent_daily_escalations: Optional[int] = None
     maintenance_agent_timeout: Optional[int] = None
     privilege_broker_port: Optional[int] = None
+    brokered_agent: bool = False  # Explicit integrated-only restriction on agent VMs.
     privilege_broker_host: MaybeStr = None
     privilege_broker_auth: MaybeStr = None
     disable_privilege_broker: bool = False
@@ -726,8 +727,9 @@ class SetupConfig:
     # Construction-only: never persist or inherit a saved-root policy exception
     # when merge_setup_configs constructs the effective patch configuration.
     _loading_saved_config: InitVar[bool] = field(default=False, kw_only=True)
+    _partial_patch: InitVar[bool] = field(default=False, kw_only=True)
 
-    def __post_init__(self, _loading_saved_config: bool = False) -> None:
+    def __post_init__(self, _loading_saved_config: bool = False, _partial_patch: bool = False) -> None:
         from lib.headscale.config import validate_headscale_settings
 
         validate_headscale_settings(self)
@@ -1166,7 +1168,7 @@ class SetupConfig:
         setup_policy(self)
         from lib.privilege_setup import validate_broker_settings
 
-        validate_broker_settings(self)
+        validate_broker_settings(self, partial_patch=_partial_patch)
         self.web_ports = list(dict.fromkeys(self.web_ports or [])) or None
         from lib.setup_rules.github_runner import validate_github_runner_settings
 
@@ -1227,6 +1229,11 @@ class SetupConfig:
                 "--codex, --claude, --opencode, or --antigravity"
             )
 
+    @property
+    def brokered_account(self) -> bool:
+        """Apply the restricted Linux account policy independently of the listener."""
+        return self.brokered_agent or self.privilege_broker_port is not None
+
     def has_agent_features(self) -> bool:
         """Return whether this setup declares an agent-oriented workload."""
 
@@ -1241,7 +1248,7 @@ class SetupConfig:
             or self.git_author_name is not None
             or self.git_author_email is not None
             # Runner host approvals belong to the operator, not an agent workload.
-            or (self.privilege_broker_port is not None and self.system_type != "server_github_runner")
+            or (self.brokered_account and self.system_type != "server_github_runner")
             or self.publishing_tools
         )
 
@@ -1499,6 +1506,7 @@ class SetupConfig:
         """Decode saved settings, deferring only the reserved Syncthing tree policy."""
         validate_current_setup_fields(data)
         data = dict(data)
+        data.pop("_partial_patch", None)
         if system_type not in {"server_proxmox", "server_wsl", "agent_cachyos", "custom_steps", "server_github_runner"}:
             data.setdefault('install_jupyterlab', data.get('install_data_analysis_tools') is True)
         data.pop('share_credentials', None)
@@ -1600,6 +1608,7 @@ class SetupConfig:
         from lib.headscale.config import headscale_from_args
         from lib.system_utils import get_current_username, get_local_timezone
         from lib.privilege_auth import auth_from_args
+        from lib.privilege_setup import AGENT_VM_PROFILES
 
         system_type_definition = get_system_type_definition(system_type)
         tags = None
@@ -1925,8 +1934,10 @@ class SetupConfig:
         raw_pairing_providers = getattr(args, 'device_pairing_providers', None)
         device_pairing_providers = raw_pairing_providers if isinstance(raw_pairing_providers, list) else None
         
+        broker_selection = _optional_int_arg(args, 'privilege_broker')
         return cls(
             host=args.host,
+            _partial_patch=getattr(args, "command", None) == "patch",
             **headscale_from_args(args),
             target_host=_optional_str_arg(args, 'target_host'),
             username=username,
@@ -2066,9 +2077,10 @@ class SetupConfig:
             maintenance_agent_daily_calls=_optional_int_arg(args, 'maintenance_agent_daily_calls'),
             maintenance_agent_daily_escalations=_optional_int_arg(args, 'maintenance_agent_daily_escalations'),
             maintenance_agent_timeout=_optional_int_arg(args, 'maintenance_agent_timeout'),
-            privilege_broker_port=_optional_int_arg(args, 'privilege_broker') or None,
+            privilege_broker_port=broker_selection or None,
+            brokered_agent=broker_selection == 0 and system_type in AGENT_VM_PROFILES,
             disable_approval_panel=(True if getattr(args, 'disable_approval_panel', False)
-                                    else False if _optional_int_arg(args, 'privilege_broker') is not None else None),
+                                    else False if broker_selection is not None else None),
             privilege_broker_host=_optional_str_arg(args, 'privilege_broker_host'),
             privilege_broker_auth=auth_from_args(args, username),
             disable_privilege_broker=_optional_bool_arg(args, 'disable_privilege_broker') is True,

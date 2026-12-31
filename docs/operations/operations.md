@@ -165,7 +165,9 @@ reported command before retrying. These read-only probes also run in dry-run
 mode; optional diagnostics must explicitly catch `ProbeError` if they can
 continue without the answer.
 
-`patch` merges targeted options into the saved configuration and executes the
+`patch` defaults to the saved setup username, keeping panel login and
+approval policy tied to the target account across different controllers.
+It merges targeted options into the saved configuration and executes the
 remote setup flow:
 
 ```bash

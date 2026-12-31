@@ -15,8 +15,9 @@ in the web panel under **Secrets**, with the panel login you already use.
 - Keep the agent account out of `sudo`, `docker` and similar groups. The broker
   refuses to grant access otherwise, because approval would protect nothing.
   Setup adds the account to `sudo` by default. Use
-  [`--approval-panel` or `--harden-agent`](agent-security.md) to remove it and
-  keep it removed.
+  [`--privilege-broker` with the web panel](privilege-approvals.md#use-only-the-web-panel-on-an-agent-vm)
+  on agent VMs to remove it and keep it removed. Standalone approvals and
+  [agent hardening](agent-security.md) also remove direct sudo.
 
 ## Choose a level
 

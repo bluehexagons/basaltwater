@@ -564,6 +564,11 @@ def config_from_remote_args(
     
     config = SetupConfig.from_args(args, system_type)
     config.machine_type = resolve_machine_type(config.machine_type)
+    if config.brokered_account:
+        # Recheck "auto" after target detection, before changing user groups.
+        from lib.privilege_setup import validate_broker_settings
+
+        validate_broker_settings(config)
     validate_kiosk_settings(config)
     validate_blender_profile(config)
     validate_agent_repositories(config.agent_repos)
@@ -748,6 +753,14 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
     
     with machine_type_context(config.machine_type):
         steps = get_steps_for_system_type(config)
+    if config.brokered_agent and not args.dry_run:
+        from common.web_panel_steps import preflight_web_panel_auth
+
+        try:
+            preflight_web_panel_auth(config.username)
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"Error: {exc}")
+            return 1
     if config.device_pairing_providers:
         from common.t3code_steps import (
             DEVICE_PAIRING_AUTH_FILE,

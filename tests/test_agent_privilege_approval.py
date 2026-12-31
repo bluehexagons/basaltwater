@@ -22,12 +22,14 @@ from common.web_panel_steps import build_web_panel_manifest
 from lib.config import SetupConfig
 from lib.privilege_auth import authenticate, password_record
 from lib.privilege_execution import ExecutionResult
+from lib.privilege_setup import approval_origin
 from tests.test_agent_privilege_broker import policy
 
 
 class ApprovalTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.review_origin = "https://vm.example:9444"
         cls.password = "test-only approval password"
         cls.auth = password_record("operator", cls.password)
 
@@ -35,20 +37,24 @@ class ApprovalTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.runner = Mock(return_value=ExecutionResult("succeeded", exit_code=0))
-        self.broker = Broker(self.directory.name + "/state.db", lambda: policy(), self.runner)
+        self.broker = Broker(self.directory.name + "/state.db", lambda: {**policy(), "origin": self.review_origin}, self.runner)
         self.addCleanup(self.broker.db.close)
         status = patch("common.service_tools.privilege_broker.job_status", return_value={"blocked": {}, "unit_state": "inactive"})
         self.job_status = status.start()
         self.addCleanup(status.stop)
         self.request = self.broker.request(1000, "service.restart", {"unit": "demo.service"}, '<script>alert("x")</script>')
-        self.origin = "https://vm.example:9444"
-        self.server = ApprovalServer(("127.0.0.1", 0), copy.deepcopy(self.auth), self.origin,
-                                     lambda message: self.broker.dispatch(message, 999, approval=True))
+        self.server = self.start_listener()
         self.thread = threading.Thread(target=self.server.serve_forever,
                                        kwargs={"poll_interval": 0.01}, daemon=True)
         self.thread.start()
         self.addCleanup(self.close_server)
         self.path = "/requests/" + self.request["id"]
+        self.assertEqual(self.request["review_url"], self.review_origin + self.path)
+
+    def start_listener(self):
+        self.origin = self.review_origin
+        return ApprovalServer(("127.0.0.1", 0), copy.deepcopy(self.auth), self.origin,
+                              lambda message: self.broker.dispatch(message, 999, approval=True))
 
     def close_server(self):
         self.server.shutdown()
@@ -370,17 +376,20 @@ NAVIGATION = {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
 class IntegratedApprovalTests(ApprovalTests):
     """Exercise the same approval invariants through the authenticated Unix proxy."""
 
-    def setUp(self):
-        super().setUp()
-        self.close_server()
+    @classmethod
+    def setUpClass(cls):
+        # Run the entire decision suite without creating standalone credentials
+        # or starting a second listener.
+        cls.panel = SetupConfig(host="vm.example", username="operator", system_type="agent_vm",
+                                web_panel_port=443, enable_ssl=True, brokered_agent=True)
+        cls.review_origin = approval_origin(cls.panel)
+
+    def start_listener(self):
         self.origin = "https://vm.example"
         with patch("common.service_tools.privilege_approval.os.chown"):
-            self.server = PanelApprovalServer(self.directory.name + "/review.sock",
-                ["https://vm.example:443", "https://alias.example:443"], "operator", os.getuid(), os.getgid(),
+            return PanelApprovalServer(self.directory.name + "/review.sock",
+                [self.review_origin, "https://alias.example:443"], self.panel.username, os.getuid(), os.getgid(),
                 lambda message: self.broker.dispatch(message, 999, approval=True))
-        self.thread = threading.Thread(target=self.server.serve_forever,
-                                       kwargs={"poll_interval": 0.01}, daemon=True)
-        self.thread.start()
 
     def call(self, method="GET", path=None, body=None, headers=None, *, login=True):
         combined = {"Host": "vm.example", **NAVIGATION}

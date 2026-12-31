@@ -11,7 +11,7 @@ and its network access as part of the security design.
 | --- | --- | --- | --- | --- |
 | Default | Member of `sudo`; password required | Auto-reviewed requests, workspace write access, no default shell network access | Claude Code's own permission modes | Interactive development and learning |
 | `--nopasswd` | Unrestricted `NOPASSWD:ALL` on a VM | Same Codex policy as default | Same as default | High-capability coding and manual administration |
-| `--approval-panel [PORT]` | No administrator groups or sudoers grants; individually reviewed privileged operations | Same Codex policy as default | Same as default | [Standalone browser approvals](privilege-approvals.md) and administrator allowlists |
+| `--web-panel --privilege-broker` or `--approval-panel [PORT]` | No administrator groups or sudoers grants. Individually reviewed privileged operations | Same Codex policy as default | Same as default | [Integrated or standalone browser approvals](privilege-approvals.md) and administrator allowlists |
 | `--harden-agent` | Removed from administrator, host-control, and root-equivalent supplementary groups | Workspace write access; no approval, web search, credential-path reads, active browser/computer features, plugins, or MCP servers | Managed permission rules only; sandboxed Bash without network; no bypass or auto mode, web tools, credential-path reads, unmanaged hooks, or MCP servers | Interactive evaluation of less-trusted code |
 | `--harden-user` | `--harden-agent` plus locked password, mode-`0700` home, no sensitive system-data or device groups, no SSH forwarding/user rc, and no systemd lingering | Same hardened Codex boundary | Same hardened Claude Code boundary | Headless CI/CD and more restricted disposable evaluation |
 
@@ -26,8 +26,9 @@ protect the authorized private key as a root credential.
 
 The main web panel includes an approval engine and request queue by default,
 using its existing login and preserving the selected Linux account posture.
-Use `--no-privilege-broker` to opt out. The standalone `--approval-panel`
-uses a separate password and applies the brokered account posture above.
+Use `--no-privilege-broker` to opt out. Explicit `--privilege-broker` on an
+agent VM applies the brokered account policy with the main panel login.
+The standalone `--approval-panel` applies that policy with a separate password.
 Brokered setup reruns never temporarily add the coding account to `sudo`.
 Uploaded runtime code uses administrator-writable-only permissions even when
 the controller checkout is group-writable; setup disables Python bytecode

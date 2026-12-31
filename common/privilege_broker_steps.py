@@ -493,8 +493,9 @@ def _configure_privilege_broker(config, begin_changes) -> None:
         stop()
         return
     standalone = config.privilege_broker_port is not None
-    if standalone and not is_vm():
-        raise ValueError("Privilege approvals are supported on VMs only")
+    restricted = config.brokered_account
+    if restricted and not is_vm():
+        raise ValueError("Brokered accounts are supported on VMs only")
     if config.username == "root":
         from common.web_panel_steps import _ensure_web_panel_service_account
 
@@ -502,14 +503,14 @@ def _configure_privilege_broker(config, begin_changes) -> None:
     else:
         account = pwd.getpwnam(config.username)
     if (account.pw_name in {WEB_USER, "www-data"} or account.pw_uid == 0
-            or standalone and account.pw_uid < 1000):
+            or restricted and account.pw_uid < 1000):
         raise ValueError("Privilege requester must be a non-system account")
     from common.agent_security_steps import _AGENT_DENIED_GROUPS, _account_groups
 
-    if standalone and _AGENT_DENIED_GROUPS & _account_groups(account.pw_name, account.pw_gid):
+    if restricted and _AGENT_DENIED_GROUPS & _account_groups(account.pw_name, account.pw_gid):
         raise ValueError("Remove requester privileged groups before installing the broker")
     # Named-user sudoers entries can bypass the group-based posture.
-    if standalone and _requester_has_sudo_grants(account.pw_name):
+    if restricted and _requester_has_sudo_grants(account.pw_name):
         raise ValueError("Brokered account must have no sudoers grants; remove per-user rules through the administrator channel")
     _approval_account()
     for path in (POLICY_PATH, AUTH_PATH, CONFIG_DIR + "/server.crt", CONFIG_DIR + "/server.key"):
@@ -603,7 +604,7 @@ def _configure_privilege_broker(config, begin_changes) -> None:
             if os.path.lexists(path):
                 protected_path(path)
                 remove_file_durable(path)
-    if standalone:
+    if restricted:
         _managed_write(POLKIT_PATH, _marker(POLKIT_PATH) + "\n" +
                    'polkit.addRule(function(action, subject) {\n'
                    f'    if (subject.user === "{config.username}") return polkit.Result.NO;\n'

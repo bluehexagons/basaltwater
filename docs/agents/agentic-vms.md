@@ -176,10 +176,11 @@ panel's **T3 Code** card opens device pairing with the panel login. Its
 **Admin controls** page includes an integrated review queue using the panel
 login. Its **Privilege approvals** service link opens the standalone HTTPS
 origin using its own password and service identity. Keep both
-passwords out of agent-controlled browsers. Omit the two `--approval-panel`
-options when integrated approvals alone are sufficient; that retains the
-account's normal sudo posture. Selecting the standalone panel also applies
-the stricter coding-account posture described below.
+passwords out of agent-controlled browsers. To keep the same restricted
+account and use only the main panel login, replace the two standalone
+options with [`--privilege-broker`](privilege-approvals.md#use-only-the-web-panel-on-an-agent-vm).
+Omitting all three options keeps integrated approvals and the account's
+normal sudo policy.
 
 This is a fully capable development machine, not an unrestricted root machine.
 Codex/OpenCode can use the normal standard capabilities, T3 Code and browser

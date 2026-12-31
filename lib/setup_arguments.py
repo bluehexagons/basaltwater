@@ -430,6 +430,8 @@ def _remote_approvals(args: OptionList, config: SetupConfig) -> None:
 
     if config.disable_privilege_broker:
         args.add("--no-privilege-broker")
+    elif config.brokered_agent:
+        args.add("--privilege-broker")
     elif config.disable_approval_panel:
         args.add("--no-approval-panel")
     elif config.privilege_broker_port is not None:
@@ -626,6 +628,8 @@ def _setup_approvals(args: OptionList, config: SetupConfig) -> None:
 
     if config.disable_privilege_broker:
         args.add("--no-privilege-broker")
+    elif config.brokered_agent:
+        args.add("--privilege-broker")
     elif config.disable_approval_panel:
         args.add("--no-approval-panel")
     elif config.privilege_broker_port == DEFAULT_PRIVILEGE_BROKER_PORT:

@@ -197,7 +197,7 @@ class SecretService:
     def _require_no_root_path(self, uid: int) -> None:
         if reason := self._root_path(uid):
             raise SecretError(f"Access cannot be granted because {reason}, so approval would protect nothing. "
-                              "The owner can rerun setup with --approval-panel or --harden-agent")
+                              "The owner can rerun agent VM setup with --web-panel --privilege-broker, --approval-panel or --harden-agent")
 
     def _covering(self, entry: dict, holder: Holder) -> Grant | None:
         now = self.clock()
