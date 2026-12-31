@@ -22,7 +22,7 @@ and the [release matrix](../release-qualification.md) for publication criteria.
 | --- | --- |
 | Enrollment | [Git and SMB clients](storage-enrollment.md) |
 | Trust and signing | [Implementation sequence](trust.md) · [Private certificates](private-pki.md) · [Artifact signing](artifact-signing.md) |
-| Credentials | [Secret store follow-up](secret-store.md) |
+| Credentials | [Password management, sync and optional sharing](password-management.md) · [Secret store follow-up](secret-store.md) |
 | Platforms | [Ubuntu WSL](ubuntu-wsl-support.md) · [Native Windows builders](windows-support.md) · [Windows security](windows-security.md) · [Mobile](mobile-agent-support.md) |
 | Games | [Publishing](game-publishing.md) · [Release communications](game-release-communications.md) |
 

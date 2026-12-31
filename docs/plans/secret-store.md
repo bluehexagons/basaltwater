@@ -15,6 +15,8 @@ one at a time or as a group. The owner manages both with the panel login.
 The store lives on the machine that runs the broker. It is not a sync service,
 and it does not replace [runtime bindings](../services/runtime-bindings.md) or
 controller-side [workspace credentials](../agents/credentials.md).
+The [password management proposal](password-management.md) covers personal
+vaults, browser use and delivery of selected credentials to other machines.
 
 ## Decisions to keep
 
