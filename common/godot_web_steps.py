@@ -23,7 +23,7 @@ from lib.atomic_io import _fsync_directory, write_text_atomic
 from lib.command_results import command_error
 from lib.config import GODOT_WEB_HTTPS_PORT
 from lib.headscale import machine_certificate
-from lib.nginx_config import certificate_matches_identity
+from lib.nginx_config import certificate_key_matches, certificate_matches_identity
 from lib.nginx_public_name import with_public_name
 from lib.remote_utils import install_package, is_package_installed, is_service_active, run
 from lib.source_revision import source_revision
@@ -183,27 +183,6 @@ def _parse_openssl_san_identities(text: str) -> set[str]:
     return identities
 
 
-def _certificate_key_matches(cert_path: str, key_path: str) -> bool:
-    cert_pubkey = run(
-        ["openssl", "x509", "-in", cert_path, "-pubkey", "-noout"],
-        check=False,
-        capture_output=True,
-    )
-    key_pubkey = run(
-        ["openssl", "pkey", "-in", key_path, "-pubout"],
-        check=False,
-        capture_output=True,
-    )
-    cert_pem = _extract_pem_public_key(getattr(cert_pubkey, "stdout", None) or "")
-    key_pem = _extract_pem_public_key(getattr(key_pubkey, "stdout", None) or "")
-    return (
-        cert_pubkey.returncode == 0
-        and key_pubkey.returncode == 0
-        and bool(cert_pem)
-        and cert_pem == key_pem
-    )
-
-
 def _certificate_is_usable(
     cert_path: str,
     key_path: str,
@@ -298,7 +277,7 @@ def _ensure_local_ca() -> bool:
     if _managed_pair_is_partial(GODOT_WEB_CA_CERT, GODOT_WEB_CA_KEY):
         raise RuntimeError("The managed internal-web CA is incomplete")
     if os.path.exists(GODOT_WEB_CA_CERT):
-        if not _certificate_key_matches(GODOT_WEB_CA_CERT, GODOT_WEB_CA_KEY):
+        if not certificate_key_matches(GODOT_WEB_CA_CERT, GODOT_WEB_CA_KEY):
             raise RuntimeError("The managed internal-web CA key does not match")
         return False
 
@@ -363,6 +342,7 @@ def _issue_local_server_certificate(identities: list[str], directory: str) -> No
             "-subj '/CN=basaltwater internal web' "
             f"-keyout {shlex.quote(key_path)} -out {shlex.quote(request_path)}",
             check=True,
+            capture_output=True,
         )
         serial = secrets.token_hex(16)
         run(
@@ -374,6 +354,7 @@ def _issue_local_server_certificate(identities: list[str], directory: str) -> No
             f"-extfile {shlex.quote(extension_path)} -extensions server_cert "
             f"-out {shlex.quote(cert_path)}",
             check=True,
+            capture_output=True,
         )
         os.chmod(key_path, 0o600)
         os.chmod(cert_path, 0o644)

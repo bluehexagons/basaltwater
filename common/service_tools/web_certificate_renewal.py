@@ -24,6 +24,7 @@ from common.web_certificate_steps import managed_https_ports
 from lib.atomic_io import _fsync_directory, exchange_paths, read_regular_file
 from lib.machine_state import PERSISTENT_STATE_DIR
 from lib.maintenance_lock import maintenance_lock
+from lib.nginx_config import certificate_key_matches
 from lib.operation_state import OperationStateStore
 from lib.remote_utils import run
 
@@ -89,7 +90,7 @@ def _renew(ports: list[int]) -> str:
         _activate(ports)
         return "Reloaded the current internal HTTPS certificate"
 
-    if not web._certificate_key_matches(web.GODOT_WEB_CA_CERT, web.GODOT_WEB_CA_KEY):
+    if not certificate_key_matches(web.GODOT_WEB_CA_CERT, web.GODOT_WEB_CA_KEY):
         raise RuntimeError("Internal web CA key does not match the existing issuer")
     result = run(["openssl", "x509", "-in", web.GODOT_WEB_CERT, "-noout", "-ext", "subjectAltName"],
                  capture_output=True)

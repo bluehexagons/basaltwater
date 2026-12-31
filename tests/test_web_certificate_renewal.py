@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from common import godot_web_steps as web, web_certificate_steps as steps, web_panel_steps as panel
 from common.service_tools import basaltwater_web as gateway, web_certificate_renewal as renewal
+from lib import nginx_config
 from lib.config import SetupConfig
 from plugins.post_setup import build_post_setup_steps
 
@@ -163,6 +164,25 @@ class TestLocalRenewal(unittest.TestCase):
             self.assertEqual(reload.call_count, 2)
         self.assertEqual(self._contents(), self.original)
 
+    def test_reload_failure_restores_the_previous_files_before_retrying(self):
+        def reload_nginx():
+            if self._contents() != self.original:
+                raise RuntimeError("Reload failed")
+
+        with patch.object(renewal, "_reload", side_effect=reload_nginx) as reload:
+            with self.assertRaisesRegex(RuntimeError, "Reload failed"):
+                renewal._renew([443])
+            self.assertEqual(reload.call_count, 2)
+        self.assertEqual(self._contents(), self.original)
+
+    def test_missed_reload_recovers_without_another_key_change(self):
+        with patch.object(web, "_CERTIFICATE_RENEWAL_SECONDS", 0), \
+                patch.object(renewal, "_serving", side_effect=[False, True]), \
+                patch.object(renewal, "_reload") as reload:
+            self.assertIn("Reloaded", renewal._renew([443]))
+            reload.assert_called_once()
+        self.assertEqual(self._contents(), self.original)
+
     def test_wrong_issuer_or_unsafe_files_never_replace_the_leaf(self):
         with patch.object(renewal, "_reload") as reload:
             ca = Path(web.GODOT_WEB_CA_CERT)
@@ -176,3 +196,28 @@ class TestLocalRenewal(unittest.TestCase):
                 renewal._renew([443])
             reload.assert_not_called()
         self.assertEqual(self._contents(), self.original)
+
+
+@unittest.skipUnless(shutil.which("openssl"), "OpenSSL required")
+class TestDirectSelfSignedRenewal(unittest.TestCase):
+    def test_expiring_leaf_keeps_its_private_key_and_is_replaced_only_after_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cert = Path(tmp) / "listener.crt"
+            key = Path(tmp) / "listener.key"
+            subprocess.run([
+                "openssl", "req", "-x509", "-days", "2", "-nodes", "-newkey", "rsa:2048", "-subj", "/CN=localhost",
+                "-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert,
+            ], check=True, capture_output=True)
+            original, private = cert.read_bytes(), key.read_bytes()
+            with patch.object(nginx_config, "_self_signed_cert_path", return_value=(str(cert), str(key))):
+                with patch.object(nginx_config, "certificate_is_usable", return_value=False):
+                    with self.assertRaisesRegex(RuntimeError, "failed validation"):
+                        nginx_config.generate_self_signed_cert("localhost")
+                self.assertEqual(cert.read_bytes(), original)
+                nginx_config.generate_self_signed_cert("localhost", ["127.0.0.1"])
+                self.assertNotEqual(cert.read_bytes(), original)
+                self.assertEqual(key.read_bytes(), private)
+                self.assertTrue(nginx_config.certificate_is_usable(str(cert), str(key), ["localhost", "127.0.0.1"]))
+                current = cert.read_bytes()
+                nginx_config.generate_self_signed_cert("localhost")
+                self.assertEqual(cert.read_bytes(), current)

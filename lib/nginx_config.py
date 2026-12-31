@@ -308,7 +308,6 @@ def certificate_is_usable(
 ) -> bool:
     """Return whether a certificate is current, matched, and covers identities."""
     quoted_cert = shlex.quote(cert_path)
-    quoted_key = shlex.quote(key_path)
     current = run(
         f"openssl x509 -checkend {minimum_valid_seconds} -noout -in {quoted_cert}",
         check=False,
@@ -316,22 +315,26 @@ def certificate_is_usable(
     )
     if current.returncode != 0 or not all(certificate_matches_identity(cert_path, name) for name in identities):
         return False
-    cert_digest = run(
-        f"openssl x509 -in {quoted_cert} -pubkey -noout | "
-        "openssl pkey -pubin -outform DER | openssl sha256",
+    return certificate_key_matches(cert_path, key_path)
+
+
+def certificate_key_matches(cert_path: str, key_path: str) -> bool:
+    """Compare the two public keys even when the certificate has expired."""
+    cert_public = run(
+        ["openssl", "x509", "-in", cert_path, "-pubkey", "-noout"],
         check=False,
         capture_output=True,
     )
-    key_digest = run(
-        f"openssl pkey -in {quoted_key} -pubout -outform DER | openssl sha256",
+    key_public = run(
+        ["openssl", "pkey", "-in", key_path, "-pubout"],
         check=False,
         capture_output=True,
     )
     return (
-        cert_digest.returncode == 0
-        and key_digest.returncode == 0
-        and bool(cert_digest.stdout.strip())
-        and cert_digest.stdout.strip() == key_digest.stdout.strip()
+        cert_public.returncode == 0
+        and key_public.returncode == 0
+        and bool(cert_public.stdout.strip())
+        and cert_public.stdout.strip() == key_public.stdout.strip()
     )
 
 
@@ -388,10 +391,27 @@ def generate_self_signed_cert(
         else:
             subject_alt_names.append(f"IP:{identity}")
     subject_alt_name = ",".join(subject_alt_names)
-    run(f"openssl req -x509 -nodes -days 365 -newkey rsa:2048 "
-             f"-keyout {shlex.quote(key_file)} -out {shlex.quote(cert_file)} "
-             f"-subj {shlex.quote(f'/CN={domain}')} "
-             f"-addext {shlex.quote(f'subjectAltName={subject_alt_name}')}")
+    request = (f"openssl req -x509 -nodes -days 365 -subj {shlex.quote(f'/CN={domain}')} "
+               f"-addext {shlex.quote(f'subjectAltName={subject_alt_name}')}")
+    if os.path.isfile(cert_file) and os.path.isfile(key_file) and not is_dry_run():
+        # Directly self-signed listeners have no stable CA. Keep their identity
+        # across ordinary reissues and leave the working leaf intact on error.
+        info = os.lstat(key_file)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077
+                or info.st_uid != os.geteuid() or os.path.islink(cert_file)):
+            raise RuntimeError(f"Refusing unsafe self-signed certificate pair: {cert_file}")
+        if not certificate_key_matches(cert_file, key_file):
+            raise RuntimeError(f"Self-signed certificate key mismatch: {cert_file}")
+        run(["openssl", "verify", "-no_check_time", "-check_ss_sig", "-trusted", cert_file, cert_file],
+            capture_output=True)
+        with tempfile.TemporaryDirectory(prefix=".renew-", dir=cert_dir) as staging:
+            candidate = os.path.join(staging, "server.crt")
+            run(f"{request} -key {shlex.quote(key_file)} -out {shlex.quote(candidate)}")
+            if not certificate_is_usable(candidate, key_file, identities):
+                raise RuntimeError(f"Renewed TLS certificate failed validation: {cert_file}")
+            write_bytes_atomic(cert_file, Path(candidate).read_bytes(), mode=0o644)
+        return (cert_file, key_file)
+    run(f"{request} -newkey rsa:2048 -keyout {shlex.quote(key_file)} -out {shlex.quote(cert_file)}")
     if not certificate_is_usable(cert_file, key_file, identities):
         raise RuntimeError(f"Generated TLS certificate failed validation: {cert_file}")
 

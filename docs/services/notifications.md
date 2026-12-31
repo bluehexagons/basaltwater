@@ -46,9 +46,15 @@ it learns the key, or if OpenSSL is unavailable, the sender requires an
 exact certificate match. An unrecognized key or a changed
 leaf in an unpinned private chain stops delivery, including retries.
 An unreadable, unsafe or full trust store also stops new enrollment.
-The store holds up to 256 origins
-per Linux sender. Expiry within 14 days, non-private addresses and unpinned
-private chains still produce warnings.
+The store holds up to 256 origins per Linux sender. Expiry within 14 days,
+non-private addresses and unpinned private chains still produce warnings.
+
+Basaltwater's Nginx deployment generator keeps a directly self-signed
+listener's matching private key when reissuing its certificate during setup
+or deployment. For a third-party receiver, configure its own renewal process
+to retain the key or enroll a CA. Basaltwater panels with a VM-local CA
+[renew automatically](internal-web-security.md#automatic-certificate-renewal)
+and can rotate their server keys without changing the enrolled CA.
 
 First contact relies on the network. For planned key rotation verify the new
 certificate independently, supply the new PEM or issuing CA on each sender,
