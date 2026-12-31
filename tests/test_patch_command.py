@@ -106,6 +106,24 @@ class PatchCommandTest(unittest.TestCase):
         self.assertFalse(merged.enable_rdp)
         validate_rdp_settings(merged)
 
+    def test_provider_switch_updates_only_the_applicable_codex_login(self):
+        from lib.setup_rules.agent_git import validate_agent_git_settings
+
+        saved = self.saved("agent_vm", agent_tools=["gh", "codex"])
+        self.assertEqual(saved.agent_auth_source, "login")
+        switched = self.patched(saved, "--claude")
+        self.assertEqual(switched.selected_agent_tools(), ["gh", "claude"])
+        self.assertIsNone(switched.agent_auth_source)
+        validate_agent_git_settings(switched)
+        both = self.patched(switched, "--claude", "--codex")
+        self.assertEqual(both.agent_auth_source, "login")
+        self.assertIsNone(self.patched(both, "--no-agent-tool", "codex").agent_auth_source)
+        disabled = self.patched(both, "--agent-auth", "none")
+        self.assertIsNone(disabled.agent_auth_source)
+        self.assertIsNone(self.patched(disabled, "--codex").agent_auth_source)
+        with self.assertRaisesRegex(ValueError, "requires --agent-tool codex"):
+            validate_agent_git_settings(self.patched(saved, "--claude", "--agent-auth", "login"))
+
     def test_new_password_replaces_reuse_of_the_existing_one(self):
         saved = self.saved("workstation_desktop", enable_rdp=True, rdp_existing_password=True)
         self.assertTrue(self.patched(saved, "--name", "renamed").rdp_existing_password)

@@ -1402,6 +1402,10 @@ def _execute_patch_config(config: SetupConfig, *, retry_build_setup: bool = Fals
         print(f"\n✗ Patch failed (exit code: {returncode})")
         return 1
 
+    if config.dry_run:
+        print(f"Patch preview complete for {config.host}. No changes applied.")
+        return 0
+
     print()
     print("=" * 60)
     print("Patch Complete!")
@@ -2539,10 +2543,10 @@ def run_setup_command(args: argparse.Namespace) -> int:
                 f"{exc}"
             )
             return 1
-        print(
-            "  ✓ Guest already provisioned; refreshed SSH host trust "
-            "through Proxmox"
-        )
+        if config.dry_run:
+            print("  [DRY RUN] Would refresh SSH host trust through Proxmox")
+        else:
+            print("  ✓ Guest already provisioned; refreshed SSH host trust through Proxmox")
     elif config.hosted_node and not recovering_build_setup:
         if config.machine_type == "vm":
             from lib.proxmox.vm import (
@@ -2717,7 +2721,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
             config, start_time=start_time, success=True, operation="setup",
         )
 
-    def finish_automated_setup(verified: SetupConfig) -> int:
+    def finish_setup(verified: SetupConfig) -> int:
         if shutdown:
             return shutdown_after_setup(verified)
         if restart_if_needed:
@@ -2726,7 +2730,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
 
     try:
         if automated_setup(config):
-            returncode = run_remote_setup(runtime_config, after_setup=finish_automated_setup, **build_options)
+            returncode = run_remote_setup(runtime_config, after_setup=finish_setup, **build_options)
         else:
             returncode = run_remote_setup(runtime_config, **build_options)
         if returncode == 0:
@@ -2764,6 +2768,10 @@ def run_setup_command(args: argparse.Namespace) -> int:
         print(f"\n✗ Setup failed (exit code: {returncode})")
         return 1
 
+    if config.dry_run:
+        print(f"Setup preview complete for {config.host}. No changes applied.")
+        return finish_setup(config)
+
     try:
         register_proxmox_setup_host(config)
     except ValueError as exc:
@@ -2780,12 +2788,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
     )
     print("=" * 60)
 
-    if shutdown and not automated_setup(config):
-        return shutdown_after_setup(config)
-    if restart_if_needed and not automated_setup(config):
-        return restart_after_setup(config, wait_for_restart=wait_for_restart)
-
-    return 0
+    return 0 if automated_setup(config) else finish_setup(config)
 
 
 def run_patch_command(args: argparse.Namespace) -> int:
@@ -2915,6 +2918,12 @@ def run_patch_command(args: argparse.Namespace) -> int:
             new_config,
             preserve_keys=preserve_keys,
         )
+        # A saved profile may have selected target login implicitly. A patch
+        # switching away from Codex must not retain that login requirement.
+        if merged_config.disable_agent_auth:
+            merged_config.agent_auth_source = None
+        elif cached_config.install_codex != merged_config.install_codex or new_config.agent_auth_files:
+            merged_config.agent_auth_source = new_config.agent_auth_source
         if requested_tools or disabled_tools or merged_config.antigravity_keyring:
             merged_config.validate_agent_provider_selection()
         if getattr(args, "web_panel_port", None) is WEB_PANEL_DEFAULT_PORT_SENTINEL:

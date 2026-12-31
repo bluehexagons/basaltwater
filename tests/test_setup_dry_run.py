@@ -26,6 +26,39 @@ def _config(host: str, **kwargs: object) -> SetupConfig:
 
 
 class TestSetupDryRunIsolation(unittest.TestCase):
+    def test_controller_previews_show_actual_port_scopes_and_skip_success_receipts(self):
+        from lib.cache import save_setup_command
+
+        parser, _, _ = basaltwater.create_basaltwater_parser()
+        host = "192.168.1.61"
+        args = parser.parse_args([
+            "setup", "agent_vm_lite", host, "agent", "--codex", "--timezone", "UTC",
+            "--web-interface", "t3code", "--web-interface-lan", "--web-port", "8081",
+        ])
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, {"BASALTWATER_WORKSPACE": directory}),
+            patch("basaltwater.run_remote_setup", return_value=0),
+            patch("basaltwater.print_service_access_summary") as access,
+            patch("basaltwater.save_setup_command") as save,
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            save_setup_command(SetupConfig.from_args(args, args.system_type))
+            args.dry_run = True
+            self.assertEqual(basaltwater.run_setup_command(args), 0, output.getvalue())
+            change = parser.parse_args(["patch", host, "agent", "--python", "--dry-run"])
+            self.assertEqual(basaltwater.run_patch_command(change), 0, output.getvalue())
+        text = output.getvalue()
+        self.assertIn("Managed web TCP ports (192.168.1.0/24): 8443", text)
+        self.assertIn("Managed web TCP ports (global): 8081", text)
+        self.assertIn("Codex login: retain or renew on target", text)
+        self.assertIn("Setup preview complete", text)
+        self.assertIn("Patch preview complete", text)
+        self.assertNotIn("Complete!", text)
+        self.assertNotIn("System has been updated", text)
+        save.assert_not_called()
+        access.assert_not_called()
+
     def test_uninferable_lan_is_rejected_before_provisioning(self) -> None:
         parser, _, _ = basaltwater.create_basaltwater_parser()
         with tempfile.TemporaryDirectory() as directory:

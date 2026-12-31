@@ -65,8 +65,8 @@ basaltw setup server_dev localhost "$USER" --node --dry-run
 npm, and pnpm. It does not select a desktop. Look for `Dry-run: Yes` and
 `[DRY RUN] Would execute`. The preview validates the request and shows the
 setup handoff; it does not test downloads or prove that installation will
-succeed. Even if the output ends with `Setup Complete!`, a dry run has not
-installed the profile or saved a configured host.
+succeed. Look for `Setup preview complete` at the end. The preview leaves
+the profile unapplied and does not save a configured host.
 
 You can stop here or try other feature flags with `--dry-run` before changing
 the VM. For example:

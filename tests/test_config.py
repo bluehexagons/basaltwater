@@ -1081,10 +1081,9 @@ class TestSetupConfigToSetupCommand(unittest.TestCase):
         parts = config.to_setup_command()
         self.assertTrue(any(p.startswith('-t ') for p in parts))
 
-    def test_default_timezone_omitted(self):
+    def test_utc_is_explicit_even_when_controller_timezone_may_differ(self):
         config = self._make_config(timezone='UTC')
-        parts = config.to_setup_command()
-        self.assertFalse(any(p.startswith('-t ') for p in parts))
+        self.assertIn('-t UTC', config.to_setup_command())
 
     def test_non_default_machine_type(self):
         config = self._make_config(machine_type='hardware')

@@ -52,6 +52,22 @@ class SetupArgumentsTest(unittest.TestCase):
     def on_target(self, config: SetupConfig) -> argparse.Namespace:
         return self.remote.parse_args(shlex.split(" ".join(config.to_remote_args())))
 
+    def test_t3_git_policy_and_timezone_survive_saved_command_and_target(self):
+        for profile in ("agent_vm", "agent_code_vm", "server_dev"):
+            for policy in (None, "none", "read", "read-write"):
+                with self.subTest(profile=profile, policy=policy):
+                    flags = ["--git-access", policy] if policy else []
+                    initial = self.parse(profile, "--codex", "--t3code-ready", *flags)
+                    saved = SetupConfig.from_dict(HOST, profile, initial.to_dict())
+                    with patch("lib.system_utils.get_local_timezone", return_value="America/Chicago"):
+                        replay = self.rerun(saved)
+                    args = self.on_target(replay)
+                    args.host = HOST
+                    target = SetupConfig.from_args(args, profile)
+                    for config in (initial, saved, replay, target):
+                        self.assertEqual(config.git_access, policy or "read-write")
+                        self.assertEqual(config.timezone, "UTC")
+
     def test_software_reaches_every_command_and_the_saved_setup(self):
         for option in SOFTWARE_OPTIONS:
             system_type = "agent_cachyos" if option.cachyos_only else "server_dev"

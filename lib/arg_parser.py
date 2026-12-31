@@ -228,7 +228,7 @@ def _add_account_arguments(parser: argparse.ArgumentParser, *, for_remote: bool)
             "be combined with --rdp"
         ),
     )
-    parser.add_argument("-t", "--timezone", help="Timezone (defaults to UTC)")
+    parser.add_argument("-t", "--timezone", help="Timezone (defaults to the controller timezone, falling back to UTC)")
     parser.add_argument(
         "--ssh", dest="install_ssh", action=argparse.BooleanOptionalAction,
         default=None,
@@ -1013,8 +1013,8 @@ def _add_web_interface_arguments(parser: argparse.ArgumentParser, *, for_remote:
         action="store_true",
         default=False,
         help=(
-            "Enable headless T3 Code with GitHub CLI and read-write Git; "
-            "requires an explicit coding provider"
+            "Enable headless T3 Code with GitHub CLI. Defaults to read-write Git "
+            "unless --git-access is set. Requires an explicit coding provider"
         ),
     )
     web_interface_group = parser.add_mutually_exclusive_group()

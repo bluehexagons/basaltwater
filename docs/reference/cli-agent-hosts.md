@@ -9,8 +9,10 @@ availability remains profile-specific; `agent_cachyos` accepts only its local
 workstation subset documented in [CachyOS](../workstations/cachyos.md). `agent_vm` is the
 recommended terminal-only profile,
 `agent_workstation` adds a desktop and Firefox ESR, and `agent_code_vm` adds
-the T3 Code web service, RDP, private source ranges, read-write Git, active
-GitHub auth, and target-owned login when Codex is selected. Playwright remains an explicit
+the T3 Code web service, RDP, read-write Git and target-owned login when
+Codex is selected. Choose client sources and GitHub sign-in explicitly.
+Without source limits T3 uses loopback and RDP has a global rate limit.
+Playwright remains an explicit
 fallback through `--browser-automation playwright` for SSH-only or standalone
 Codex and OpenCode sessions.
 The [`agent_vm_lite` profile](../agents/agentic-vms.md#a-low-memory-coding-vm)
@@ -21,7 +23,10 @@ coding provider explicitly with `--codex`, `--claude`, `--opencode`, or
 `--antigravity`.
 `--agent-tool` values add to those
 defaults and accept comma-separated lists; use `--no-agent-tool` to remove a
-default. The full profile does not choose Proxmox capacity. It installs Node.js
+default. On a patch, naming coding providers replaces the provider list.
+Use `--codex --claude` to keep both, or `--no-agent-tool claude` to remove
+only Claude from the selection. Changing the selection does not uninstall
+old clients. The full profile does not choose Proxmox capacity. It installs Node.js
 automatically for T3 Code, while Go and other project runtimes remain optional.
 The coding identity remains in the `sudo` group by default, but its sudo use
 requires the account password. `--nopasswd` restores the former VM-wide
@@ -83,8 +88,10 @@ See [`browser-automation.md`](../agents/browser-automation.md) for the separate
 Playwright runtime, MCP registration, and browser security model.
 
 For a headless T3 Code VM without selecting a broader profile, use
-`--t3code-ready`. It adds GitHub CLI, read-write Git, the T3 web
-service, and native pairing commands. When the HTTPS web panel is configured
+`--t3code-ready`. It adds GitHub CLI, the T3 web service and native pairing
+commands. A new setup defaults to read-write Git. Use `--git-access read`
+or `--git-access none` to override that default. A patch keeps the saved
+Git policy unless you change it. When the HTTPS web panel is configured
 for the coding account, its **T3 Code** card offers browser and app pairing.
 Provider credentials remain opt-in through the normal
 `--git-auth-credential` and `--agent-auth` options.
@@ -134,7 +141,7 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 
 | Flag | Description |
 |------|-------------|
-| `--t3code-ready` | Add GitHub CLI, read-write Git, and the T3 web service. Requires explicit provider selection. |
+| `--t3code-ready` | Add GitHub CLI and the T3 web service. Defaults to read-write Git on setup. Requires explicit provider selection. |
 | `--nopasswd` / `--no-nopasswd` | Retain or remove unrestricted passwordless sudo for the VM setup identity; capability opt-in |
 | `--privilege-broker` / `--no-privilege-broker` | Re-enable or disable the web panel's default approval engine; see [Privilege approvals](../agents/privilege-approvals.md) |
 | `--approval-panel [PORT]` / `--no-approval-panel` | Enable or remove a separately authenticated standalone HTTPS panel at the managed host (port 9444 by default); main-panel approvals remain available when only this listener is removed |

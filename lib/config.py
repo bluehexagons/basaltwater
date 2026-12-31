@@ -910,8 +910,6 @@ class SetupConfig:
             if "t3code" not in ready_interfaces:
                 ready_interfaces.append("t3code")
             self.web_interfaces = ready_interfaces
-            if self.git_access == "none":
-                self.git_access = "read-write"
 
         from lib.setup_rules.desktop import validate_godot_bundle_settings, validate_setup_browsers
         from lib.setup_rules.syncthing import validate_syncthing_settings
@@ -1569,7 +1567,7 @@ class SetupConfig:
         if 'enable_rdp' not in data or data.get('enable_rdp') is None:
             data['enable_rdp'] = system_defaults.default_enable_rdp
         if 'git_access' not in data or data.get('git_access') is None:
-            data['git_access'] = system_defaults.default_git_access
+            data['git_access'] = "read-write" if data.get("t3code_ready") else system_defaults.default_git_access
         # Ignore legacy controller-login selection on saved setups.
         data.pop('git_auth_source', None)
         if (
@@ -1765,9 +1763,12 @@ class SetupConfig:
         )
         raw_agent_repos = getattr(args, 'agent_repos', None)
         agent_repos = raw_agent_repos if isinstance(raw_agent_repos, list) else None
+        # Resolve the preset only while omission is distinguishable from an
+        # explicit "none". Saved, patched and remote values are already resolved.
+        t3code_ready = _optional_bool_arg(args, 't3code_ready') is True
         raw_git_access = getattr(args, 'git_access', None)
         if raw_git_access is None:
-            raw_git_access = system_type_definition.default_git_access
+            raw_git_access = "read-write" if t3code_ready else system_type_definition.default_git_access
         git_access = raw_git_access if raw_git_access in GIT_ACCESS_POLICIES else 'none'
         raw_git_host = getattr(args, 'git_host', 'github.com')
         git_host = raw_git_host if isinstance(raw_git_host, str) else 'github.com'
@@ -2008,7 +2009,7 @@ class SetupConfig:
             antigravity_keyring=_optional_bool_arg(args, 'antigravity_keyring'),
             agent_tools_removed=removed_agent_tools or None,
             web_interfaces=web_interfaces,
-            t3code_ready=_optional_bool_arg(args, 't3code_ready') is True,
+            t3code_ready=t3code_ready,
             t3code_desktop=_optional_bool_arg(args, 't3code_desktop') is True,
             disable_web_interface=disable_web_interface,
             web_interface_host=getattr(args, 'web_interface_host', None),

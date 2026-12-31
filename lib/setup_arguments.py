@@ -497,7 +497,7 @@ def _remote_web_interfaces(args: OptionList, config: SetupConfig) -> None:
 
 
 def _remote_git_access(args: OptionList, config: SetupConfig) -> None:
-    if config.git_access != "none":
+    if config.t3code_ready or config.git_access != "none":
         args.add("--git-access", config.git_access)
     _git_identity(args, config)
     args.specs("--git-credential", config.git_credentials)
@@ -546,7 +546,7 @@ def setup_arguments(config: SetupConfig, *, include_username: bool = True) -> St
     _swap(args, config)
     if config.proxmox_balloon_target is not None:
         args.add("--proxmox-balloon-target", config.proxmox_balloon_target)
-    if config.timezone != "UTC" and config.system_type != "agent_cachyos":
+    if config.system_type != "agent_cachyos":
         args.value("-t", config.timezone)
 
     _network(args, config, static_ipv4)
@@ -750,7 +750,7 @@ def _setup_web_interfaces(args: OptionList, config: SetupConfig) -> None:
 
 
 def _setup_git_access(args: OptionList, config: SetupConfig) -> None:
-    if config.git_access != get_system_type_definition(config.system_type).default_git_access:
+    if config.t3code_ready or config.git_access != get_system_type_definition(config.system_type).default_git_access:
         args.add("--git-access", config.git_access)
     if config.disable_git_auth:
         args.add("--git-auth", "none")

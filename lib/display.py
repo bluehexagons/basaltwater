@@ -542,13 +542,14 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
             f"{option.label} ({option.debian_source})" if debian and option.debian_source else option.label
             for option in software
         ))
-    effective_web_ports = config.effective_web_ports()
-    if effective_web_ports:
-        exposure = "source-restricted" if access_sources else "global"
-        print(
-            f"Managed web TCP ports ({exposure}): "
-            + ", ".join(str(port) for port in effective_web_ports)
-        )
+    # T3 can scope the CA port to its own clients without a general grant.
+    by_source: dict[tuple[str, ...], list[int]] = {}
+    for port in ports:
+        sources = tuple(config.effective_web_port_sources(port))
+        by_source.setdefault(sources, []).append(port)
+    for sources, grouped_ports in by_source.items():
+        exposure = ", ".join(sources) or "global"
+        print(f"Managed web TCP ports ({exposure}): " + ", ".join(map(str, grouped_ports)))
     if config.browser_automation:
         print(f"Agent browser automation: {config.browser_automation}")
     if config.selected_agent_tools() or config.agent_repos or config.git_access != "none":
@@ -574,8 +575,14 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
         or config.git_auth_credential
     ):
         print("GitHub auth: supplied for this setup")
-    if config.agent_auth_source or config.agent_auth_files:
-        print("Agent auth: supplied for this setup")
+    if config.agent_auth_source == "login":
+        print("Codex login: retain or renew on target, authorize if needed")
+    elif config.agent_auth_source == "check":
+        print("Codex login: check existing target credentials")
+    elif config.disable_agent_auth and config.install_codex:
+        print("Codex login: disabled for this run")
+    if config.agent_auth_files:
+        print("Agent credential files: " + ", ".join(tool for tool, _ in config.agent_auth_files))
     if config.agent_repos:
         print(f"Agent repositories: {len(config.agent_repos)}")
         for git_url in config.agent_repos:
