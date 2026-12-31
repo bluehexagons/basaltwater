@@ -69,6 +69,8 @@ class CachyOSNotificationTests(unittest.TestCase):
         response = MagicMock()
         response.__enter__.return_value.status = 204
         self.request = stack.enter_context(patch.object(notifications, "_open_webhook_request", return_value=response))
+        # Quiet setup can verify TLS without going through the HTTP transport.
+        self.peer = stack.enter_context(patch("http.client.HTTPSConnection"))
         stack.enter_context(patch.object(notifications.time, "sleep"))
         self.record = self.home / ".local/state/basaltwater/cachyos/last-setup.json"
         previous_dry_run = is_dry_run()
@@ -357,8 +359,11 @@ class CachyOSNotificationTests(unittest.TestCase):
                 config = self.webhook_config("--notify", "webhook", TARGET, "--notification-level", level)
                 self.step.side_effect = None
                 self.request.reset_mock()
+                self.peer.reset_mock()
                 self.assertEqual(remote_setup.run_cachyos_setup(config), 0)
                 self.assertEqual(self.request.call_count, success_calls)
+                self.assertEqual(self.peer.return_value.connect.call_count, int(level in {"warning", "error"}))
+                self.peer.return_value.request.assert_not_called()
                 evidence = json.loads(self.record.with_name("last-notification.json").read_text())
                 self.assertEqual(evidence["target_count"], 1)
                 self.assertEqual(evidence["delivery"], "delivered" if success_calls else "suppressed")
@@ -386,8 +391,11 @@ class CachyOSNotificationTests(unittest.TestCase):
                 config = self.webhook_config("--notify", "webhook", TARGET, "--notification-level", level)
                 self.step.side_effect = defer_step
                 self.request.reset_mock()
+                self.peer.reset_mock()
                 self.assertEqual(remote_setup.run_cachyos_setup(config), 0)
                 self.assertEqual(self.request.call_count, expected_calls)
+                self.assertEqual(self.peer.return_value.connect.call_count, int(level == "error"))
+                self.peer.return_value.request.assert_not_called()
                 evidence = json.loads(self.record.with_name("last-notification.json").read_text())
                 self.assertEqual(evidence["delivery"], "delivered" if expected_calls else "suppressed")
                 if expected_calls:
@@ -407,6 +415,20 @@ class CachyOSNotificationTests(unittest.TestCase):
         self.assertIn("predates", reason)
         notification_state.record_notification_result(config, success=False, delivered=False)
         self.assertEqual(notification_state.collect_notification_health(config)[0], "failed")
+
+    def test_quiet_tls_failure_surfaces_in_health_without_posting_or_exposing_target(self):
+        config = self.webhook_config("--notification-level", "warning")
+        self.peer.return_value.connect.side_effect = ConnectionRefusedError(TARGET)
+        self.assertEqual(remote_setup.run_cachyos_setup(config), 0)
+        self.request.assert_not_called()
+        self.peer.return_value.request.assert_not_called()
+        self.peer.return_value.close.assert_called_once()
+        evidence = self.record.with_name("last-notification.json").read_text()
+        self.assertEqual(json.loads(evidence)["failure_categories"], ["connection"])
+        state, reason = notification_state.collect_notification_health(config)
+        self.assertEqual(state, "failed")
+        for private in (TOKEN, "panel.example"):
+            self.assertNotIn(private, reason + evidence)
 
     def test_warning_only_setup_reports_failed_ca_enrollment_without_posting(self):
         link = TARGET + ".ca-sha256=" + "a" * 64
