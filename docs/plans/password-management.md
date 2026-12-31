@@ -4,10 +4,15 @@ Proposed. Start with a personal vault on a trusted workstation. Let the owner
 use it offline, sync it to a second device and fill a login in a browser without
 ever granting access to another person, a managed machine or an agent.
 
-**Next step.** Send one synthetic login from an existing password manager to
-two disposable Basaltwater brokers. Change the password and update only one
-broker. Check that the other keeps the old revision and neither exposes the
-login to agents. Use this prototype to evaluate existing managers first.
+**Recommendation.** Start with KeePassXC on the desktop and keep the
+controller independent of the owner's password manager. The
+[manager comparison](password-manager-options.md) covers terminal and hosted
+alternatives and the two-broker trial. No provider is required or enabled.
+
+**Next step.** Test an owner-initiated transfer over verified SSH to two
+disposable VMs. Refuse an existing name on first delivery. For an update,
+check the destination ID and revision that the owner reviewed. Confirm a
+local edit stops the update and leaves both copies recoverable.
 
 ## What stays private
 
@@ -54,8 +59,9 @@ retain their own lifecycles.
 
 ## Sync between owner devices
 
-Evaluate an established end-to-end encrypted sync service with a self-hosted
-option. Require confirmation from a trusted device or explicit recovery to
+Require end-to-end encryption and a self-hosted option for sync. Evaluate the
+[file and service options](password-manager-options.md#sync-and-sharing).
+Require confirmation from a trusted device or explicit recovery to
 enroll another. Show enrolled devices, last successful sync and pending changes.
 Protect values, titles, URLs and usernames from the relay. Document what it
 can still observe, including traffic timing and sizes.
@@ -108,15 +114,14 @@ Revocation cannot erase a saved password or an offline copy. To end its use,
 
 ## Browser integration
 
-First try [KeePassXC with KeePassXC-Browser](https://keepassxc.org/docs/KeePassXC_UserGuide)
-for local use and [Bitwarden sync](https://bitwarden.com/help/vault-sync/)
-with its [browser extension](https://bitwarden.com/help/getting-started-browserext/)
-for multiple devices. Let the manager handle storage, unlock, sync and fill.
-Basaltwater would handle destination review, transfer and status. Require an
-owner-selected item through a supported interface. If that needs vault-wide
-credentials, keep transfer manual and defer automatic updates. Consider a
-native vault only after identifying unmet needs and reviewing key management,
-recovery and maintenance costs.
+Test [KeePassXC-Browser](https://keepassxc.org/docs/KeePassXC_UserGuide)
+on the owner's workstation first. Keep browser pairing independent of broker
+delivery. Check which [permissions the packaged extensions request](password-manager-options.md#browser-checks)
+before offering installation. Let the manager handle unlock and fill.
+Basaltwater would handle destination review, transfer and status. Keep transfers
+manual unless the manager can authorize access to only the selected item.
+Consider a native vault only after identifying unmet needs and reviewing key
+management, recovery and maintenance costs.
 
 If a dedicated extension is needed, start with click-to-fill on Chromium and
 Firefox. Use [temporary tab access](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab)
@@ -139,14 +144,14 @@ Give the extension no root SSH, panel credentials or direct access to
 
 ## Delivery and acceptance
 
-1. **Local use and transfer.** Complete the two-broker exercise with synthetic
-   data. Verify lock, backup restore, disabled sharing, private visibility and
-   unchanged existing grants on unrelated items. Check logs, arguments,
+1. **Local use and transfer.** Repeat the two-broker trial on disposable VMs
+   with synthetic data. Verify lock, backup restore, disabled sharing, private
+   visibility and unchanged grants on unrelated items. Check logs, arguments,
    diagnostics and saved plans for leaked values.
 2. **Owner sync and browser use.** Test device loss, offline reads, simultaneous
    edits, deletion, interrupted sync and stale restore. On Chromium and Firefox
    verify correct account selection and refusal on lookalike sites, navigation
-   during selection and lock. Record provider limitations before choosing one.
+   during selection and lock. Record which versions and settings pass.
 3. **Optional sharing.** Require security review of recipient identity, key
    handling and revocation before enabling it. Test expiry, removal, rotation,
    a locally changed broker and a disconnected target. Confirm the old grant
