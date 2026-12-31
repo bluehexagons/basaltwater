@@ -615,9 +615,10 @@ class NotificationSender:
                     continue
                 if not self.test and not _should_deliver(notification, config.level):
                     # Check trust and reachability before the first alert.
-                    if (notification.job == "setup" and config.level != "off"
-                            and (config.has_panel_pin or config.auto_enroll)):
-                        _probe_pinned_webhook(
+                    if (enroll_allowed and config.level != "off" and config.type != "mailbox"
+                            and config.target.lower().startswith("https://")
+                            and (config.has_panel_pin or config.implicit_tls)):
+                        _probe_setup_webhook(
                             config.target,
                             automatic=config.auto_enroll,
                             warnings_out=self.delivery_issues,
@@ -788,7 +789,7 @@ class NotificationSender:
                 delay = _webhook_retry_delay(exc, attempt)
                 attempt += 1
             except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
-                reason = getattr(exc, "reason", exc)
+                reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
                 if (
                     implicit_tls
                     and active_tls is None
@@ -1520,14 +1521,14 @@ def _open_webhook_request(
     return opener.open(request, timeout=NETWORK_TIMEOUT_SECONDS)
 
 
-def _probe_pinned_webhook(
+def _probe_setup_webhook(
     target: str,
     *,
     automatic: bool = False,
     warnings_out: list[DeliveryIssue] | None = None,
     logger: Optional[Logger] = None,
 ) -> None:
-    """Verify the pinned HTTPS origin without sending notification data."""
+    """Enroll eligible HTTPS targets without sending notification data."""
     import http.client
     import urllib.error
     import urllib.parse
@@ -1537,19 +1538,33 @@ def _probe_pinned_webhook(
     request_url, _, digest = _webhook_request_target(target)
     context = _panel_context_for_target(request_url, digest, enroll=True, automatic=automatic)
     parsed = urllib.parse.urlsplit(request_url)
-    origin = parsed._replace(path="/", query="").geturl()
-    request = urllib.request.Request(origin, method="HEAD")
-    self_signed_result = None
+    panel = automatic or digest is not None
+
+    def check_listener(tls: ssl.SSLContext | None) -> None:
+        if not panel:
+            # Generic listeners may log every request. A handshake is enough.
+            peer = http.client.HTTPSConnection(
+                parsed.hostname, parsed.port or 443, context=_webhook_ssl_context(), timeout=10,
+            )
+            try:
+                peer.connect()
+            finally:
+                peer.close()
+            return
+        origin = parsed._replace(path="/", query="").geturl()
+        request = urllib.request.Request(origin, method="HEAD")
+        try:
+            _open_webhook_request(request, panel_tls=tls).close()
+        except urllib.error.HTTPError as exc:
+            # Any HTTP response confirms the verified panel connection.
+            exc.close()
+
     try:
-        _open_webhook_request(request, panel_tls=context).close()
-    except urllib.error.HTTPError as exc:
-        # Any response from the verified listener confirms TLS. The panel
-        # may require authentication or redirect from its root page.
-        exc.close()
+        check_listener(context)
     except (OSError, http.client.HTTPException) as exc:
-        reason = getattr(exc, "reason", exc)
+        reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
         if (
-            automatic
+            digest is None
             and context is None
             and isinstance(reason, ssl_mod.SSLCertVerificationError)
             and getattr(reason, "verify_code", None) in _lazy("SELF_SIGNED_VERIFY_CODES")
@@ -1576,14 +1591,10 @@ def _probe_pinned_webhook(
                             target=target_summary,
                             warning=format_delivery_issue(issue, include_target=False),
                         )
-            try:
-                _open_webhook_request(request, panel_tls=self_signed_result.context).close()
-            except urllib.error.HTTPError as http_exc:
-                http_exc.close()
-            except (OSError, http.client.HTTPException) as probe_exc:
-                raise RuntimeError("Could not verify the panel HTTPS listener") from probe_exc
+            if panel:
+                check_listener(self_signed_result.context)
         else:
-            raise RuntimeError("Could not verify the panel HTTPS listener") from exc
+            raise RuntimeError("Could not verify the webhook HTTPS listener") from exc
 
 
 def _webhook_ssl_context(strict_https: bool | None = None, ca_file: str | None = None) -> ssl.SSLContext:

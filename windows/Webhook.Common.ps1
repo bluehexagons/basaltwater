@@ -77,28 +77,31 @@ function Send-NativeSetupWebhook($State, [ValidateSet('complete','failed','resta
     $receipt = [pscustomobject]@{ State = 'skipped'; SetupOutcome = $Outcome; CompletedUtc = [DateTimeOffset]::UtcNow.ToString('o')
         Results = @() }
     $State | Add-Member NoteProperty WebhookDelivery $receipt -Force
-    if ($level -eq 'off' -or ($level -in @('warning','error') -and $Outcome -eq 'complete') -or
-        ($level -eq 'error' -and $Outcome -eq 'restart-required')) { return }
+    if ($level -eq 'off') { return }
+    $verifyOnly = ($level -in @('warning','error') -and $Outcome -eq 'complete') -or
+        ($level -eq 'error' -and $Outcome -eq 'restart-required')
     try {
         if (-not ('Basaltwater.WindowsWebhook' -as [type])) {
             Add-Type -Path (Join-Path $PSScriptRoot 'WindowsWebhook.cs') -ErrorAction Stop 2>$null
         }
         $trustDirectory = Get-NativeWebhookTrustDirectory
-        $id = [guid]::NewGuid().ToString('N')
-        $status, $message = switch ($Outcome) {
-            'complete' { 'good'; 'Native Windows setup completed.' }
-            'failed' { 'error'; 'Native Windows setup failed. Check the setup output on the workstation.' }
-            'restart-required' { 'warning'; 'Native Windows setup needs a restart to continue.' }
+        if (-not $verifyOnly) {
+            $id = [guid]::NewGuid().ToString('N')
+            $status, $message = switch ($Outcome) {
+                'complete' { 'good'; 'Native Windows setup completed.' }
+                'failed' { 'error'; 'Native Windows setup failed. Check the setup output on the workstation.' }
+                'restart-required' { 'warning'; 'Native Windows setup needs a restart to continue.' }
+            }
+            $payload = @{
+                schema_version = 2
+                event = @{ id = $id; occurred_at = [DateTimeOffset]::UtcNow.ToString('o'); type = 'setup';
+                    state = $(if ($Outcome -eq 'complete') { 'success' } else { 'firing' })
+                    status = $status; deduplication_key = $null }
+                operator = @{ subject = 'Basaltwater Windows setup'; job = 'setup'; system = [Environment]::MachineName;
+                    what_happened = $message; suggested_actions = @(); details = '' }
+                data = @{ platform = 'windows'; profile = 'agent_windows'; revision = $State.Revision; phase = $Outcome }
+            } | ConvertTo-Json -Depth 5 -Compress
         }
-        $payload = @{
-            schema_version = 2
-            event = @{ id = $id; occurred_at = [DateTimeOffset]::UtcNow.ToString('o'); type = 'setup';
-                state = $(if ($Outcome -eq 'complete') { 'success' } else { 'firing' })
-                status = $status; deduplication_key = $null }
-            operator = @{ subject = 'Basaltwater Windows setup'; job = 'setup'; system = [Environment]::MachineName;
-                what_happened = $message; suggested_actions = @(); details = '' }
-            data = @{ platform = 'windows'; profile = 'agent_windows'; revision = $State.Revision; phase = $Outcome }
-        } | ConvertTo-Json -Depth 5 -Compress
     } catch {
         $receipt.State = 'unavailable'
         Write-Host '  [WARNING] Setup webhook delivery is unavailable.'
@@ -123,6 +126,11 @@ function Send-NativeSetupWebhook($State, [ValidateSet('complete','failed','resta
                     Write-Host "  ${label}: saved the panel's private CA for later deliveries."
                 }
             }
+            if ($verifyOnly) {
+                # No event, HTTP request to the webhook, or bearer token.
+                [Basaltwater.WindowsWebhook]::CheckTrust($target.Url, $target.CaHash, $trustDirectory)
+                continue
+            }
             $response = [Basaltwater.WindowsWebhook]::Send($target.Url, $target.Token, $target.CaHash, $id, $payload, $trustDirectory)
             if ($response -ge 200 -and $response -lt 300) {
                 Write-Host "  $label delivered."
@@ -133,10 +141,14 @@ function Send-NativeSetupWebhook($State, [ValidateSet('complete','failed','resta
             }
         } catch {
             if ($reason -ne 'saved-link') { $reason = [Basaltwater.WindowsWebhook]::FailureReason($_.Exception) }
+            if ($verifyOnly) {
+                if ($reason -ne 'saved-link') { Write-Host "  [WARNING] $label TLS check failed (reason: $reason)." }
+                continue
+            }
             Write-Host "  [WARNING] $label could not be delivered (reason: $reason). Check the saved link, network and certificate."
             [pscustomobject]@{ State = 'failed'; HttpStatus = $null; Reason = $reason }
         }
     })
-    $receipt.State = 'attempted'
+    if (-not $verifyOnly) { $receipt.State = 'attempted' }
     $receipt.CompletedUtc = [DateTimeOffset]::UtcNow.ToString('o')
 }

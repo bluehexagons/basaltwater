@@ -146,8 +146,10 @@ Windows accepts self-signed HTTPS server certificates by default and still
 checks their hostname, validity and server usage. For this fallback the sender
 remembers the leaf and public key digests per host and port in the account's
 `%LOCALAPPDATA%\Basaltwater\notification-trust` directory. Valid renewals using
-the same key work automatically. Older records learn the key on the next
-delivery with the original certificate. For a key change use system trust or a
+the same key work automatically. Older records learn the key during setup or
+delivery with the original certificate. When the level suppresses a success
+event, setup still checks HTTPS trust without sending the event or bearer
+token. Set the level to `off` to skip this check. For a key change use system trust or a
 verified panel CA link. A matching self-signed
 certificate alone does not establish server identity. Use a panel link with
 its verified CA hash to authenticate a private panel. The sender fetches the

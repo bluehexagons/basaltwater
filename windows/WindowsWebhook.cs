@@ -78,6 +78,23 @@ namespace Basaltwater {
             return savedKey != null && savedKey.SequenceEqual(key);
         }
 
+        private static bool VerifyReceiver(Uri receiver, string directory, X509Certificate2 root,
+            X509Certificate2 certificate, X509Chain chain, SslPolicyErrors errors) {
+            if (!ValidateCertificate(certificate, chain, errors, root)) return false;
+            if (root != null || errors == SslPolicyErrors.None) return true;
+            return certificate.MatchesHostname(receiver.IdnHost, allowCommonName: false) &&
+                RememberLeaf(receiver, directory, certificate);
+        }
+
+        public static void CheckTrust(string url, string caHash, string trustDirectory) {
+            var receiver = new Uri(url);
+            if (receiver.Scheme != Uri.UriSchemeHttps) return;
+            using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+            using (var root = caHash.Length == 0 ? null : FindPanelCa(receiver, caHash, deadline.Token))
+                Handshake(receiver, (certificate, chain, errors) =>
+                    VerifyReceiver(receiver, trustDirectory, root, certificate, chain, errors), deadline.Token);
+        }
+
         public static int Send(string url, string token, string caHash, string eventId, string json, string trustDirectory) {
             var receiver = new Uri(url);
             using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
@@ -86,8 +103,7 @@ namespace Basaltwater {
             using (var client = new HttpClient(handler))
             using (var request = new HttpRequestMessage(HttpMethod.Post, receiver)) {
                 handler.ServerCertificateCustomValidationCallback = (_, certificate, chain, errors) =>
-                    ValidateCertificate(certificate, chain, errors, root) &&
-                    (root != null || errors == SslPolicyErrors.None || RememberLeaf(receiver, trustDirectory, certificate));
+                    VerifyReceiver(receiver, trustDirectory, root, certificate, chain, errors);
                 request.Content = new StringContent(json, Encoding.UTF8, "application/json");
                 request.Headers.Add("X-Basaltwater-Event-ID", eventId);
                 request.Headers.UserAgent.ParseAdd("basaltwater-notification/1.0");

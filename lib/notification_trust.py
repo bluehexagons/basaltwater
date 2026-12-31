@@ -32,6 +32,9 @@ _MAX_BYTES = 64 * 1024
 _MAX_OBSERVED_BYTES = 256 * 1024
 _MAX_OBSERVED_ORIGINS = 256
 _EXPIRING_SOON_SECONDS = 14 * 86400
+# OpenSSL x509_vfy.h. Python exposes verify_flags but has no named flag
+# for checking the signature on a self-signed trust anchor.
+_X509_V_FLAG_CHECK_SS_SIGNATURE = 0x4000
 _LAN_RANGES = tuple(ipaddress.ip_network(value) for value in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
 ))
@@ -426,6 +429,9 @@ def _check_self_signed_identity(
                 if existing is None:
                     continue
                 same_key = key_digest is not None and existing.get("spki_sha256") == key_digest
+                if (existing["sha256"] == fingerprint and key_digest is not None
+                        and "spki_sha256" in existing and not same_key):
+                    raise PanelTrustError("Inconsistent self-signed certificate and public key fingerprints")
                 if existing["sha256"] != fingerprint and not same_key:
                     raise SelfSignedTrustError(
                         "self-signed certificate fingerprint changed "
@@ -542,6 +548,9 @@ def verify_self_signed_context(
         ) from exc
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = True
+    context.hostname_checks_common_name = False
+    if len(chain_ders) <= 1:
+        context.verify_flags |= _X509_V_FLAG_CHECK_SS_SIGNATURE
     context.verify_mode = ssl.CERT_REQUIRED
 
     try:

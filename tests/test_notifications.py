@@ -1480,6 +1480,50 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
         self.assertEqual(received, [])
         self.assertIn("serverAuth", issues[0].summary)
 
+    def test_quiet_setup_learns_the_generic_receiver_key_without_http(self):
+        args = ["-days", "365", "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1"]
+        crt, key = self._make_self_signed("quiet", args)
+        server, port, received = self._start_https_server(crt, key)
+        target = f"https://127.0.0.1:{port}/hook?private=true#" + "x" * 43
+        specs = [["webhook", target]]
+        store = self.tmpdir / "trust" / "observed-self-signed.json"
+        with patch("lib.notifications._open_webhook_request") as request:
+            with patch("http.client.HTTPSConnection.connect") as connect:
+                self.assertTrue(send_setup_notification(specs, "server_lite", "example.test", True, notification_level="off"))
+                connect.assert_not_called()
+            self.assertFalse(store.exists())
+            self.assertTrue(send_setup_notification(specs, "server_lite", "example.test", True, notification_level="warning"))
+            request.assert_not_called()
+        self.assertEqual(received, [])
+        record = next(iter(json.loads(store.read_text()).values()))
+        self.assertRegex(record["spki_sha256"], r"^[a-f0-9]{64}$")
+
+        # The first actual alert can arrive after the listener has renewed.
+        subprocess.run(["openssl", "req", "-x509", "-key", key, "-out", crt, *args], check=True, capture_output=True)
+        server._tls_ctx.load_cert_chain(crt, key)
+        self.assertTrue(send_setup_notification(specs, "server_lite", "example.test", False, notification_level="error"))
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0][1], "Bearer " + "x" * 43)
+
+    def test_self_signed_dns_requires_san_and_a_valid_signature(self):
+        for name, options in (("cn-only", []), ("bad-signature", ["-addext", "subjectAltName=DNS:localhost"])):
+            with self.subTest(name=name):
+                crt, key = self._make_self_signed(name, ["-days", "365", "-subj", "/CN=localhost", *options])
+                if name == "bad-signature":
+                    invalid = self.tmpdir / "invalid.crt"
+                    subprocess.run(["openssl", "x509", "-in", crt, "-badsig", "-out", invalid],
+                                   check=True, capture_output=True)
+                    crt = str(invalid)
+                _server, port, received = self._start_https_server(crt, key)
+                issues = []
+                self.assertFalse(send_setup_notification(
+                    [["webhook", f"https://localhost:{port}/hook"]], "server_lite", "example.test", True,
+                    delivery_issues=issues,
+                ))
+                self.assertEqual(received, [])
+                self.assertFalse((self.tmpdir / "trust" / "observed-self-signed.json").exists())
+                self.assertIn("signature" if options else "SAN", issues[0].summary)
+
     def test_self_signed_renewal_upgrades_legacy_pin_only_after_exact_match(self):
         from lib import notification_cli, notification_trust
 
@@ -1507,7 +1551,10 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
         self.assertEqual(received, [])
 
         server._tls_ctx.load_cert_chain(crt, key)
-        self.assertTrue(sender.send(event))
+        self.assertTrue(send_setup_notification(
+            [["webhook", target.target]], "server_lite", "example.test", True, notification_level="error",
+        ))
+        self.assertEqual(received, [])
         upgraded = json.loads(path.read_text())[origin]
         self.assertRegex(upgraded["spki_sha256"], r"^[a-f0-9]{64}$")
         self.assertEqual(upgraded["first_seen"], "first")
@@ -1515,7 +1562,7 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
         self.assertIn("TLS verified", notification_cli._probe(target))
         self.assertEqual(json.loads(path.read_text())[origin], upgraded)
         self.assertTrue(sender.send(event))
-        self.assertEqual([item[1] for item in received], ["Bearer " + token] * 2)
+        self.assertEqual([item[1] for item in received], ["Bearer " + token])
         latest = json.loads(path.read_text())[origin]
         self.assertEqual(latest["sha256"], hashlib.sha256(ssl.PEM_cert_to_DER_cert(renewed.read_text())).hexdigest())
         self.assertEqual(latest["spki_sha256"], upgraded["spki_sha256"])
@@ -1529,7 +1576,7 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
         server._tls_ctx.load_cert_chain(renewed, key)
         self.assertFalse(sender.send(event))
         self.assertEqual(json.loads(path.read_text())[origin], latest)
-        self.assertEqual(len(received), 2)
+        self.assertEqual(len(received), 1)
 
     def test_changed_self_signed_leaf_stays_blocked_until_trusted_explicitly(self):
         crt1, key1 = self._make_self_signed(

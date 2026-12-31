@@ -74,10 +74,13 @@ function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes, [switch]
         }
         $token = 'fixture_token_' + ('x' * 32)
         $link = "https://127.0.0.1:$($listener.LocalEndpoint.Port)/api/v1/notifications#$token"
-        if ($Changed) {
+        if ($Changed -or $renewed) {
             $origin = "127.0.0.1/$($listener.LocalEndpoint.Port)"
             $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($origin)))
-            [IO.File]::WriteAllBytes((Join-Path $trust.FullName "$key.sha256"), [byte[]]::new(32))
+            # Emulate a previous installation that only saved the leaf.
+            $original = $certificate.GetCertHash([Security.Cryptography.HashAlgorithmName]::SHA256)
+            if ($Changed) { $original = [byte[]]::new(32) }
+            [IO.File]::WriteAllBytes((Join-Path $trust.FullName "$key.sha256"), $original)
         }
         $protected = Protect-NativeWebhook $link
         if ($ResponseCodes.Count -eq 2) {
@@ -156,7 +159,7 @@ function New-PanelFixtureCertificate([string]$Name, $Issuer, [int]$ExpiresInMinu
     } finally { $key.Dispose() }
 }
 
-function Test-PanelFixture($Certificate, $PanelCa, [string]$Pin, [string]$Reason, [switch]$Enrolls, [int]$Downloads = 0, [string]$Case) {
+function Test-PanelFixture($Certificate, $PanelCa, [string]$Pin, [string]$Reason, [switch]$Enrolls, [int]$Downloads = 0, [string]$Case, [switch]$CheckQuiet) {
     # Loopback is outside the real LAN ranges, which are checked separately below.
     function Test-NativeLanPanel($Target) { return [bool]$Target.Token -and -not $Target.CaHash }
     $trust = [IO.Directory]::CreateTempSubdirectory()
@@ -206,6 +209,15 @@ function Test-PanelFixture($Certificate, $PanelCa, [string]$Pin, [string]$Reason
             }
         }
         $token = 'fixture_token_' + ('y' * 32)
+        if ($CheckQuiet) {
+            $quiet = [pscustomobject]@{
+                ProtectedWebhook = Protect-NativeWebhook "https://127.0.0.3:$($panel.LocalEndpoint.Port)/hook"
+                NotificationLevel = 'warning'
+            }
+            $null = Send-NativeSetupWebhook $quiet complete
+            Assert-True ($quiet.WebhookDelivery.State -eq 'skipped' -and $quiet.WebhookDelivery.Results.Count -eq 0 -and
+                $received.Count -eq 0 -and $trust.GetFiles('*.spki').Count -eq 1) 'Quiet setup must learn the key without sending an event'
+        }
         $link = "https://127.0.0.3:$($panel.LocalEndpoint.Port)/api/v1/notifications#$token"
         if ($Pin -eq 'panel') { $link += ".ca-sha256=$hash" }
         # The first link is unreadable, so enrollment must update only its own entry.
@@ -256,6 +268,7 @@ try {
     Test-PanelFixture $expired $panelCa -Reason certificate -Case 'Expired certificate'
     Test-PanelFixture $misnamed $panelCa -Reason certificate -Case 'Wrong address'
     Test-PanelFixture $selfSigned $null -Case 'Self-signed receiver'
+    Test-PanelFixture $selfSigned $null -CheckQuiet -Case 'Quiet setup'
     Test-PanelFixture $selfSigned $panelCa -Pin panel -Reason certificate -Downloads 1 -Case 'Pinned link'
 } finally { foreach ($certificate in @($panelCa, $otherCa, $issued, $expired, $misnamed, $selfSigned)) { $certificate.Dispose() } }
 

@@ -41,13 +41,19 @@ certificates are rejected without sending webhook credentials or payloads.
 For each host and port, the sender remembers the verified leaf fingerprint.
 For a directly self-signed receiver it also records the public key fingerprint.
 A valid renewal using that key works automatically. On upgrade, the sender
-learns the key from the original matching leaf on the next delivery. Until
+learns the key from the original matching leaf during setup or delivery. Until
 it learns the key, or if OpenSSL is unavailable, the sender requires an
 exact certificate match. An unrecognized key or a changed
 leaf in an unpinned private chain stops delivery, including retries.
 An unreadable, unsafe or full trust store also stops new enrollment.
 The store holds up to 256 origins per Linux sender. Expiry within 14 days,
 non-private addresses and unpinned private chains still produce warnings.
+
+With the default HTTPS policy, setup checks generic HTTPS listeners even
+when the notification level suppresses a success event. This TLS handshake
+sends no HTTP request, webhook path, bearer token or event. It lets senders
+learn a self-signed key before the first alert. A level of `off` skips the
+check. Use `basaltw notify test --probe-only` for a check without enrollment.
 
 Basaltwater's Nginx deployment generator keeps a directly self-signed
 listener's matching private key when reissuing its certificate during setup
