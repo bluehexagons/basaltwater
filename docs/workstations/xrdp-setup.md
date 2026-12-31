@@ -8,9 +8,9 @@ Use Debian 13 Trixie for managed XRDP desktops. Setup uses Debian's signed
 Trixie backports for [XRDP](https://packages.debian.org/trixie-backports/xrdp)
 and [xorgxrdp](https://packages.debian.org/trixie-backports/xorgxrdp).
 The backports include the xorgxrdp capture fixes and the XRDP local session
-startup and listener behavior used by Basaltwater. Setup requires XRDP
-0.10.7 and xorgxrdp 0.10.5 or newer on Debian 13. Debian 12's XRDP packages
-are below the 0.10 minimum for local session startup.
+startup and listener behavior used by Basaltwater. On Debian 13, setup requires
+at least XRDP 0.10.8 and xorgxrdp 0.10.5. Debian 12's XRDP packages are below
+the 0.10 minimum for local session startup.
 
 Setup reuses an existing official backports source and gives only these two
 packages priority over the base suite. It installs a missing Xorg server
@@ -26,14 +26,19 @@ backports offer an upgrade. Use `--refresh-packages` on setup to refresh
 signed metadata, the XRDP pair, and supporting desktop packages, or inspect
 the installed version and next candidate with `apt-cache policy xrdp xorgxrdp`.
 
-XRDP `0.10.8` fixes additional advisories that affect `0.10.7`, including
-pre-login issues, and completes the fixes for CVE-2026-81171 and
-GHSA-q78h-v6gv-p36p. Setup warns when an older XRDP package is configured for
-direct RDP without a source restriction. If the backports candidate is older,
-check its changelog and restrict direct RDP to trusted source networks while
-waiting for a corrected package. When the package is available, qualify login,
-rendering, and reconnect with the backported xorgxrdp before rollout.
+Trixie backports `0.10.8-1~bpo13+1` fixes pre-login issues that affect XRDP
+`0.10.7` and completes the fixes for CVE-2026-81171 and GHSA-q78h-v6gv-p36p.
+After logging out of the managed desktop, rerun the saved Basaltwater setup
+to apply the update to older Trixie machines. Use the normal APT candidates
+so APT retains a newer installed xorgxrdp revision. Verify the active services
+and a fresh login after rollout. Keep direct RDP restricted to trusted sources.
+
+A disposable Trixie amd64 container with XRDP `0.10.8-1~bpo13+1`, xorgxrdp
+`1:0.10.5-2~bpo13+1` and FreeRDP `3.15.0+dfsg-2.1+deb13u3` passed pinned-TLS
+login, software rendering, keyboard input and reconnect to the same Xorg
+session using the generated XRDP configuration and an xterm session.
 [XRDP release notes](https://github.com/neutrinolabs/xrdp/releases/tag/v0.10.8) ·
+[Debian backport changelog](https://metadata.ftp-master.debian.org/changelogs/main/x/xrdp/xrdp_0.10.8-1~bpo13+1_changelog) ·
 [Debian security tracker](https://security-tracker.debian.org/tracker/CVE-2026-81171)
 
 For a remote target, provide the Unix account password through a secret source:

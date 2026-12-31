@@ -652,14 +652,18 @@ class TestInstallXrdp(unittest.TestCase):
         install.assert_called_once_with(("xrdp", "xorgxrdp"), minimum_versions=_XRDP_BACKPORTS_MINIMUM)
 
     @patch("desktop.xrdp_steps.run")
-    def test_old_base_suite_candidate_is_rejected_before_install(self, mock_run):
-        mock_run.side_effect = [
-            Mock(returncode=0, stdout="Inst xrdp (0.10.1-3.1+deb13u2 Debian:stable [amd64])"),
-            Mock(returncode=1),
-        ]
-        with self.assertRaisesRegex(RuntimeError, "xrdp requires version 0.10.7"):
-            _install_xrdp_packages(("xrdp",), minimum_versions=_XRDP_BACKPORTS_MINIMUM)
-        self.assertEqual(mock_run.call_count, 2)
+    def test_affected_candidates_are_rejected_before_install(self, mock_run):
+        for version in ("0.10.1-3.1+deb13u2", "0.10.7-1~bpo13+1"):
+            with self.subTest(version=version):
+                mock_run.reset_mock()
+                mock_run.side_effect = [
+                    Mock(returncode=0, stdout=f"Inst xrdp ({version} Debian [amd64])"),
+                    Mock(returncode=1),
+                ]
+                with self.assertRaisesRegex(RuntimeError, "xrdp requires version 0.10.8"):
+                    _install_xrdp_packages(("xrdp",), minimum_versions=_XRDP_BACKPORTS_MINIMUM)
+                self.assertEqual(mock_run.call_count, 2)
+                mock_run.assert_called_with(["dpkg", "--compare-versions", version, "ge", "0.10.8"], check=False)
 
     @patch("desktop.xrdp_steps.run")
     def test_core_upgrade_guard_handles_architecture_suffix(self, mock_run):

@@ -40,9 +40,9 @@ _XRDP_CONFIG_MARKER = "; Managed by Basaltwater"
 _XRDP_FRONTEND_DROPIN = Path("/etc/systemd/system/xrdp.service.d/90-basaltwater-frontend.conf")
 _XRDP_FRONTEND_DROPIN_MARKER = "# Managed by Basaltwater\n"
 _XRDP_APPARMOR_LOCAL = "/etc/apparmor.d/local/Xorg"
-_XRDP_BACKPORTS_MINIMUM = (("xrdp", "0.10.7"), ("xorgxrdp", "1:0.10.5"))
 # Upstream completes the December 2026 advisory fixes in 0.10.8.
 _XRDP_ADVISORY_FIX_VERSION = "0.10.8"
+_XRDP_BACKPORTS_MINIMUM = (("xrdp", _XRDP_ADVISORY_FIX_VERSION), ("xorgxrdp", "1:0.10.5"))
 _XRDP_FORBIDDEN_UPGRADES = (
     "libc6",
     "systemd",

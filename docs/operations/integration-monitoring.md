@@ -192,9 +192,11 @@ links during the weekly review or when the related release or tracker changes.
   XRDP `0.10.8` completes the fixes for CVE-2026-81171 and GHSA-q78h-v6gv-p36p.
   Use the newer completion notice even when older advisory metadata still names
   `0.10.7` as patched.
-  For a lower Debian version, check its exact package changelog for both
-  fixes. Qualify the corrected Trixie backport with the supported xorgxrdp
-  package before reconciling deployments through [guarded XRDP setup](../workstations/xrdp-setup.md).
+  Debian published `0.10.8-1~bpo13+1` in Trixie backports. The amd64 pair
+  passed the isolated login, rendering, input and reconnect checks recorded
+  in [XRDP setup](../workstations/xrdp-setup.md). Track deployment on managed
+  hosts separately from that result. For any older installed package, verify
+  its fix status and reconcile through the guarded setup path when appropriate.
   [XRDP release](https://github.com/neutrinolabs/xrdp/releases/tag/v0.10.8) ·
   [Debian tracker](https://security-tracker.debian.org/tracker/CVE-2026-81171)
 - For the OpenSSH 10.7 advisories, track fixes by CVE for the exact Trixie
