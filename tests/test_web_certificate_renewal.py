@@ -58,7 +58,8 @@ class TestScheduling(unittest.TestCase):
         self.assertEqual(steps.managed_https_ports(), [])
 
     def test_setup_schedules_and_removes_timer_as_listeners_change(self):
-        config = SetupConfig("192.0.2.1", "example", "server_lite", web_panel_port=443, enable_ssl=True)
+        config = SetupConfig("192.0.2.1", "example", "server_lite", web_panel_port=443, enable_ssl=True,
+                             machine_type="vm")
         self.assertIn(steps.configure_web_certificate_renewal, [step for _, step in build_post_setup_steps(config, None)])
         with patch.object(steps, "managed_https_ports", return_value=[443]) as ports, \
                 patch.object(steps, "configure_maintenance_timer", return_value=True) as timer, \
