@@ -180,6 +180,28 @@ class TestAgentHostReadiness(unittest.TestCase):
             else:
                 self.assertEqual(saved_disk["root_filesystem"]["free_bytes"], root_disk.free)
 
+    def test_identical_low_capacity_only_combines_warnings_on_a_shared_filesystem(self) -> None:
+        disk = _DiskUsage(32 * BYTES_PER_GB, 27 * BYTES_PER_GB, 5 * BYTES_PER_GB)
+        for shared, labels in ((True, ["shared agent home and root"]), (False, ["agent", "root"])):
+            with (
+                self.subTest(shared=shared),
+                tempfile.TemporaryDirectory() as home,
+                patch("lib.agent.cli._read_meminfo", return_value={}),
+                patch("lib.agent.cli._read_memory_capacity_bytes", return_value=0),
+                patch("lib.agent.cli._agent_storage_inventory", return_value={
+                    "size_bytes": {}, "codex_release_count": 0,
+                }),
+                patch("lib.agent.cli._systemd_properties", return_value={}),
+                patch("lib.agent.cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
+                patch("lib.agent.cli.inspect_agent_maintenance", return_value={"status": "inactive"}),
+                patch("lib.agent.cli.shutil.disk_usage", return_value=disk),
+                patch("lib.agent.cli._same_filesystem", return_value=shared) as same_filesystem,
+            ):
+                result = inspect_host_readiness(home)
+                same_filesystem.assert_called_once_with(home, "/")
+                self.assertEqual(result["warnings"], [f"{label} filesystem has low free-space headroom" for label in labels])
+                self.assertEqual(result["disk"]["root_filesystem"]["free_bytes"], disk.free)
+
     def test_one_query_includes_host_jobs_and_installed_optional_timers(self) -> None:
         def properties(
             unit: str,
@@ -494,6 +516,7 @@ LoadState=not-found
             self.assertEqual(storage["size_bytes"]["t3_logs"], 4)
             self.assertEqual(storage["size_status"]["t3_logs"], "measured")
             self.assertEqual(storage["size_status"]["workspace"], "partial")
+            self.assertEqual(storage["scan_limits"], {"workspace": "entries"})
             with (
                 patch("lib.agent.storage_inventory._mounts", return_value={"/": "ext4"}),
                 patch("lib.agent.storage_inventory.time.monotonic", side_effect=[0, 6, 7]),
@@ -501,6 +524,7 @@ LoadState=not-found
                 expired = inspect_host_storage(home)
             self.assertEqual(expired["size_status"]["t3_logs"], "partial")
             self.assertEqual(expired["size_status"]["workspace"], "partial")
+            self.assertEqual(expired["scan_limits"], {"t3_logs": "time", "workspace": "time"})
 
     def test_log_rotations_and_release_count_stay_within_local_storage(self) -> None:
         with tempfile.TemporaryDirectory() as home:
@@ -670,6 +694,8 @@ LoadState=not-found
                     "workspace": 0,
                 },
                 "codex_release_count": 3,
+                "size_status": {"workspace": "partial"},
+                "scan_limits": {"workspace": "time"},
             }
             disk = _DiskUsage(
                 32 * BYTES_PER_GB,
@@ -688,6 +714,7 @@ LoadState=not-found
                 }}),
                 patch("lib.agent.cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
                 patch("lib.agent.cli.shutil.disk_usage", return_value=disk),
+                patch("lib.agent.cli._same_filesystem", return_value=True),
                 patch("lib.agent.cli.cleanup_codex_standalone_releases",
                       return_value=CodexCleanupResult(selected=('unused',))),
                 patch("lib.agent.cli.os.path.exists", return_value=False),
@@ -700,10 +727,8 @@ LoadState=not-found
 
         self.assertFalse(result["healthy"])
         self.assertEqual(result["status"], "error")
-        self.assertIn(
-            "agent filesystem has critical free-space pressure",
-            result["errors"],
-        )
+        self.assertEqual(result["errors"], ["shared agent home and root filesystem has critical free-space pressure"])
+        self.assertIn("workspace size is a lower bound because the host scan reached its time limit", result["warnings"])
         self.assertIn(
             "memory is below the 4 GiB recommendation for T3 Code with browser or build workloads",
             result["warnings"],

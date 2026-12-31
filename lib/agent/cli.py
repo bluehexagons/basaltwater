@@ -1869,6 +1869,13 @@ def _sample_swap_activity(path: str = "/proc/vmstat") -> JSONDict:
     }
 
 
+def _same_filesystem(first: str, second: str) -> bool:
+    try:
+        return os.stat(first).st_dev == os.stat(second).st_dev
+    except OSError:
+        return False
+
+
 def inspect_host_readiness(
     home: Optional[str] = None,
     *,
@@ -1916,7 +1923,7 @@ def inspect_host_readiness(
     elif swap_activity["status"] == "unknown" and swap_used:
         warnings.append("swap is in use but current swap activity could not be inspected")
 
-    def filesystem_capacity(path: str, label: str) -> JSONDict:
+    def filesystem_capacity(path: str) -> JSONDict:
         validate_filesystem_path(path)
         try:
             disk = shutil.disk_usage(path)
@@ -1924,27 +1931,35 @@ def inspect_host_readiness(
             if disk.total <= 0 or usage_percent is None:
                 raise ValueError("Filesystem capacity unavailable")
         except (OSError, ValueError):
-            warnings.append(f"{label} filesystem usage could not be inspected")
             return {"available": False}
-        if (
-            usage_percent >= _AGENT_HOST_DISK_CRITICAL_PERCENT
-            or disk.free < _AGENT_HOST_DISK_CRITICAL_FREE
-        ):
-            errors.append(f"{label} filesystem has critical free-space pressure")
-        elif (
-            usage_percent >= _AGENT_HOST_DISK_WARNING_PERCENT
-            or disk.free < _AGENT_HOST_DISK_WARNING_FREE
-        ):
-            warnings.append(f"{label} filesystem has low free-space headroom")
         return {
             "total_bytes": disk.total, "used_bytes": disk.used,
             "free_bytes": max(0, disk.free), "usage_percent": usage_percent,
         }
 
-    disk_details = {"path": user_home, **filesystem_capacity(user_home, "agent")}
-    # /home can be a separate mount. Root pressure still blocks managed
-    # runtimes, package updates and system services even with ample home space.
-    disk_details["root_filesystem"] = filesystem_capacity("/", "root")
+    def check_capacity(disk: JSONDict, label: str) -> None:
+        if disk.get("available") is False:
+            warnings.append(f"{label} filesystem usage could not be inspected")
+        elif (
+            disk["usage_percent"] >= _AGENT_HOST_DISK_CRITICAL_PERCENT
+            or disk["free_bytes"] < _AGENT_HOST_DISK_CRITICAL_FREE
+        ):
+            errors.append(f"{label} filesystem has critical free-space pressure")
+        elif (
+            disk["usage_percent"] >= _AGENT_HOST_DISK_WARNING_PERCENT
+            or disk["free_bytes"] < _AGENT_HOST_DISK_WARNING_FREE
+        ):
+            warnings.append(f"{label} filesystem has low free-space headroom")
+
+    # Keep both observations even when the agent home and root share a disk.
+    home_disk = filesystem_capacity(user_home)
+    root_disk = filesystem_capacity("/")
+    disk_details = {"path": user_home, **home_disk, "root_filesystem": root_disk}
+    if "total_bytes" in home_disk and home_disk == root_disk and _same_filesystem(user_home, "/"):
+        check_capacity(home_disk, "shared agent home and root")
+    else:
+        check_capacity(home_disk, "agent")
+        check_capacity(root_disk, "root")
 
     storage = _agent_storage_inventory(user_home)
     containers = inspect_container_storage(home=user_home) if container_storage else {"requested": False, "engines": []}
@@ -1957,7 +1972,11 @@ def inspect_host_readiness(
             warnings.append(f"{engine['engine']} container storage could not be fully inspected")
     for name, status in storage.get("size_status", {}).items():
         if status == "partial":
-            warnings.append(f"{name} size is a lower bound because inspection was incomplete")
+            reason = {
+                "entries": "the host scan reached its entry limit",
+                "time": "the host scan reached its time limit",
+            }.get(storage.get("scan_limits", {}).get(name), "inspection was incomplete")
+            warnings.append(f"{name} size is a lower bound because {reason}")
         elif status == "unavailable":
             warnings.append(f"{name} size could not be inspected")
     for name, threshold in _AGENT_STORAGE_WARNING_BYTES.items():

@@ -29,7 +29,7 @@ HOST_STORAGE_ROOTS = {
     "t3_scratch": ".t3/scratch",
     "workspace": "repos",
 }
-_HOST_ENTRY_LIMIT = 250_000
+_HOST_ENTRY_LIMIT = 500_000
 _HOST_SCAN_SECONDS = 5
 _ROOTS = (
     (".cache", "tool-caches", "Rebuildable caches; inspect the largest child and check active tools before choosing a native cleanup command."),
@@ -329,10 +329,10 @@ def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, 
                     if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
                         issue("special_files_skipped")
                         continue
-                    key = (info.st_dev, info.st_ino)
-                    if key in seen:
+                    # The device check above confines this scan to one filesystem.
+                    if info.st_ino in seen:
                         continue
-                    seen.add(key)
+                    seen.add(info.st_ino)
                     bucket = group or (target if stat.S_ISDIR(info.st_mode) else path)
                     allocated = info.st_blocks * 512
                     if (path == "/tmp" and depth == 0 and stat.S_ISDIR(info.st_mode)
@@ -360,7 +360,7 @@ def _scan(path: str, mounts: dict[str, str], budget: dict, *, entry_limit: int, 
                         child = os.open(entry.name, _OPEN_DIRECTORY, dir_fd=descriptor)
                         try:
                             opened = os.fstat(child)
-                            if (opened.st_dev, opened.st_ino) != key:
+                            if not os.path.samestat(opened, info):
                                 issue("changed_during_scan")
                             else:
                                 walk(child, target, bucket, depth + 1)
@@ -444,6 +444,7 @@ def inspect_host_storage(home: str) -> dict:
     budget = {"entries": _HOST_ENTRY_LIMIT, "deadline": time.monotonic() + _HOST_SCAN_SECONDS}
     sizes = {}
     statuses = {}
+    scan_limits = {}
     log_stats = {}
     for name, path in paths.items():
         size = rotated = 0
@@ -457,11 +458,13 @@ def inspect_host_storage(home: str) -> dict:
         # Keep small diagnostics ahead of the potentially much larger workspace.
         row = _scan(path, mounts, budget, entry_limit=_HOST_ENTRY_LIMIT, now=now, on_file=count_file)
         statuses[name] = row["status"]
+        if "scan_limit_reached" in row["issues"]:
+            scan_limits[name] = "entries" if budget["entries"] <= 0 else "time"
         sizes[name] = None if row["status"] == "unavailable" else size
         if name == "t3_logs":
             log_stats = {"current_files": row["files"] - rotated, "rotated_files": rotated,
                          "newest_file_mtime": row["newest_file_mtime"]}
-    return {"paths": paths, "size_bytes": sizes, "size_status": statuses,
+    return {"paths": paths, "size_bytes": sizes, "size_status": statuses, "scan_limits": scan_limits,
             "codex_release_count": release_count, "t3_log_metadata": log_stats}
 
 
