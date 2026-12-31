@@ -18,7 +18,7 @@ from lib.nginx_validation import immutable_asset
 from lib.tool_results import exception_issue, exit_status, failure, from_report, write_result
 from lib.validation import validate_network_port, validate_no_control_characters
 from lib.validators import validate_host
-from lib.web_resources import PageFiles, css_files
+from lib.web_resources import PageFiles, css_files, godot_files
 
 MAX_PAGES = 20
 MAX_ASSETS = 200
@@ -111,6 +111,14 @@ class _Origin:
         return min(15, remaining)
 
     def get(self, target: str) -> _Response:
+        try:
+            return self._get(target)
+        except Exception as exc:
+            # Network errors do not say which request they belong to.
+            exc.add_note(target)
+            raise
+
+    def _get(self, target: str) -> _Response:
         # A server may close an idle connection just as the next request leaves.
         for attempt in range(2):
             reused = self.connection.sock is not None
@@ -295,6 +303,11 @@ def check_site(urls: list[str], *, timeout: int = 60, require_complete: bool = F
                         targets[path].add(kind)
 
             discover(files.links, base)
+            for name, size in godot_files(response.text):
+                if size <= _MAX_BODY:
+                    discover([(name, "asset")], base)
+                else:
+                    site.skipped.update(site.local([name], base))
             for asset in queue:
                 loaded = site.check_asset(asset)
                 if loaded and loaded.content_type == "text/css":
@@ -358,7 +371,8 @@ def run_site_check_command(args: argparse.Namespace) -> int:
         result = check_site(args.urls, timeout=args.timeout, require_complete=args.require_complete,
                             expect_sha256=args.expect_sha256)
     except (OSError, ValueError, SiteCheckError, http.client.HTTPException, zlib.error) as exc:
-        result = failure(exception_issue(exc), str(exc) or type(exc).__name__)
+        request = f" ({exc.__notes__[0]})" if getattr(exc, "__notes__", None) else ""
+        result = failure(exception_issue(exc), (str(exc) or type(exc).__name__) + request)
     if args.json:
         return write_result(result)
     print_site_report(result)
@@ -381,7 +395,12 @@ def print_site_report(result: dict, *, show_digests: bool = True) -> None:
         print(f"  {item['remediation']}")
     if result.get("assets_skipped"):
         print(f"\n{result['assets_skipped']} files were not checked. Check fewer pages at a time.")
+    errors = [item for item in result.get("findings", []) if item["severity"] == "error"]
     if "pages" not in result:
         print(f"Error: {result['error']}")
+    elif errors:
+        # Live checks report the last line, so it names the problem and its address.
+        others = sum(item["count"] for item in errors) - 1
+        print(f"\nFailed: {errors[0]['summary']}: {errors[0]['urls'][0]}" + (f" and {others} more" if others else ""))
     elif not result["findings"] and result["coverage_complete"]:
         print("\nNo delivery problems found.")

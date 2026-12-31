@@ -158,7 +158,8 @@ rewrites and dynamic content can legitimately change the result.
 Errors return 1. Warnings alone return 0, because names only suggest which files are
 fingerprinted. In `pages`, `rechecked` counts the files that a repeat visit asks the
 server about. The check reads page and stylesheet source without running scripts, so
-it misses files that code loads later. It probes a missing script in each requested directory and local base directory. It covers up to 200 files per site and sets
+it misses files that code loads later. It does request the engine and game files
+that a Godot page names in its configuration. It probes a missing script in each requested directory and local base directory. It covers up to 200 files per site and sets
 `coverage_complete` to `false` if it skips any. `--timeout` limits the whole check to
 1–300 seconds (default 60). Verify layout and actions with
 [`agent browser check-page`](../agents/browser-automation.md#check-page-behavior).

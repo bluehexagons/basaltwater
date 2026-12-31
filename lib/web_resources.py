@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from html.parser import HTMLParser
+import json
 import re
 
 
@@ -21,6 +22,19 @@ def css_files(text: str) -> Iterator[tuple[str, str]]:
     for match in _CSS_FILES.finditer(text):
         if match.lastindex:
             yield match[match.lastindex], "stylesheet" if match[0].lower().startswith("@import") else "asset"
+
+
+def godot_files(text: str) -> Iterator[tuple[str, int]]:
+    """Yield the engine and game files, with their sizes, that a Godot web page loads from its script."""
+    # A custom page can rename the configuration, but the engine needs this key.
+    if match := re.search(r'"fileSizes"\s*:\s*(?=\{)', text):
+        try:
+            sizes = json.JSONDecoder().raw_decode(text, match.end())[0]
+        except (ValueError, RecursionError):
+            return
+        for name, size in sizes.items():
+            if type(size) is int:
+                yield name, size
 
 
 class PageFiles(HTMLParser):

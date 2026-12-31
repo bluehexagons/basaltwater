@@ -223,6 +223,18 @@ class SiteCheckTests(unittest.TestCase):
                                     origin + "/guide/"), ["/a.js", "/b.js", "/guide/c.js"])
         self.assertEqual(manifest_site_check._parse_url("http://[::1]:8080/")[0], "http://[::1]:8080")
 
+    def test_godot_engine_and_game_files_are_checked(self):
+        page = '<script src="index.js"></script><script>const GODOT_CONFIG = {"fileSizes":%s,"args":[]};</script>'
+        self.serve("/play/", page % '{"index.pck":9,"index.wasm":9,"big.pck":999999999}')
+        self.serve("/play/index.js", "x", "text/javascript")
+        self.serve("/play/index.wasm", "x", "application/wasm")
+        report, _ = self.findings("/play/")
+        self.assertEqual(report["findings"][0]["urls"], [self.url + "/play/index.pck"])
+        self.assertEqual((report["pages"][0]["assets"], report["assets_skipped"]), (3, 1))
+        for sizes in ("[1]", "{broken", '{"index.pck":"9"}'):
+            self.serve("/play/", page % sizes)
+            self.assertTrue(self.findings("/play/")[0]["ok"], sizes)
+
     def test_coverage_limits_are_visible(self):
         self.serve("/", "".join(f'<img src="/{number}.png">' for number in range(5)))
         for number in range(5):
@@ -269,6 +281,12 @@ class SiteCheckTests(unittest.TestCase):
         code, output = command(self.url)
         self.assertEqual(code, 1)
         self.assertIn("Error: Page refers to a file that did not return status 200 (1)\n  " + self.url + "/gone.js", output)
+        self.assertEqual(output.splitlines()[-1],
+                         f"Failed: Page refers to a file that did not return status 200: {self.url}/gone.js")
+        self.serve("/", '<script src="/gone.js"></script><img src="/lost.png">')
+        self.assertTrue(command(self.url)[1].endswith("/gone.js and 1 more\n"))
+        with patch.object(manifest_site_check._Origin, "_get", side_effect=OSError("No route")):
+            self.assertIn("Error: No route (/guide)", command(self.url + "/guide")[1])
         self.serve("/", "x")
         self.assertIn("No delivery problems found.", command(self.url)[1])
 

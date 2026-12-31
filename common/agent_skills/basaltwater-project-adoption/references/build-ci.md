@@ -69,6 +69,7 @@ See [release and live checks](https://github.com/bluehexagons/basaltwater/blob/m
 "live_checks": {"public": {"argv": ["node", "scripts/check-live.mjs"], "every": "1h"}}
 ```
 
+For a static site, use `["basaltw", "manifest", "check-site", "https://example.com/"]`.
 Run them with `basaltw manifest live-checks`. A machine that the user set up with
 `--live-checks` also runs them on their schedule for its checked out projects.
 

@@ -93,6 +93,19 @@ A check passes when it exits with status 0. Print the reason for a failure last:
 that line becomes the notification. Save screenshots and other evidence in
 `BASALTWATER_EVIDENCE_DIR`, which scheduled runs set.
 
+For a static site, [`check-site`](../reference/cli-project-workflows.md#prepare-and-check-a-manifest)
+is often enough. It fails if a page or a file that it loads is missing. One check
+covers up to 20 pages, including sites of other projects:
+
+```json
+"live_checks": {
+  "site": {
+    "argv": ["basaltw", "manifest", "check-site", "https://example.com/", "https://example.com/guide/"],
+    "every": "1d"
+  }
+}
+```
+
 Run the checks from a checkout with:
 
 ```bash
