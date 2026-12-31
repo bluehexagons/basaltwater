@@ -13,6 +13,8 @@ basaltw info production
 basaltw list --json
 basaltw info --compact
 basaltw cmd production
+basaltw cmd production --last-success
+basaltw cmd production --last-success --multiline > production.review
 ```
 
 `list` filters by host, friendly name, or tag. `info` shows configuration and
@@ -21,6 +23,30 @@ targets and credential-bearing Git URLs from older saved configurations become
 placeholders in terminal output. `list --json` emits recognized metadata and
 sanitized setup arguments, including the same placeholders. Invalid cache
 records stop the inventory with an error.
+
+### Review a collection of setup commands
+
+By default, `cmd` uses the current saved configuration, which can include a
+failed attempt or edits since the last run. Use `--last-success` to reconstruct
+each matching host's latest completed, successful setup or patch. The filter
+uses today's saved hosts, names and tags. The command comes from the run
+record, so its labels and account can differ from today's.
+
+`--multiline` writes just the redacted commands, with shell continuations and
+one option per line. Check the exit status before using the file. If a host
+has no successful run, `--last-success` exits nonzero and prints no commands.
+Write to a fresh review file, since shell redirection truncates the destination
+before the command starts. Review addresses, credential references and
+placeholders before copying commands into your private collection. Passwords
+and one-time sign-in inputs need to be supplied separately.
+
+On Debian, `setup --dry-run` and `patch --dry-run` compare the resulting
+replayable command with that same successful run. A plus adds an option, a
+minus drops one and a tilde marks a value change with the values hidden.
+This compares controller history for the same address in this workspace.
+It cannot detect live drift or distinguish a replacement VM at a reused
+address. An unchanged command may still do work. Removing a selection
+can leave installed software in place.
 
 Saved setup lookups and batch filters use the name and tags in the setup
 arguments, falling back to older display metadata when those fields are

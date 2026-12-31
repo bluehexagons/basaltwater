@@ -244,6 +244,14 @@ basaltw agent doctor 192.168.1.60 agent --all-capabilities --json
 basaltw agent maintenance status 192.168.1.60 agent
 ```
 
+When maintaining setup commands on a controller, preview the edited
+command with `--dry-run`. Check the changes since the last successful run,
+including any coding providers dropped by a patch. To recover the previous
+command even after a failed attempt, run
+`basaltw cmd 192.168.1.60 --last-success --multiline`. See
+[reviewing a collection of setup commands](../operations/operations.md#review-a-collection-of-setup-commands)
+for filtering, redaction and the limits of this comparison.
+
 Use `basaltw info` and `basaltw cmd` before changing a saved VM. Add
 features with `patch`, first using `--dry-run`. To add the approval panel to an
 existing compatible agent VM, run:

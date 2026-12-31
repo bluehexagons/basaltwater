@@ -7,7 +7,7 @@ import os
 import re
 import time
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from collections.abc import Callable, Iterator
 from typing import Optional, Any
 
@@ -112,15 +112,66 @@ def _get_history_path_for_run(host: str, operation: str, end_time: float) -> str
     history_dir = get_history_dir()
     os.makedirs(history_dir, mode=0o700, exist_ok=True)
 
-    normalized_host = host.lower().rstrip(".")
-    safe_host = re.sub(r"[^a-zA-Z0-9._-]", "_", normalized_host)
-    host_hash = hashlib.sha256(normalized_host.encode()).hexdigest()[:8]
+    identity = _cache_filename(host).removesuffix(".json")
     timestamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(end_time))
     run_id = uuid.uuid4().hex[:12]
     return os.path.join(
         history_dir,
-        f"{timestamp}_{operation}_{safe_host}_{host_hash}_{run_id}.json",
+        f"{timestamp}_{operation}_{identity}_{run_id}.json",
     )
+
+
+@dataclass(frozen=True)
+class SuccessfulSetup:
+    config: SetupConfig
+    operation: str
+    end_time: float
+
+    @property
+    def description(self) -> str:
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(self.end_time))
+        return f"last successful {self.operation} on {stamp}"
+
+
+def last_successful_setup(host: str) -> SuccessfulSetup | None:
+    """Read completed controller runs independently of mutable retry state."""
+    directory = get_history_dir()
+    identity = re.escape(_cache_filename(host).removesuffix(".json"))
+    pattern = re.compile(rf"\d{{8}}T\d{{6}}Z_(?:setup|patch)_{identity}_[0-9a-f]{{12}}\.json")
+    try:
+        with os.scandir(directory) as entries:
+            names = sorted((entry.name for entry in entries if pattern.fullmatch(entry.name)), reverse=True)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise StateReadError(directory, "unreadable setup history directory") from exc
+
+    # Names sort by UTC second. Within that second compare actual end times,
+    # since neither the operation nor the random suffix indicates run order.
+    latest: SuccessfulSetup | None = None
+    for name in names:
+        stamp, operation = name.split("_", 2)[:2]
+        if latest and stamp != time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(latest.end_time)):
+            break
+        path = os.path.join(directory, name)
+        data = read_state_object(path)
+        if data is None:
+            raise StateReadError(path, "setup history disappeared during lookup")
+        validate_setup_cache_structure(path, data)
+        end = data.get("end_time")
+        if type(end) not in (int, float):
+            raise StateReadError(path, "invalid setup history end time")
+        try:
+            recorded_stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(end))
+        except (ValueError, OSError, OverflowError) as exc:
+            raise StateReadError(path, "invalid setup history end time") from exc
+        if (data["host"].lower().rstrip(".") != host.lower().rstrip(".")
+                or data.get("operation") != operation or type(data.get("success")) is not bool
+                or recorded_stamp != stamp):
+            raise StateReadError(path, "invalid setup history metadata")
+        if data["success"] and (latest is None or end > latest.end_time):
+            latest = SuccessfulSetup(_decode_setup_cache(path, host, data), operation, end)
+    return latest
 
 
 PROVIDER_BINDING_FIELDS = frozenset({

@@ -607,6 +607,14 @@ def _add_cmd_parser(subparsers) -> None:
     )
     cmd_parser.add_argument("pattern", nargs="?", default=None, help="Optional host, name, or tag filter")
     cmd_parser.add_argument(
+        "--last-success", action="store_true",
+        help="Reconstruct the most recent successful setup or patch from controller history",
+    )
+    cmd_parser.add_argument(
+        "--multiline", action="store_true",
+        help="Print just the redacted commands with one option per line for review and reuse",
+    )
+    cmd_parser.add_argument(
         "--workspace",
         help="Workspace root for saved setups, credentials, known_hosts, and history"
     )
@@ -1026,11 +1034,14 @@ def _public_cache_record(record: JSONDict) -> JSONDict:
     return public
 
 
-def reconstruct_command(config: SetupConfig) -> str:
+def reconstruct_command(config: SetupConfig, *, multiline: bool = False) -> str:
     """Reconstruct the user-facing setup command from cached configuration."""
     from lib.command_display import redacted_setup_parts
 
-    return " ".join(redacted_setup_parts(config.to_setup_command()))
+    parts = redacted_setup_parts(config.to_setup_command())
+    if multiline:
+        return " \\\n  ".join([" ".join(parts[:3]), *parts[3:]])
+    return " ".join(parts)
 
 
 def list_configurations(
@@ -1241,35 +1252,43 @@ def show_info(pattern: Optional[str] = None, *, compact: bool = False) -> int:
     return 0
 
 
-def show_command(pattern: Optional[str] = None) -> int:
+def show_command(pattern: Optional[str] = None, *, last_success: bool = False, multiline: bool = False) -> int:
+    from lib.cache import last_successful_setup
+
     _ensure_imports("SetupConfig")
     configs = _available_configs(pattern)
     if configs is None:
         return 1
     if not configs:
-        if pattern:
-            print(f"No configurations found matching '{pattern}'")
-        else:
-            print("No saved configurations found.")
+        message = f"No configurations found matching '{pattern}'" if pattern else "No saved configurations found."
+        print(message, file=sys.stderr if multiline else sys.stdout)
         return 1
 
+    commands = []
     for config_data in configs:
-        host = config_data.get("host", "Unknown")
-        system_type = config_data.get("system_type", "Unknown")
-        args_dict = cast("JSONDict", config_data.get("args", {}))
-
-        print("=" * 60)
-        print(f"Host: {host}")
-        print(f"System Type: {system_type}")
-        print("-" * 60)
-
+        host = str(config_data["host"])
         try:
-            config = SetupConfig.from_dict(str(host), str(system_type), args_dict)
-            print(reconstruct_command(config))
-        except Exception as exc:
-            print(f"Error reconstructing command: {exc}")
-        print()
+            if last_success:
+                run = last_successful_setup(host)
+                if run is None:
+                    print(f"No successful setup or patch recorded for {host}.", file=sys.stderr)
+                    return 1
+                config = run.config
+            else:
+                config = SetupConfig.from_dict(host, str(config_data["system_type"]), cast("JSONDict", config_data["args"]))
+            command = reconstruct_command(config, multiline=multiline)
+        except (ValueError, TypeError, KeyError, AttributeError, OSError):
+            print(f"Cannot reconstruct command for {host}. Check the saved setup and controller history.", file=sys.stderr)
+            return 1
+        if not multiline:
+            header = ["=" * 60, f"Host: {host}", f"System Type: {config.system_type}"]
+            if last_success:
+                header.append(f"Source: {run.description}")
+            command = "\n".join([*header, "-" * 60, command])
+        commands.append(command)
 
+    # A failed lookup must not leave a partial command collection on stdout.
+    print("\n\n".join(commands))
     return 0
 
 
@@ -1361,6 +1380,10 @@ def _execute_patch_config(config: SetupConfig, *, retry_build_setup: bool = Fals
 
     try:
         runtime_config = prepare_validated_runtime_config(config)
+        if config.dry_run:
+            from lib.setup_preview import print_setup_changes
+
+            print_setup_changes(config)
         if config.web_interface_lan is not None:
             print_web_interface_summary(config)
     except (ValueError, ResourceBusyError, ResourceLockSafetyError) as exc:
@@ -2420,6 +2443,9 @@ def run_setup_command(args: argparse.Namespace) -> int:
         if config.dry_run and automated_setup(config):
             validate_configured_storage_specs(config)
             preflight_setup(config, workspace=getattr(args, "workspace", None))
+            from lib.setup_preview import print_setup_changes
+
+            print_setup_changes(config)
             return print_setup_plan(config)
     except (ValueError, OSError, ResourceBusyError, ResourceLockSafetyError) as exc:
         print(f"Error: {exc}")
@@ -2514,6 +2540,10 @@ def run_setup_command(args: argparse.Namespace) -> int:
         print(f"Error: {exc}")
         return 1
     print_setup_summary(config, description)
+    if config.dry_run:
+        from lib.setup_preview import print_setup_changes
+
+        print_setup_changes(config)
     stopped = [flag for field, flag in _SCHEDULED_COPY_FLAGS.items()
                if cached_config is not None and getattr(cached_config, field) and not getattr(config, field)]
     if stopped:
@@ -3141,7 +3171,7 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
     elif args.command == "info":
         return show_info(args.pattern, compact=getattr(args, "compact", False))
     elif args.command in {"cmd", "command"}:
-        return show_command(args.pattern)
+        return show_command(args.pattern, last_success=args.last_success, multiline=args.multiline)
     elif args.command in {"rm", "remove"}:
         return remove_configurations(args.pattern, args.yes, args.retired)
     elif args.command == "cleanup":

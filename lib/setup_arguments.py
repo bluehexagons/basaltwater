@@ -530,7 +530,7 @@ def setup_arguments(config: SetupConfig, *, include_username: bool = True) -> St
     args.append(shlex.quote(host))
     # Keep all positionals before options for Python 3.11 argparse.
     if include_username:
-        args.append(config.username)
+        args.append(shlex.quote(config.username))
 
     args.extend(headscale_args(config))
     args.switch("--t3code-ready", config.t3code_ready)
