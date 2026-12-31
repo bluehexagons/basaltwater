@@ -155,7 +155,8 @@ know.
 
 Deployment success verifies local service activation and declared health
 endpoints. It does not establish public routing, a backup schedule, or complete
-application workflows. Verify these for each production host:
+application workflows. [Release and live checks](release-and-live-checks.md) can
+automate the workflow and public routing parts. Verify these for each production host:
 
 - Check every deployed hostname from outside the LAN over HTTPS, including
   the expected certificate and application response. Cloudflare Tunnel requires

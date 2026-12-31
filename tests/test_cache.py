@@ -427,6 +427,19 @@ class TestScopedSetupLookup(unittest.TestCase):
             execute.assert_not_called()
         self.assertEqual(basaltwater.get_all_configs(), original)
 
+    def test_build_retry_through_saved_deploy_needs_exactly_one_setup(self):
+        import basaltwater
+
+        self._save_current(host="first.example")
+        self._save_current(host="second.example")
+        with patch("basaltwater._execute_patch_config", return_value=0) as execute:
+            for pattern, expected in (("example", 1), ("first.example", 0)):
+                args = basaltwater.parse_deploy_command_args([pattern, "--yes", "--retry-build-setup"])
+                self.assertEqual(basaltwater.run_deploy_command(args), expected)
+        execute.assert_called_once()
+        self.assertEqual(execute.call_args.args[0].host, "first.example")
+        self.assertEqual(execute.call_args.kwargs, {"retry_build_setup": True})
+
     def test_duplicate_host_in_batch_blocks_all_changes(self):
         import basaltwater
 

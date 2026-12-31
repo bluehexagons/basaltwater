@@ -14,9 +14,11 @@ import os
 import shutil
 import sqlite3
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 import urllib.error
 import urllib.request
 import urllib.response
@@ -35,7 +37,7 @@ from lib.nginx_config import generate_merged_nginx_config
 from lib.operation_state import OperationStateError, OperationStateStore
 from lib.project_manifest import Component, Manifest, parse_manifest
 from lib.state_read import StateReadError
-from lib.systemd_service import generate_managed_service
+from lib.systemd_service import _SANDBOX, generate_managed_service, run_release_check
 
 
 def _static_component(**overrides: object) -> Component:
@@ -168,6 +170,28 @@ class TestGenerateManagedService(unittest.TestCase):
         )
         self.assertIn('Environment="APP_DATA=/var/lib/app"', unit)
         self.assertIn('Environment="APP_QUOTE=a\\"b"', unit)
+
+    def test_release_check_shares_the_sandbox_and_reports_its_output(self):
+        results = [
+            subprocess.CompletedProcess([], 0, "", ""),
+            subprocess.CompletedProcess([], 3, "", ""),
+            subprocess.CompletedProcess([], 0, "lobby refused\nAuthorization: Bearer hidden-value\n", ""),
+        ]
+        arguments = ("app-site-api", "/var/www/site/app --check http://127.0.0.1:8090", "/var/www/site",
+                     "app-site-api", {"APP_DATA": "/var/lib/app"})
+        output = io.StringIO()
+        with patch("lib.systemd_service.run", side_effect=results) as run, redirect_stdout(output):
+            run_release_check(*arguments)
+            with self.assertRaisesRegex(RuntimeError, "exit status 3.*journalctl -u basaltwater-release-check-app-site-api"):
+                run_release_check(*arguments)
+        argv = run.call_args_list[0].args[0]
+        self.assertEqual(argv[argv.index("--") + 1:], ["/var/www/site/app", "--check", "http://127.0.0.1:8090"])
+        for expected in ("--uid=app-site-api", "--gid=app-site-api", "--setenv=APP_DATA=/var/lib/app",
+                         "--property=RuntimeMaxSec=120", *(f"--property={item}" for item in _SANDBOX)):
+            self.assertIn(expected, argv)
+        self.assertFalse(any("ReadWritePaths" in item or "EnvironmentFile" in item for item in argv))
+        self.assertIn("lobby refused", output.getvalue())
+        self.assertNotIn("hidden-value", output.getvalue())
 
     def test_writable_paths_are_explicit(self):
         unit = generate_managed_service(

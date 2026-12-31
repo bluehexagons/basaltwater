@@ -122,6 +122,13 @@ The generated Go environment is a suggestion: verify that the server honors
 those variables. API and frontend hostnames/base URLs also need review. Commit
 the reviewed manifest so developers and CI use the same decisions.
 
+## Check public services
+
+Declare checks of a deployed service or site in `live_checks` instead of a
+scheduled CI job. Basaltwater can run them on an interval from a machine that
+stays on. A service can also reject its own bad releases with `release_check`.
+See [release and live checks](../services/release-and-live-checks.md).
+
 ## Project browser tests
 
 Projects made with Basaltwater own their UI compatibility. Declare the supported

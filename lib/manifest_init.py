@@ -348,6 +348,7 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
         ("validate", "Validate basaltwater.json"),
         ("check", "Check build, CI and release mappings (offline unless --release is set)"),
         ("ci", "Execute explicit CI steps in a trusted local checkout with your environment"),
+        ("live-checks", "Run the project's checks of its public services and sites, or show scheduled results"),
     ):
         command = commands.add_parser(name, help=help_text, description=help_text, allow_abbrev=False)
         command.add_argument("repository", nargs="?", default=".")
@@ -372,6 +373,11 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
             command.add_argument("--stage", choices=_CI_STAGES, help="Run only this stage, without prerequisites")
             command.add_argument("--dry-run", action="store_true", help="Show literal commands without executing them")
             command.add_argument("--timeout", type=int, default=3600, help="Total time in seconds (1–14400, default 3600)")
+        elif name == "live-checks":
+            command.add_argument("--check", action="append", default=[], metavar="NAME", help="Run only this check (repeatable)")
+            command.add_argument("--dry-run", action="store_true", help="Show the checks and their intervals without running them")
+            command.add_argument("--scheduled", action="store_true",
+                                 help="Show the last results of every check scheduled on this machine")
         elif name == "check":
             command.add_argument("--release", metavar="TAG", help="Check mapped archives attached to a published GitHub release on origin")
             command.add_argument("--tag", help="Resolve release archive names for this tag")
@@ -415,7 +421,7 @@ def run_project_manifest_command(args: argparse.Namespace) -> int:
             (getattr(args, "antistatic", False) or getattr(args, "animator", None) or getattr(args, "translations", None))):
         from lib.project_tests.cli import run_command
         return run_command(args)
-    if args.manifest_command in ("ci", "check"):
+    if args.manifest_command in ("ci", "check", "live-checks"):
         from lib.manifest_workflows import run_workflow_command
         return run_workflow_command(args)
     if args.manifest_command == "check-output":
@@ -445,7 +451,7 @@ def run_project_manifest_command(args: argparse.Namespace) -> int:
             manifest = _lazy("load_manifest")(args.repository)
             if manifest is None:
                 raise ValueError("No basaltwater.json found; run basaltw manifest init")
-            result = {"status": "valid", "components": len(manifest.components), "ci_stages": list(manifest.ci), "publishing": manifest.publishing}
+            result = {"status": "valid", "components": len(manifest.components), "ci_stages": list(manifest.ci), "publishing": manifest.publishing, "live_checks": list(manifest.live_checks)}
         if args.json:
             return write_result(success(**result))
         elif args.manifest_command == "check-t3-worktree":

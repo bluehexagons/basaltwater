@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 from collections.abc import Callable
+import shlex
 from typing import Optional
 
+from lib.diagnostic_redaction import redact_diagnostic_text
+from lib.remote_utils import run
 from lib.systemd_values import quote_unit_value
 from lib.unit_transaction import remove_units, replace_units
 from lib.validation import (
@@ -16,6 +19,23 @@ from lib.validation import (
 
 
 SYSTEMD_DIR = "/etc/systemd/system"
+RELEASE_CHECK_SECONDS = 120
+RELEASE_CHECK_UNIT_PREFIX = "basaltwater-release-check-"
+# Default-deny filesystem writes; callers explicitly grant managed persistent
+# paths. A release check runs new code too, so it gets the same restrictions.
+_SANDBOX = (
+    "NoNewPrivileges=true",
+    "PrivateTmp=true",
+    "PrivateDevices=true",
+    "ProtectSystem=strict",
+    "ProtectHome=true",
+    "ProtectControlGroups=true",
+    "ProtectKernelModules=true",
+    "ProtectKernelTunables=true",
+    "LockPersonality=true",
+    "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+    "RestrictSUIDSGID=true",
+)
 
 
 def cleanup_service(service_name: str, *, record_additional_runtime: Callable[[str], None] | None = None) -> None:
@@ -100,19 +120,7 @@ def generate_managed_service(name: str, exec_start: str, working_dir: str,
         f"ExecStart={exec_start}",
         "Restart=always",
         "RestartSec=5",
-        # Default-deny filesystem writes; callers explicitly grant managed
-        # persistent paths above.
-        "NoNewPrivileges=true",
-        "PrivateTmp=true",
-        "PrivateDevices=true",
-        "ProtectSystem=strict",
-        "ProtectHome=true",
-        "ProtectControlGroups=true",
-        "ProtectKernelModules=true",
-        "ProtectKernelTunables=true",
-        "LockPersonality=true",
-        "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
-        "RestrictSUIDSGID=true",
+        *_SANDBOX,
         "",
         "[Install]",
         "WantedBy=multi-user.target",
@@ -140,3 +148,41 @@ def create_managed_service(service_name: str, exec_start: str, working_dir: str,
         description, runtime_env, writable_paths
     )
     _install_and_start_unit(service_name, unit_content)
+
+
+def run_release_check(service_name: str, command: str, working_dir: str, user: str,
+                      runtime_env: Optional[dict[str, str]] = None) -> None:
+    """Run a release's own check as its service user, or raise RuntimeError.
+
+    The check gets the service's sandbox and public environment, but neither
+    its secrets nor its writable paths. Output goes to the journal, because a
+    selected-builder activation has no console to print it on.
+    """
+    validate_no_control_characters(service_name, "systemd service name")
+    validate_systemd_exec_command(command)
+    validate_filesystem_path(working_dir, must_exist=False)
+    unit = RELEASE_CHECK_UNIT_PREFIX + service_name
+    argv = [
+        "/usr/bin/systemd-run", "--no-ask-password", "--quiet", "--wait", "--collect",
+        f"--unit={unit}", f"--uid={user}", f"--gid={user}", f"--working-directory={working_dir}",
+        "--property=Type=exec", f"--property=RuntimeMaxSec={RELEASE_CHECK_SECONDS}",
+        "--property=TimeoutStopSec=5", *(f"--property={item}" for item in _SANDBOX),
+    ]
+    for key, value in (runtime_env or {}).items():
+        validate_environment_variable_name(key)
+        validate_no_control_characters(value, f"systemd environment value for {key}")
+        argv.append(f"--setenv={key}={value}")
+    result = run([*argv, "--", *shlex.split(command)], check=False, capture_output=True,
+                 timeout=RELEASE_CHECK_SECONDS + 30)
+    if result.returncode == 0:
+        return
+    log = run(["/usr/bin/journalctl", f"--unit={unit}.service", "--since=-3min", "--lines=20",
+               "--output=cat", "--no-pager"],
+              check=False, capture_output=True, timeout=30)
+    for line in redact_diagnostic_text(f"{result.stderr or ''}\n{log.stdout or ''}").splitlines():
+        if line.strip():
+            print(f"    {line}")
+    raise RuntimeError(
+        f"Release check for {service_name} failed (exit status {result.returncode}, limit "
+        f"{RELEASE_CHECK_SECONDS} seconds). Its output: journalctl -u {unit}"
+    )

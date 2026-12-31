@@ -11,6 +11,7 @@ see [Storage](../storage/README.md).
 | [Build operations](build-operations.md) | Add sites, update enrollment snapshots, diagnose refusals and choose capacity maintenance |
 | [Deployments and manifests](deployments.md) | Deploy repositories, static sites, services, and multi-component manifests |
 | [Deployment safety](deployment-safety.md) | Persistent data, verified backups, rollback, and safety boundaries |
+| [Release and live checks](release-and-live-checks.md) | Reject a release that fails its own check, and watch public services from another machine |
 | [Internal web and previews](internal-web.md) | Internal HTTPS, live previews, TLS trust, and cleanup |
 | [Signed webhook builds](webhook-builds.md) | Signed webhook intake and shared worker behavior |
 | [GitHub runner](github-runner.md) | Set up and register a dedicated Debian runner through setup or the panel |

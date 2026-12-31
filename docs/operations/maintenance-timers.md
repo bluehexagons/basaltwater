@@ -18,6 +18,7 @@
 | `auto-update-blender.timer` | Sunday at 07:30 plus up to two hours of randomized delay | Debian setups with [Blender](../workstations/blender.md) |
 | `codex-auth-maintenance.timer` | Daily and 15 minutes after boot | Setups with Codex; refreshes file-backed ChatGPT auth only when its cached token is approaching expiry or refresh metadata is overdue |
 | `basaltwater-headscale-watch.timer` | Every 15 minutes | Managed Headscale servers; [reports](../services/headscale-hosting.md#server-checks-and-alerts) what would cut off remote access |
+| `basaltwater-live-checks.timer` | Every 15 minutes; each check has its own interval | Machines with `--live-checks`; [runs](../services/release-and-live-checks.md#run-them-automatically) the selected projects' checks of their public services |
 | `cleanup-maintenance.timer` | Sunday at 03:30 | Security-enabled setups |
 | `user-cache-maintenance.timer` | Daily at 07:00 | Security-enabled setups with a non-root setup user |
 

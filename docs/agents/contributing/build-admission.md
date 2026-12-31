@@ -56,7 +56,9 @@ Expiry is checked again after syncing the activation marker, immediately before
 the callback. If the reservation expires during that sync, the callback does not
 run and the retained marker/digest become uncertain for inspection.
 
-If the action raises, the record becomes `uncertain` when that update can be
+An action that raises `ReleaseRejected` has verified its own rollback. The record
+becomes `cancelled` and releases its artifact digest.
+If the action raises anything else, the record becomes `uncertain` when that update can be
 saved. A process interruption or save error can leave it `activating`. Both
 states block automatic replay. The store has no reconciliation or reset API:
 an operator must inspect the retained record and actual target state, preserve

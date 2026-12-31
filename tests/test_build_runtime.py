@@ -247,6 +247,25 @@ class BuildRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ELF"):
             self.validate(inferred_exports)
 
+    def test_separate_release_check_program_must_also_be_self_contained(self):
+        self.executable()
+        component = {"name": "api", "type": "service", "domain": "{{domain}}", "port": "auto",
+                     "binary": "bin/api", "health": "/up", "artifacts": ["bin/api", "bin/check"],
+                     "release_check": "{{release_dir}}/bin/check --port {{port}}"}
+        manifest = parse_manifest({"version": 1, "components": [component]})
+        with self.assertRaises((ValueError, OSError)):
+            self.validate(manifest)
+        check = self.release / "bin/check"
+        check.write_bytes(b"#!/bin/sh\nexit 0\n")
+        check.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "ELF"):
+            self.validate(manifest)
+        check.write_bytes(_elf64())
+        self.validate(manifest)
+        component["artifacts"] = ["bin/api"]
+        with self.assertRaisesRegex(ValueError, "not covered"):
+            self.validate(parse_manifest({"version": 1, "components": [component]}))
+
     def test_exec_interpreters_and_ambiguous_executable_paths_are_rejected(self):
         self.executable()
         commands = (

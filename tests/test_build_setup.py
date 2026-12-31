@@ -282,7 +282,7 @@ class BuildSetupTests(unittest.TestCase):
         self.assertIn(f"sudo tail -n 12 /var/lib/basaltwater/build-host/logs/{plan.request['request_id']}.log",
                       stdout.getvalue())
         self.assertIn("If that log is missing", stdout.getvalue())
-        self.assertIn("rerun the original setup command with --retry-build-setup", str(caught.exception))
+        self.assertIn("rerun the original command with --retry-build-setup", str(caught.exception))
         self.assertNotIn("--retry-build-setup", str(build_setup.BuildSetupRecoveryRequired(
             caught.exception.journal_path, phase="delivering", failure="operation_failed",
         )))

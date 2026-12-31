@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from lib.builds.admission import DeploymentAdmissionStore
+from lib.builds.admission import DeploymentAdmissionStore, ReleaseRejected
 from lib.builds.manifest import DEBIAN_PLATFORM
 from lib.builds.protocol import (
     DEFAULT_LIMITS,
@@ -24,6 +24,7 @@ from lib.builds.target_service import (
     MAX_ARTIFACT_BUNDLE_BYTES,
     MAX_HEADER_LINE_BYTES,
     MAX_RESPONSE_LINE_BYTES,
+    target_error_codes,
 )
 
 
@@ -498,6 +499,22 @@ class BuildTargetServiceTests(unittest.TestCase):
         self.assertEqual(self.activate_release.call_count, 1)
         self.assertEqual(self.admissions.status(record["operation_id"], owner="alice@example")["state"],
                          "uncertain")
+
+    def test_rejected_release_has_its_own_fixed_code_and_can_be_replaced(self) -> None:
+        record = self.reserve()
+        artifact = b"bundle"
+        digest = hashlib.sha256(artifact).hexdigest()
+        self.exchange(self.stage_message(record, body=artifact), payload=artifact)
+        self.activate_release.side_effect = ReleaseRejected("/srv/private and secret=hidden")
+        response, _payload, line = self.exchange(header(
+            "activate", operation_id=record["operation_id"], generation=record["generation"],
+            request=build_request(), deployment=deployment(), artifact_sha256=digest,
+        ))
+        self.assertEqual((response["ok"], response["error"]), (False, "release_rejected"))
+        self.assertNotIn(b"private", line)
+        self.assertEqual(self.admissions.status(record["operation_id"], owner="alice@example")["state"],
+                         "cancelled")
+        self.assertNotIn("release_rejected", target_error_codes("stage") | target_error_codes("status"))
 
     def test_activation_policy_revocation_is_seen_inside_admission_lock_before_callback(self) -> None:
         record = self.reserve()

@@ -34,7 +34,7 @@ from lib.builds.target_client import (
     BuildTargetClient, TargetConnectionError, TargetOperationUnconfirmed, TargetProtocolError,
     TargetRemoteError, TargetTransportError, _acknowledgement, _admission,
 )
-from lib.builds.target_service import MAX_HEADER_LINE_BYTES, TARGET_ERROR_CODES, TARGET_STAGE_ERROR_CODES, _parse_header
+from lib.builds.target_service import MAX_HEADER_LINE_BYTES, RELEASE_REJECTED, _parse_header, target_error_codes
 from lib.builds.values import file_identity
 from lib.operation_state import OperationRecord, OperationStateError, OperationStateStore
 
@@ -113,8 +113,10 @@ class DeliveryStepError(RuntimeError):
         else:
             outcome = "client operation failed"
         target_stage = endpoint == "Target" and method == "stage"
-        codes = TARGET_STAGE_ERROR_CODES if target_stage else TARGET_ERROR_CODES
-        if code in codes:
+        codes = target_error_codes(method if endpoint == "Target" else "")
+        if code == RELEASE_REJECTED and method == "activate":
+            outcome = "the new release failed its checks and the target rolled it back"
+        elif code in codes:
             outcome += f", service code {code}"
         identity = f" for {plan.deployment['application']} (request {plan.request['request_id']})" if plan else ""
         self.target_stage_failure = None
@@ -572,7 +574,12 @@ class BuildDeliveryController:
                         active_plan = plan
                         save(entry, "activating")
                         report(f"{entry['application']} · Activating staged deployment")
-                        acknowledgement = invoke(self.target, "activate", **self._mutation(plan, entry))
+                        try:
+                            acknowledgement = invoke(self.target, "activate", **self._mutation(plan, entry))
+                        except DeliveryStepError as error:
+                            if error.service_code == RELEASE_REJECTED:
+                                entry["rejected"] = True
+                            raise
                         entry["activation_receipt"] = _acknowledgement(
                             acknowledgement, "activate", self._mutation(plan, entry),
                         )

@@ -22,6 +22,8 @@ In addition to the common fields (`name`, `type`, `domain`, `path`, `build`, and
   systemd unit; values may use deploy-time templates. EnvironmentFile entries
   take precedence over matching `Environment=` values;
 - `health`: optional URL path polled on `127.0.0.1:port` after startup;
+- `release_check`: optional command from the release that must succeed after
+  `health` passes. See [release checks](release-and-live-checks.md#release-checks);
 - `reverse_proxy`: set false for a worker or internal service that should not
   receive an Nginx route;
 - `sqlite_backup`: optional absolute or templated SQLite database path backed
@@ -73,7 +75,7 @@ builders and retained artifact refresh, use [the flow above](deployments-selecte
 - Existing release files are replaced only after services are stopped. Static
   files are owned by the deployment user. For ordinary static components,
   writes through a build-time file handle cannot change the served copy. A
-  service or health-check failure restores the previous release, including
+  service, health or release check failure restores the previous release, including
   its static files.
 - Static and manifest deployments stage in a private sibling directory and
   [swap it with the active tree](deployment-safety.md) in one step. A staging

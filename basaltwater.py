@@ -492,8 +492,8 @@ def _populate_setup_parser(setup_parser: argparse.ArgumentParser) -> None:
     )
     build_recovery.add_argument(
         "--retry-build-setup", action="store_true",
-        help=("Resume a retained --build-on build, download, verification, or stage, or retry after a verified terminal failure or "
-              "unadmitted submission before activation"),
+        help=("Resume a retained --build-on build, download, verification, or stage, or retry after a verified terminal failure, "
+              "unadmitted submission before activation, or release that the target rejected"),
     )
     _attach_tailscale_completer(setup_parser)
 
@@ -515,6 +515,7 @@ def _populate_patch_parser(patch_parser: argparse.ArgumentParser) -> None:
         help="Pin the independently verified CA file hash for one saved panel without replacing other targets.",
     )
     _attach_tailscale_completer(patch_parser)
+    _add_retry_build_setup(patch_parser)
 
 
 def _add_shares_parser(subparsers) -> None:
@@ -1330,7 +1331,7 @@ def remove_configurations(pattern: str, force: bool, retired: bool = False) -> i
     return 0 if count == len(configs) else 1
 
 
-def _execute_patch_config(config: SetupConfig) -> int:
+def _execute_patch_config(config: SetupConfig, *, retry_build_setup: bool = False) -> int:
     _ensure_imports(
         "REMOTE_SCRIPT_PATH", "ResourceBusyError", "ResourceLockSafetyError",
         "adopt_verified_network_host", "get_last_remote_access_details",
@@ -1370,7 +1371,7 @@ def _execute_patch_config(config: SetupConfig) -> int:
     replaced_cache_host: Optional[str] = None
     start_time = time.time()
     returncode = 1
-    build_options = {}
+    build_options = {"retry_build_setup": True} if retry_build_setup else {}
     if config.build_on and not config.dry_run:
         build_options["publish_build_profile"] = lambda: save_setup_command(
             config, start_time=start_time, success=True, operation="patch",
@@ -2210,6 +2211,13 @@ def _refresh_existing_managed_guest_host_keys(
     )
 
 
+def _add_retry_build_setup(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--retry-build-setup", action="store_true",
+        help="Resume an interrupted build delivery, or replace a failed build or rejected release",
+    )
+
+
 def add_deploy_command_arguments(
     parser: argparse.ArgumentParser,
     *,
@@ -2223,6 +2231,7 @@ def add_deploy_command_arguments(
         action="store_true",
         help="Deploy the latest versions of packages and releases, bypassing the release age policy",
     )
+    _add_retry_build_setup(parser)
     if include_workspace:
         parser.add_argument(
             "--workspace",
@@ -2249,12 +2258,17 @@ def run_deploy_command(args: argparse.Namespace) -> int:
         args.pattern,
         args.yes,
         getattr(args, "deploy_latest", False),
+        **({"retry_build_setup": True} if getattr(args, "retry_build_setup", False) else {}),
     )
 
 
-def deploy_configurations(pattern: str, force: bool, deploy_latest: bool = False) -> int:
+def deploy_configurations(pattern: str, force: bool, deploy_latest: bool = False,
+                          *, retry_build_setup: bool = False) -> int:
     configs = _batch_configs(pattern)
     if not configs:
+        return 1
+    if retry_build_setup and len(configs) != 1:
+        print("Error: --retry-build-setup needs a filter that matches one saved setup")
         return 1
 
     print(f"Found {len(configs)} configuration(s) to deploy:")
@@ -2286,7 +2300,7 @@ def deploy_configurations(pattern: str, force: bool, deploy_latest: bool = False
             _ensure_imports("SetupConfig")
             config = SetupConfig.from_dict(host, system_type, cast("JSONDict", args_dict))
             config.deploy_latest = deploy_latest
-            if _execute_patch_config(config) != 0:
+            if _execute_patch_config(config, **({"retry_build_setup": True} if retry_build_setup else {})) != 0:
                 failures += 1
         except Exception as exc:
             print(f"Error creating config for {host}: {exc}")
@@ -2914,7 +2928,9 @@ def run_patch_command(args: argparse.Namespace) -> int:
     except (EOFError, KeyboardInterrupt, ValueError, OSError, ResourceBusyError, ResourceLockSafetyError) as exc:
         print(f"Error: {exc}")
         return 1
-    return _execute_patch_config(merged_config)
+    return _execute_patch_config(
+        merged_config, **({"retry_build_setup": True} if getattr(args, "retry_build_setup", False) else {}),
+    )
 
 
 def _apply_share_updates(config: SetupConfig, args: argparse.Namespace) -> None:

@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import lib.builds.admission as build_admission
-from lib.builds.admission import DeploymentAdmissionStore
+from lib.builds.admission import DeploymentAdmissionStore, ReleaseRejected
 from lib.builds.protocol import DEFAULT_LIMITS
 
 
@@ -249,6 +249,19 @@ class BuildAdmissionTests(unittest.TestCase):
             self.activate(record, action=action)
         action.assert_not_called()
         self.assertEqual(self.path.read_bytes(), corrupted)
+
+    def test_rejected_release_cancels_its_admission_and_a_newer_one_activates(self) -> None:
+        rejected = self.reserve(key="1" * 32)
+        with self.assertRaises(ReleaseRejected):
+            self.activate(rejected, action=Mock(side_effect=ReleaseRejected("rolled back")))
+        reopened = DeploymentAdmissionStore(self.path, clock=self.clock)
+        status = reopened.status(rejected["operation_id"], owner="controller")
+        self.assertEqual((status["state"], status["artifact_sha256"]), ("cancelled", None))
+        with self.assertRaisesRegex(ValueError, "cancelled"):
+            self.activate(rejected, action=Mock())
+        newer = self.reserve(key="2" * 32)
+        self.activate(newer, action=Mock(return_value={"release": "r2"}))
+        self.assertEqual(self.store.status(newer["operation_id"], owner="controller")["state"], "completed")
 
     def test_action_exception_and_final_save_failure_block_replay(self) -> None:
         crashed = self.reserve(key="1" * 32)

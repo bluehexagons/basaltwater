@@ -72,8 +72,16 @@ health before reopening the routes. Direct backend connections and public UDP
 listeners are outside this Nginx pause. Trusted local replay continues to use its
 existing setup transaction.
 
+An ordinary failure while replacing the release is not uncertain when neither
+the manifest nor the Nginx operation record remains. The activator then completes
+its guard as `rolled_back`, records a redacted reason in
+`activation.json.last.json` and raises `ReleaseRejected`. The admission becomes
+`cancelled` and the transport reports `release_rejected`, so a newer generation
+can activate. Interruptions, paused routes, incomplete recovery and every later
+failure keep the guard described below.
+
 Release activation, Nginx reconciliation and registry persistence are separate
-durable boundaries. Failure or interruption retains the operation guard and
+durable boundaries. Any other failure or interruption retains the operation guard and
 requires inspection; this adapter does not automatically replay or promise an
 atomic rollback across all three. The admission store retains its independent
 uncertain-activation guard. Preserve both records and actual service/route state

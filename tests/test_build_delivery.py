@@ -675,6 +675,17 @@ class TestBuildDelivery(BuildDeliveryFixture, unittest.TestCase):
         self.assertIn("operation_id", second)
         self.assertEqual(self.target.activate.call_count, 2)
 
+    def test_rejected_release_is_recorded_and_named(self) -> None:
+        self.target.activate.side_effect = lambda **fields: (_ for _ in ()).throw(
+            TargetOperationUnconfirmed("activate", fields, code="release_rejected"))
+        with self.assertRaises(DeliveryRecoveryRequired) as caught:
+            self.controller.deliver(self.plans)
+        first, second = self.entries()
+        self.assertEqual((first["status"], first["rejected"]), ("activating", True))
+        self.assertNotIn("rejected", second)
+        self.assertEqual(self.target.activate.call_count, 1)
+        self.assertIn("the target rolled it back", str(caught.exception.__cause__))
+
     def test_uncertain_artifact_publication_retains_exact_file(self) -> None:
         def download(*args):
             self.download(*args)

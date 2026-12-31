@@ -913,6 +913,16 @@ def _add_software_arguments(parser: argparse.ArgumentParser, *, for_remote: bool
     )
 
 
+def _add_live_check_arguments(parser: argparse.ArgumentParser) -> None:
+    """Scheduled checks of public services and sites."""
+    live_checks = parser.add_mutually_exclusive_group()
+    live_checks.add_argument("--live-checks", action="append", metavar="GIT_URL",
+                             help="Run the live_checks in this repository's basaltwater.json on their schedule and "
+                                  "report failures; runs its code as the setup account; repeat as needed")
+    live_checks.add_argument("--no-live-checks", dest="live_checks", action="store_const", const=[],
+                             help="Remove the scheduled live checks")
+
+
 def _add_publishing_arguments(parser: argparse.ArgumentParser) -> None:
     """Game and release publishing."""
     parser.add_argument("--publishing-tool", dest="publishing_tools", action="append", choices=PUBLISHING_TOOLS,
@@ -1921,6 +1931,7 @@ def add_setup_arguments(
     _add_package_arguments(parser, for_remote=for_remote)
     _add_software_arguments(parser, for_remote=for_remote)
     _add_publishing_arguments(parser)
+    _add_live_check_arguments(parser)
     _add_agent_tool_arguments(parser, for_remote=for_remote)
     _add_web_interface_arguments(parser, for_remote=for_remote)
     _add_panel_arguments(parser, for_remote=for_remote)

@@ -24,6 +24,7 @@ from lib.builds.protocol import (
     MAX_DESCRIPTOR_BYTES, decode_document, encode_document, parse_build_request, request_digest,
 )
 from lib.builds.target_policy import parse_target_deployment
+from lib.builds.target_service import RELEASE_REJECTED
 from lib.operation_state import OperationRecord, _record_from_dict
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_host
@@ -275,11 +276,12 @@ def _applications(value: object, plans: list[dict[str, Any]]) -> list[dict[str, 
     _require(isinstance(entries, list) and len(entries) == len(plans))
     operations = set()
     for entry, plan in zip(entries, plans):
-        _fields(entry, _BASE_ENTRY, _ADMISSION | _ARTIFACT | {"build_state", "stage_receipt", "activation_receipt"})
+        _fields(entry, _BASE_ENTRY, _ADMISSION | _ARTIFACT | {"build_state", "stage_receipt", "activation_receipt", "rejected"})
         _require(all(entry[key] == plan[key] for key in _BASE_ENTRY - {"status"}))
         phase = entry["status"]
         _require(isinstance(phase, str) and phase in _APP_PHASES)
         index = _APP_PHASES.index(phase)
+        _require("rejected" not in entry or (entry["rejected"] is True and phase == "activating"))
         # Producer saves returned IDs before progressing beyond reserving.
         _require(bool(_ADMISSION & set(entry)) == bool(_ADMISSION <= set(entry)))
         _require((_ADMISSION <= set(entry)) == (index >= 2))
@@ -414,6 +416,7 @@ def _inspect(
                      "artifact_sha256": entry.get("artifact_sha256"), "artifact_size": entry.get("artifact_size"),
                      "stage_acknowledgement": entry.get("stage_receipt"),
                      "activation_acknowledgement": entry.get("activation_receipt"),
+                     "activation_rejected": entry.get("rejected", False),
                      "unresolved_intent": {"reserving": "reserve", "submitting": "submit", "building": "build",
                                            "downloading": "download", "verifying": "verify", "staging": "stage",
                                            "activating": "activate"}.get(phase)})
@@ -483,10 +486,13 @@ def _delivery_retry_reason(report: dict[str, Any], operation: OperationRecord) -
     if (setup_history(operation) != ("bootstrapping", "delivering", "recovery_required")
             or report["delivery"]["status"] != "recovery_required"):
         return None
-    interrupted = [item for item in report["applications"] if item["local_status"] not in {"staged", "reserved"}]
+    interrupted = [item for item in report["applications"]
+                   if item["local_status"] not in {"staged", "reserved", "completed"}]
     if len(interrupted) != 1:
         return None
     entry = interrupted[0]
+    if entry["activation_rejected"]:
+        return RELEASE_REJECTED
     if entry["local_status"] == "submitting":
         return "submission_unconfirmed"
     return None
@@ -503,9 +509,10 @@ def load_retryable_delivery(journal: str, operation: OperationRecord, *,
             raise ValueError("Build setup retry requires the original setup configuration and saved builder.")
         if _delivery_retry_reason(report, operation) not in {
             *REPLACEABLE_BUILD_FAILURES.values(), "build_wait_interrupted", "submission_unconfirmed",
+            RELEASE_REJECTED,
         }:
             raise ValueError("Build setup retry requires an acknowledged build or interrupted submission "
-                             "before any activation.")
+                             "before any activation, or a release that the target rejected.")
         evidence.verify()
     return report["applications"]
 

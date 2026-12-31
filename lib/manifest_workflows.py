@@ -83,6 +83,52 @@ def _ci(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> dict
     return success(status="passed", completed_steps=len(steps), step_results=results)
 
 
+def _interval(seconds: int | None) -> str:
+    if seconds is None:
+        return "on request"
+    size, unit = next((size, unit) for size, unit in ((86400, "d"), (3600, "h"), (60, "m")) if seconds % size == 0)
+    return f"every {seconds // size}{unit}"
+
+
+def _live_checks(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> dict:
+    from lib.live_checks import run_check
+
+    checks = manifest.live_checks if manifest else {}
+    if not checks:
+        raise ValueError("Add live_checks to basaltwater.json before running them.")
+    unknown = sorted(set(args.check) - set(checks))
+    if unknown:
+        raise ValueError(f"No live check named {', '.join(unknown)}. Choose from {', '.join(checks)}.")
+    selected = {name: check for name, check in checks.items() if not args.check or name in args.check}
+    if args.dry_run:
+        return success(status="preview", effect="none", live_checks=[
+            {"check": name, "status": _interval(check.every), "timeout": check.timeout, "argv": check.step.argv,
+             "directory": check.step.directory, "env_names": sorted(check.step.env)}
+            for name, check in selected.items()])
+    results = []
+    for name, check in selected.items():
+        _output(f"[{name}] {shlex.join(check.step.argv)}\n")
+        started = time.perf_counter_ns()
+        status, message = run_check(root, check, dict(os.environ), _output)
+        results.append({"check": name, "status": status, "message": message,
+                        "elapsed_ms": (time.perf_counter_ns() - started) // 1_000_000})
+    failed = [item["check"] for item in results if item["status"] != "passed"]
+    if failed:
+        return failure("command_failed", f"Live checks failed: {', '.join(failed)}.", effect="unknown", live_checks=results)
+    return success(status="passed", live_checks=results)
+
+
+def _scheduled_live_checks() -> dict:
+    from lib.live_checks import scheduled_results
+
+    results = scheduled_results()
+    failed = sum(item["status"] == "failed" for item in results)
+    if failed:
+        return failure("command_failed", f"{failed} scheduled live check(s) failing.", effect="none", live_checks=results)
+    return success(status="scheduled", effect="none", live_checks=results, guidance=[] if results else [
+        "No scheduled results on this machine. Select repositories with setup or patch --live-checks GIT_URL."])
+
+
 def review_build(root: Path, manifest: Manifest) -> tuple[dict, list[str]]:
     """Describe declared CI and components with the problems found in them, without running code."""
     problems = []
@@ -152,6 +198,9 @@ def _check(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> d
                         "No explicit ci steps. Local CI does not execute deployment hooks.")
         if manifest.publishing and not mappings:
             guidance.append("Publishing languages describe communications. Add .basaltwater/publishing.json for GitHub archive mappings.")
+    if manifest and manifest.live_checks:
+        guidance.append("Live checks run with basaltw manifest live-checks: " + ", ".join(
+            f"{name} ({_interval(check.every)})" for name, check in manifest.live_checks.items()))
     details = dict(manifest=manifest is not None, **build,
                    release_assets=mappings, testing_only=args.testing_only, guidance=guidance)
     if issues:
@@ -159,7 +208,22 @@ def _check(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> d
     return success(status="checked", **details)
 
 
+def _print_live_checks(rows: list[dict]) -> None:
+    for row in rows:
+        label = row.get("check") or "all checks"
+        if row.get("repository"):
+            label = f"{row['repository'].rsplit('/', 1)[-1].removesuffix('.git')} · {label}"
+        checked = (time.strftime(" · checked %Y-%m-%d %H:%M", time.localtime(row["checked"]))
+                   if row.get("checked") else "")
+        message = f" · {row['message']}" if row.get("message") else ""
+        command = f" · {shlex.join(row['argv'])}" if "argv" in row else ""
+        print(f"{label}: {row['status']}{checked}{message}{command}")
+        if row["status"] == "failed" and row.get("log"):
+            print(f"  Output: {row['log']}")
+
+
 def _print_report(result: dict) -> None:
+    _print_live_checks(result.get("live_checks", []))
     if "steps" in result:
         for step in result["steps"]:
             names = ", ".join(step["env_names"])
@@ -193,12 +257,19 @@ def _print_report(result: dict) -> None:
 
 def run_workflow_command(args: argparse.Namespace) -> int:
     try:
+        if getattr(args, "scheduled", False):
+            result = _scheduled_live_checks()
+            if args.json:
+                return write_result(result)
+            _print_report(result)
+            return exit_status(result)
         validate_filesystem_path(args.repository, must_exist=True)
         root = Path(args.repository).resolve()
         if not root.is_dir():
             raise ValueError("Manifest repository must be a directory.")
         manifest = load_manifest(str(root))
-        result = (_ci if args.manifest_command == "ci" else _check)(root, manifest, args)
+        command = {"ci": _ci, "live-checks": _live_checks}.get(args.manifest_command, _check)
+        result = command(root, manifest, args)
     except (OSError, ValueError) as exc:
         result = failure(exception_issue(exc), str(exc), stage="preflight", effect="none")
     if args.json:

@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 import uuid
 
 from lib.builds.manifest import DEBIAN_PLATFORM, validate_manifest_request
-from lib.builds.admission import DeploymentAdmissionStore
+from lib.builds.admission import DeploymentAdmissionStore, ReleaseRejected
 from lib.builds.artifacts import create_artifact
 from lib.builds.protocol import DEFAULT_LIMITS, encode_document
 from lib.builds.target_activation import TargetReleaseActivator, parse_expected_releases
@@ -23,7 +23,8 @@ from lib.builds.target_policy import authorize_target_deployment
 from lib.builds.target_routing import save_target_routing
 from lib.config import SetupConfig
 from lib.deployment import DeploymentOrchestrator
-from lib.nginx_config import generate_merged_nginx_config
+from lib.nginx_config import NginxPauseRecoveryRequired, generate_merged_nginx_config
+from lib.operation_state import OperationStateStore
 from lib.systemd_service import generate_managed_service
 from tests.test_manifest_deploy import _prebuilt_elf64
 
@@ -731,6 +732,60 @@ class TargetReleaseActivationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unfinished"):
             self.activate(bindings, request, generation=2)
         self.assertEqual(self.deploy.call_count, 1)
+
+    def test_verified_rollback_leaves_no_guard_and_the_next_release_activates(self):
+        bindings, request = self.inputs()
+        admissions = self.admission_store()
+        self.admit_release(admissions, bindings, request)
+        before = (self.state / "releases.json").read_bytes()
+        self.deploy.side_effect = RuntimeError("Release check failed: token=hidden-value")
+        with self.assertRaises(ReleaseRejected) as caught:
+            self.admit_release(admissions, bindings, request)
+        self.assertNotIn("hidden-value", str(caught.exception))
+        self.assertFalse((self.state / "activation.json").exists())
+        self.assertEqual((self.state / "releases.json").read_bytes(), before)
+        last = json.loads((self.state / "activation.json.last.json").read_text())
+        self.assertEqual(last["outcome"], "rolled_back")
+        self.assertIn("Release check failed", last["operation"]["context"]["reason"])
+        self.assertNotIn("hidden-value", json.dumps(last))
+        self.deploy.side_effect = self.deploy_prebuilt
+        self.assertEqual(self.activate(bindings, request, generation=3)["generation"], 3)
+
+    def test_unverified_rollback_stays_guarded(self):
+        def leave(path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            OperationStateStore(str(path)).begin("test", "resource", "phase")
+
+        nginx = self.root / "nginx-operation.json"
+        self.enterContext(patch("lib.builds.target_activation.nginx_operation_path", return_value=str(nginx)))
+        for label in ("manifest", "nginx", "paused"):
+            with self.subTest(label=label):
+                bindings, request = self.inputs(label, domain=label + ".example")
+
+                def fail(manager, *_args, **_kwargs):
+                    if label == "manifest":
+                        leave(Path(manager._get_persistent_root(label)) / "manifest-operation.json")
+                    elif label == "nginx":
+                        leave(nginx)
+                    else:
+                        raise NginxPauseRecoveryRequired("routes paused")
+                    raise RuntimeError("release failed")
+
+                self.deploy.side_effect = fail
+                with self.assertRaises(RuntimeError) as caught:
+                    self.activate(bindings, request)
+                self.assertNotIsInstance(caught.exception, ReleaseRejected)
+                marker = json.loads((self.state / "activation.json").read_text())
+                self.assertEqual(marker["status"], "recovery_required")
+                (self.state / "activation.json").unlink()
+                nginx.unlink(missing_ok=True)
+
+    def test_interruption_during_activation_stays_guarded(self):
+        bindings, request = self.inputs()
+        self.deploy.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.activate(bindings, request)
+        self.assertTrue((self.state / "activation.json").exists())
 
     def test_registry_save_failure_after_publication_stays_guarded(self):
         bindings, request = self.inputs()

@@ -111,6 +111,7 @@ _SERVICE_FIELDS = {
     "runtime_env",
     "reverse_proxy",
     "health",
+    "release_check",
     "working_dir",
     "sqlite_backup",
     "backup_retention",
@@ -155,6 +156,8 @@ class Component:
     # prebuilt packaging/export selection; appended to preserve positional callers
     artifacts: Optional[StrList] = None
     runtime_binding: Optional[str] = None
+    # service: command that must succeed before a new release receives traffic
+    release_check: Optional[str] = None
 
     @property
     def is_static(self) -> bool:
@@ -217,6 +220,16 @@ class WorkflowStep:
 
 
 @dataclass
+class LiveCheck:
+    """A repository command that checks what the project has published."""
+
+    step: WorkflowStep
+    # Seconds between scheduled runs, or None to run it only on request.
+    every: Optional[int] = None
+    timeout: int = 600
+
+
+@dataclass
 class Manifest:
     """A parsed, validated ``basaltwater.json``."""
 
@@ -226,6 +239,7 @@ class Manifest:
     publishing: dict = field(default_factory=dict)
     # None keeps marker-based detection; an explicit list replaces it.
     build_runtimes: Optional[StrList] = None
+    live_checks: dict[str, LiveCheck] = field(default_factory=dict)
 
 
 def load_manifest(repo_path: str) -> Optional[Manifest]:
@@ -302,6 +316,7 @@ def resolve_public_udp(manifest: Optional[Manifest], enabled: bool) -> Optional[
         components.append(replace(
             component,
             exec=None if component.exec is None else settle(component.exec),
+            release_check=None if component.release_check is None else settle(component.release_check),
             runtime_env={key: settle(value) for key, value in component.runtime_env.items()},
             public_udp=list(component.public_udp) if enabled else [],
         ))
@@ -363,7 +378,7 @@ def parse_manifest(data: object) -> Manifest:
     if not isinstance(data, dict):
         raise ValueError(f"{MANIFEST_FILENAME} must be a JSON object")
 
-    _reject_unknown_keys(data, {"version", "components", "ci", "publishing", "build_runtimes"}, MANIFEST_FILENAME)
+    _reject_unknown_keys(data, {"version", "components", "ci", "publishing", "build_runtimes", "live_checks"}, MANIFEST_FILENAME)
 
     version = data.get("version")
     if type(version) is not int or version != SUPPORTED_VERSION:
@@ -374,9 +389,10 @@ def parse_manifest(data: object) -> Manifest:
     ci = _parse_ci(data.get("ci", {}))
     publishing = parse_publishing(data["publishing"]) if "publishing" in data else {}
     build_runtimes = _parse_build_runtimes(data["build_runtimes"]) if "build_runtimes" in data else None
+    live_checks = _parse_live_checks(data.get("live_checks", {}))
     components_raw = data.get("components")
-    if not isinstance(components_raw, list) or (not components_raw and not ci and not publishing):
-        raise ValueError("'components' must be a non-empty array unless CI or publishing is declared")
+    if not isinstance(components_raw, list) or not (components_raw or ci or publishing or live_checks):
+        raise ValueError("'components' must be a non-empty array unless CI, publishing or live checks are declared")
     if len(components_raw) > 100:
         raise ValueError("'components' must contain at most 100 entries")
 
@@ -390,7 +406,7 @@ def parse_manifest(data: object) -> Manifest:
         components.append(component)
 
     return Manifest(version=version, components=components, ci=ci, publishing=publishing,
-                    build_runtimes=build_runtimes)
+                    build_runtimes=build_runtimes, live_checks=live_checks)
 
 
 def _parse_build_runtimes(value: object) -> StrList:
@@ -414,26 +430,48 @@ def _parse_ci(data: object) -> dict[str, list[WorkflowStep]]:
     for stage, commands in data.items():
         if not isinstance(commands, list) or not 1 <= len(commands) <= 100:
             raise ValueError(f"ci.{stage} must contain 1–100 command objects")
-        steps = []
-        for command in commands:
-            where = f"ci.{stage}"
-            if not isinstance(command, dict):
-                raise ValueError(f"{where} commands must be objects with argv")
-            _reject_unknown_keys(command, {"argv", "directory", "env"}, where)
-            argv = command.get("argv")
-            if not isinstance(argv, list) or not 1 <= len(argv) <= 100:
-                raise ValueError(f"{where}.argv must contain 1–100 literal arguments")
-            for argument in argv:
-                if not isinstance(argument, str) or not argument or len(argument) > 4096:
-                    raise ValueError(f"{where}.argv arguments must be non-empty strings of at most 4096 characters")
-                validate_no_control_characters(argument, f"{where} argument")
-            directory = command.get("directory", ".")
-            if not isinstance(directory, str) or not directory:
-                raise ValueError(f"{where}.directory must be a repository-relative path")
-            _require_repo_relative(directory, "directory", where)
-            steps.append(WorkflowStep(list(argv), directory, _parse_env(command.get("env"), where)))
-        workflows[stage] = steps
+        workflows[stage] = [_parse_step(command, f"ci.{stage}") for command in commands]
     return workflows
+
+
+def _parse_step(command: object, where: str, extra: frozenset[str] = frozenset()) -> WorkflowStep:
+    if not isinstance(command, dict):
+        raise ValueError(f"{where} commands must be objects with argv")
+    _reject_unknown_keys(command, {"argv", "directory", "env"} | extra, where)
+    argv = command.get("argv")
+    if not isinstance(argv, list) or not 1 <= len(argv) <= 100:
+        raise ValueError(f"{where}.argv must contain 1–100 literal arguments")
+    for argument in argv:
+        if not isinstance(argument, str) or not argument or len(argument) > 4096:
+            raise ValueError(f"{where}.argv arguments must be non-empty strings of at most 4096 characters")
+        validate_no_control_characters(argument, f"{where} argument")
+    directory = command.get("directory", ".")
+    if not isinstance(directory, str) or not directory:
+        raise ValueError(f"{where}.directory must be a repository-relative path")
+    _require_repo_relative(directory, "directory", where)
+    return WorkflowStep(list(argv), directory, _parse_env(command.get("env"), where))
+
+
+def _parse_live_checks(data: object) -> dict[str, LiveCheck]:
+    if not isinstance(data, dict) or len(data) > 20:
+        raise ValueError("live_checks must be an object with at most 20 named checks")
+    checks = {}
+    for name, entry in data.items():
+        if not _NAME_PATTERN.fullmatch(name) or len(name) > 64:
+            raise ValueError(f"live_checks name {name!r} must be at most 64 lowercase letters, numbers and hyphens")
+        where = f"live_checks.{name}"
+        step = _parse_step(entry, where, frozenset({"every", "timeout"}))
+        every = entry.get("every")
+        if every is not None:
+            match = re.fullmatch(r"([1-9][0-9]{0,3})([mhd])", every) if isinstance(every, str) else None
+            every = int(match[1]) * {"m": 60, "h": 3600, "d": 86400}[match[2]] if match else 0
+            if not 15 * 60 <= every <= 7 * 86400:
+                raise ValueError(f"{where}.every must be from 15m through 7d, for example 1h")
+        timeout = entry.get("timeout", LiveCheck.timeout)
+        if type(timeout) is not int or not 1 <= timeout <= 3600:
+            raise ValueError(f"{where}.timeout must be 1 through 3600 seconds")
+        checks[name] = LiveCheck(step, every, timeout)
+    return checks
 
 
 def _parse_component(entry: object, index: int) -> Component:
@@ -563,6 +601,17 @@ def _parse_service(entry: dict, where: str, common: dict) -> Component:
     if health is not None:
         validate_no_control_characters(health, f"{where} health")
 
+    release_check = entry.get("release_check")
+    if release_check is not None:
+        if not isinstance(release_check, str) or not release_check:
+            raise ValueError(f"{where}: release_check must be a non-empty command")
+        if health is None:
+            raise ValueError(f"{where}: release_check needs health, which tells it when the service has started")
+        validate_systemd_exec_command(release_check, f"{where} release_check")
+        _validate_placeholders(release_check, "release_check", where, udp_names)
+        from lib.manifest_serving import release_check_binary
+        release_check_binary(release_check)
+
     working_dir = entry.get("working_dir")
     if working_dir is not None:
         if not isinstance(working_dir, str) or not working_dir:
@@ -603,6 +652,7 @@ def _parse_service(entry: dict, where: str, common: dict) -> Component:
         sqlite_backup=sqlite_backup,
         backup_retention=backup_retention,
         public_udp=public_udp,
+        release_check=release_check,
         **common,
     )
 

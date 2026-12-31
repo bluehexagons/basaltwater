@@ -59,6 +59,19 @@ separate test command. Keep write fixes and browser setup explicit.
    `manifest check --json` supplies each static component's `check_output_argv`
    and `rehearse_argv`. The latter checks a snapshot on a private Nginx socket.
 
+## Checks of a deployed project
+
+Replace a scheduled CI job that watches a public site or service with
+`live_checks`, and a manual release check with `release_check` on the service.
+See [release and live checks](https://github.com/bluehexagons/basaltwater/blob/main/docs/services/release-and-live-checks.md).
+
+```json
+"live_checks": {"public": {"argv": ["node", "scripts/check-live.mjs"], "every": "1h"}}
+```
+
+Run them with `basaltw manifest live-checks`. The user selects the repositories
+that run on a schedule with setup or patch `--live-checks GIT_URL`.
+
 ## Before the first remote build
 
 Local success says nothing about the worker. Compare the runtimes and tools

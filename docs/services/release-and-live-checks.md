@@ -1,0 +1,139 @@
+# Check releases and live services
+
+[Documentation index](deployments.md)
+
+A project declares both kinds of check in `basaltwater.json`. Basaltwater runs
+them, so a project needs no scheduled CI jobs or manual release checklist.
+
+| Check | Runs | On failure |
+| --- | --- | --- |
+| `release_check` | On the server, once for each new release, before it receives traffic | The previous release stays in service |
+| `live_checks` | From another machine, on request or on an interval | You get a notification |
+
+Use a release check for anything the new build can prove by itself. Use a live
+check for what a visitor depends on, such as DNS, certificates, the tunnel, a
+stale deployment or a site that Basaltwater does not host.
+
+## Release checks
+
+`health` only proves that a service answers. Add `release_check` to a `service`
+component to run a real request through it:
+
+```json
+{
+  "name": "api",
+  "type": "service",
+  "build": "CGO_ENABLED=0 go build -o bin/api ./cmd/api",
+  "binary": "bin/api",
+  "artifacts": ["bin/api"],
+  "port": "auto",
+  "health": "/health",
+  "release_check": "{{release_dir}}/bin/api -check http://127.0.0.1:{{port}}"
+}
+```
+
+The program must be part of the release and its path must start with
+`{{release_dir}}/`. The simplest choice is a check mode in the service itself.
+It runs directly, without a shell, so `$`, `%` and interpreters are refused.
+It accepts the same [templates](deployments-runtime.md#service-options) as
+`exec`.
+
+The check starts once `health` passes. It runs as the service's user in the
+same sandbox and receives `runtime_env`. It has no access to `env_file`,
+`runtime_binding` secrets or writable paths. A nonzero exit status or a run
+longer than two minutes rejects the release. Read its output on the server:
+
+```bash
+sudo journalctl -u 'basaltwater-release-check-*' -n 60 --no-pager
+```
+
+### With `--build-on`
+
+The check works the same way. Its program must be a self-contained x86-64
+executable covered by the component's exports. It is part of the target's
+[runtime grant](deployments-selected-builder.md), so the first deployment after
+you add or change it needs updated authority:
+
+```bash
+basaltw patch app.example.com --build-target-auto
+```
+
+A rejected release leaves the target ready for the next one. Fix the project,
+push it, then add `--retry-build-setup` to the command that failed:
+
+```bash
+basaltw deploy app.example.com --retry-build-setup
+```
+
+## Live checks
+
+Name each check and give it a command:
+
+```json
+{
+  "version": 1,
+  "components": [],
+  "live_checks": {
+    "public": {
+      "argv": ["node", "scripts/check-live.mjs"],
+      "every": "1h",
+      "timeout": 300
+    }
+  }
+}
+```
+
+- `argv` is one command, run without a shell. `directory` and `env` work as they
+  do in [`ci` steps](../agents/project-manifests.md#repository-owned-ci-workflows).
+- `every` is an interval from `15m` to `7d`, such as `1h` or `1d`. A check
+  without it only runs on request.
+- `timeout` is in seconds, up to 3600. The default is 600.
+
+A check passes when it exits with status 0. Print the reason for a failure last:
+that line becomes the notification. Save screenshots and other evidence in
+`BASALTWATER_EVIDENCE_DIR`, which scheduled runs set.
+
+Run the checks from a checkout with:
+
+```bash
+basaltw manifest live-checks
+basaltw manifest live-checks --check public
+```
+
+### Run them automatically
+
+Choose a machine that stays on and is not the server being checked. An agent VM
+works well. Name the repositories once:
+
+```bash
+basaltw patch agents.example.com \
+  --live-checks https://github.com/example/game \
+  --live-checks https://github.com/example/server
+```
+
+This installs `basaltwater-live-checks.timer`, which looks for due checks every
+15 minutes. It reads each repository's default branch, so you can later add,
+change or remove checks and intervals by pushing to the project.
+
+The checks run that repository's code as the setup account, with its files and
+credentials. Select only repositories you trust that far. The machine needs the
+tools the checks use. Node is chosen from the project's `.nvmrc` or `engines`.
+A private GitHub repository uses the account's GitHub credential.
+
+Results go to the machine's [notification targets](notifications.md):
+
+- A failed check runs again after 90 seconds before it is reported.
+- A lasting failure is repeated once a day. Recovery is reported once.
+- If the machine itself is offline, nothing is reported and the check is
+  repeated on the next run.
+- You also hear about a repository that cannot be cloned, a copy that is a day
+  out of date and a manifest that is not valid.
+
+See the last results on that machine, with the path of each failure's output:
+
+```bash
+basaltw manifest live-checks --scheduled
+```
+
+Naming repositories again replaces the list. `--no-live-checks` removes the
+timer. Copies and results stay in `~/.local/state/basaltwater/live-checks`.

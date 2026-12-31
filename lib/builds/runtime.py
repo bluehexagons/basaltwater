@@ -19,7 +19,7 @@ from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
 from lib.manifest_serving import (
     _normalize_binary_path, _exec_binary_path, _reject_interpreter,
-    _validate_literal_systemd_path,
+    _validate_literal_systemd_path, release_check_binary,
 )
 
 
@@ -97,6 +97,12 @@ def validate_prebuilt_runtime(
                 f"Service executable for {component.name!r} is not covered by manifest artifacts"
             )
         service_paths.append((component.name, executable))
+        if component.release_check is not None:
+            check = release_check_binary(component.release_check)
+            if check != executable:
+                if not _is_exported(check, exports):
+                    raise ValueError(f"Release check for {component.name!r} is not covered by manifest artifacts")
+                service_paths.append((component.name, check))
 
     for component_name, executable in service_paths:
         emitted_path = os.path.normpath(os.path.join(release_directory, executable))

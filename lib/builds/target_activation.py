@@ -16,16 +16,19 @@ import stat
 from typing import Any
 
 from lib.atomic_io import read_json_file, write_bytes_atomic
-from lib.builds.admission import DeploymentAdmissionStore
+from lib.builds.admission import DeploymentAdmissionStore, ReleaseRejected
 from lib.builds.conversion import incomplete_conversion_domains
 from lib.builds.manifest import DEBIAN_PLATFORM, validate_manifest_request
 from lib.builds.protocol import encode_document, parse_build_request, request_digest
 from lib.builds.target_policy import authorize_target_deployment
 from lib.builds.target_routing import load_target_routing, routing_for_config
 from lib.builds.values import ID_PATTERN, SHA256_PATTERN, SLUG_PATTERN
+from lib.diagnostic_redaction import redact_diagnostic_text
 from lib.nginx_validation import validate_nginx_path
 from lib.deployment import DeploymentOrchestrator
-from lib.nginx_config import NginxPauseRecoveryRequired, create_nginx_sites_for_groups
+from lib.nginx_config import (
+    NginxPauseRecoveryRequired, create_nginx_sites_for_groups, nginx_operation_path,
+)
 from lib.operation_state import OperationStateStore
 from lib.project_manifest import Manifest, parse_manifest, collect_public_udp
 from lib.validation import validate_filesystem_path
@@ -332,6 +335,22 @@ class TargetReleaseActivator:
                 groups.setdefault(deployment["domain"], []).append(deployment)
         return groups
 
+    @staticmethod
+    def _manifest_operation(manager: DeploymentOrchestrator, root: str) -> OperationStateStore:
+        return OperationStateStore(os.path.join(
+            manager._get_persistent_root(os.path.basename(root)), "manifest-operation.json",
+        ))
+
+    def _rolled_back(self, manager: DeploymentOrchestrator, root: str, error: Exception) -> bool:
+        """Whether a failed replacement verifiably left the previous release in service."""
+        if isinstance(error, NginxPauseRecoveryRequired):
+            return False
+        try:
+            return (self._manifest_operation(manager, root).load() is None
+                    and OperationStateStore(nginx_operation_path()).load() is None)
+        except (OSError, ValueError):
+            return False
+
     def _replace_release(self, manager: DeploymentOrchestrator, root: str, old_groups: dict,
                          previous: dict | None, deploy: Callable[[], list[dict]]) -> list[dict]:
         if previous is None or not any(route["needs_proxy"] for route in previous["deployments"]):
@@ -344,9 +363,7 @@ class TargetReleaseActivator:
                      for route in old_groups[domain]]
             for domain in domains
         }
-        manifest_operation = OperationStateStore(os.path.join(
-            manager._get_persistent_root(os.path.basename(root)), "manifest-operation.json",
-        ))
+        manifest_operation = self._manifest_operation(manager, root)
         deployments = []
 
         def activate() -> None:
@@ -598,14 +615,25 @@ class TargetReleaseActivator:
                                             application=binding["application"],
                                             bindings_sha256=checked["bindings_sha256"],
                                             artifact_sha256=artifact_sha256) as bundle:
-                        deployments = self._replace_release(
-                            manager, root, old_groups, previous,
-                            lambda: manager.deploy_prebuilt(
-                                manifest, bundle, job, artifact_sha256, None, "/" + basename,
-                                "https://basaltwater.invalid/" + job["project"] + ".git",
-                                staging_root=self.staging_root, target_platform=DEBIAN_PLATFORM,
-                            ),
-                        )
+                        try:
+                            deployments = self._replace_release(
+                                manager, root, old_groups, previous,
+                                lambda: manager.deploy_prebuilt(
+                                    manifest, bundle, job, artifact_sha256, None, "/" + basename,
+                                    "https://basaltwater.invalid/" + job["project"] + ".git",
+                                    staging_root=self.staging_root, target_platform=DEBIAN_PLATFORM,
+                                ),
+                            )
+                        except Exception as error:
+                            if not self._rolled_back(manager, root, error):
+                                raise
+                            # Nothing is uncertain, so leave no guard for an operator.
+                            reason = redact_diagnostic_text(str(error))[:500]
+                            print(f"  ⚠ Release rejected and rolled back: {reason}")
+                            operation.transition(marker.operation_id, "rolled-back",
+                                                 context={**marker.context, "reason": reason})
+                            operation.complete(marker.operation_id, outcome="rolled_back")
+                            raise ReleaseRejected("The target rejected this release and rolled it back") from error
                     installed["deployments"] = _deployments(deployments, root)
                     state["applications"][binding["application"]] = installed
                     self._groups(state["applications"])
@@ -616,6 +644,8 @@ class TargetReleaseActivator:
                     self._publish(state, old_groups)
                     self._save(state)
                     operation.complete(marker.operation_id)
+                except ReleaseRejected:
+                    raise
                 except BaseException:
                     try:
                         operation.transition(marker.operation_id, "recovery", status="recovery_required")

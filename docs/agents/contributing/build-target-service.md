@@ -63,7 +63,8 @@ diagnostics, not as a response or a public log. Generic errors contain only
 `rejected` or `unavailable`. An OS `PermissionError` with an errno is unavailable,
 while an authorization `PermissionError` without an errno is rejected. Stage
 also returns `artifact_byte_limit` or `artifact_record_limit` for logical capacity
-refusals and `storage_exhausted` for `ENOSPC` or `EDQUOT`. Unexpected
+refusals and `storage_exhausted` for `ENOSPC` or `EDQUOT`. Activate returns
+`release_rejected` after a verified rollback. Unexpected
 exceptions return only `unavailable`. No exception text, command, path,
 environment, credential, or callback result is serialized.
 

@@ -23,6 +23,7 @@
 | `--no-publishing-storage` | Clear the default archive mount for new GitHub publishing destinations. Existing destinations and archives keep their saved locations. |
 | `--publishing-client` | Make `basaltw publish submit` available to build recipes on a managed Debian host. |
 | `--publishing-inbox INCOMING RELEASES READ_GROUP` | Automatically verify and file submissions from an existing writable Samba share. Use sibling directories on the storage disk, with the publishing account's local group or the matching read-only Samba share group. |
+| `--live-checks GIT_URL` / `--no-live-checks` | Run the [live checks](../services/release-and-live-checks.md#run-them-automatically) that a repository declares, on their own intervals, and report failures. Repeat for each repository; a new list replaces the saved one. Runs that repository's code as the setup account. |
 | `--gh` / `--no-gh` | Select GitHub CLI independently of coding tools, or clear the selection without uninstalling it. Existing `--agent-tool gh` and `--no-agent-tool gh` commands still work. |
 | `--gaming` | CachyOS `agent_cachyos` only: install the native gaming libraries, launchers, and tools bundle |
 | `--sunshine` | CachyOS `agent_cachyos` only: install Sunshine and enable/start its existing user service for the graphical session; pairing and stream configuration remain interactive |

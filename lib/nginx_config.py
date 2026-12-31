@@ -851,6 +851,11 @@ def _write_nginx_sites_for_groups(
             print(f"  ✓ Enabled nginx site: {config_name}")
 
 
+def nginx_operation_path() -> str:
+    """Return the marker that stays behind when a site change needs recovery."""
+    return os.path.join(os.path.dirname(NGINX_SITES_AVAILABLE_DIR), ".basaltwater-nginx-operation.json")
+
+
 def create_nginx_sites_for_groups(
     grouped_deployments: dict[Optional[str], Deployments],
     enable_https_redirect: bool = True,
@@ -937,9 +942,7 @@ def create_nginx_sites_for_groups(
     if is_dry_run():
         print("  [DRY-RUN] Would reconcile and reload deployment Nginx sites")
         return
-    store = OperationStateStore(os.path.join(
-        os.path.dirname(NGINX_SITES_AVAILABLE_DIR), ".basaltwater-nginx-operation.json",
-    ))
+    store = OperationStateStore(nginx_operation_path())
     record = None
     backup_dir = ""
     resolved = False

@@ -196,6 +196,8 @@ def _publishing(args: OptionList, config: SetupConfig) -> None:
     args.switch("--publishing-client", config.publishing_client)
     if config.publishing_inbox:
         args.add("--publishing-inbox", *config.publishing_inbox)
+    args.each("--live-checks", config.live_checks)
+    args.switch("--no-live-checks", config.live_checks == [])
 
 
 def _agent_features(args: OptionList, config: SetupConfig) -> None:

@@ -524,6 +524,7 @@ class SetupConfig:
     publishing_storage: Optional[str] = None  # None leaves the setting alone; "" clears it.
     publishing_client: Optional[bool] = None
     publishing_inbox: Optional[StrList] = None
+    live_checks: Optional[StrList] = None  # None leaves the schedule alone; [] removes it.
     install_gh: bool = False
     install_codex: bool = False
     install_claude: bool = False
@@ -936,6 +937,12 @@ class SetupConfig:
         if self.publishing_client and self.system_type in {"server_proxmox", "server_wsl", "agent_cachyos",
                                                             "server_github_runner", "custom_steps"}:
             raise ValueError("--publishing-client requires a managed Debian server or workstation")
+        if self.live_checks:
+            from lib.setup_rules.agent_git import validate_live_check_repositories
+
+            if self.system_type in {"server_proxmox", "server_wsl", "agent_cachyos", "server_github_runner", "custom_steps"}:
+                raise ValueError("--live-checks requires a managed Debian server or workstation")
+            validate_live_check_repositories(self.live_checks)
         validate_publishing_inbox(self.publishing_inbox, samba=self.enable_samba, shares=self.samba_shares,
                                   system_type=self.system_type)
         if self.publishing_tools and (self.username == "root" or self.system_type in {"server_proxmox", "server_wsl", "agent_cachyos"}):
@@ -1989,6 +1996,11 @@ class SetupConfig:
             publishing_inbox=(
                 getattr(args, 'publishing_inbox', None)
                 if isinstance(getattr(args, 'publishing_inbox', None), list)
+                else None
+            ),
+            live_checks=(
+                getattr(args, 'live_checks', None)
+                if isinstance(getattr(args, 'live_checks', None), list)
                 else None
             ),
             agent_tools=agent_tools,

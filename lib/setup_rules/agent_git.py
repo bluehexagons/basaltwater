@@ -25,8 +25,8 @@ def _repo_name_from_git_url(git_url: str) -> str:
 _SAFE_REPO_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
-def validate_agent_repositories(repositories: Optional[list[str]]) -> None:
-    """Validate HTTPS URLs supplied through --repo for agent VM workspaces."""
+def validate_agent_repositories(repositories: Optional[list[str]], flag: str = "--repo") -> None:
+    """Validate HTTPS repository URLs supplied through a repeatable option."""
     if not repositories:
         return
 
@@ -35,34 +35,41 @@ def validate_agent_repositories(repositories: Optional[list[str]]) -> None:
     seen_repo_names: set[str] = set()
     for repository in repositories:
         if not isinstance(repository, str):
-            raise ValueError("--repo requires a git URL")
+            raise ValueError(f"{flag} requires a git URL")
 
         git_url = repository.strip()
         if not git_url:
-            raise ValueError("--repo requires a non-empty git URL")
+            raise ValueError(f"{flag} requires a non-empty git URL")
         if git_url != repository:
-            raise ValueError(f"Invalid --repo git URL: {repository}")
+            raise ValueError(f"Invalid {flag} git URL: {repository}")
         if git_url.startswith('-'):
-            raise ValueError(f"Invalid --repo git URL: {repository}")
+            raise ValueError(f"Invalid {flag} git URL: {repository}")
         if has_control_characters(git_url):
-            raise ValueError(f"Invalid --repo git URL: {repository}")
+            raise ValueError(f"Invalid {flag} git URL: {repository}")
 
         parsed = urlparse(git_url)
         if parsed.scheme != "https" or not parsed.netloc or not parsed.path.strip("/"):
             raise ValueError(
-                "--repo must be an https:// URL; SSH/scp and other schemes are not supported"
+                f"{flag} must be an https:// URL; SSH/scp and other schemes are not supported"
             )
         if parsed.password is not None or parsed.username is not None:
-            raise ValueError("--repo URLs must not contain embedded credentials")
+            raise ValueError(f"{flag} URLs must not contain embedded credentials")
         if parsed.query or parsed.fragment:
-            raise ValueError("--repo URLs must not contain a query or fragment")
+            raise ValueError(f"{flag} URLs must not contain a query or fragment")
 
         repo_name = _repo_name_from_git_url(git_url)
         if not repo_name or not _SAFE_REPO_NAME_PATTERN.match(repo_name):
-            raise ValueError(f"Invalid --repo repository name derived from URL: {repository}")
+            raise ValueError(f"Invalid {flag} repository name derived from URL: {repository}")
         if repo_name in seen_repo_names:
-            raise ValueError(f"Duplicate --repo repository name: {repo_name}")
+            raise ValueError(f"Duplicate {flag} repository name: {repo_name}")
         seen_repo_names.add(repo_name)
+
+
+def validate_live_check_repositories(repositories: Optional[list[str]]) -> None:
+    """Validate the repositories whose live checks run on a schedule."""
+    if repositories and len(repositories) > 20:
+        raise ValueError("--live-checks accepts at most 20 repositories")
+    validate_agent_repositories(repositories, "--live-checks")
 
 
 def validate_github_auth_sources(config: Any) -> None:

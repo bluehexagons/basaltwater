@@ -27,7 +27,7 @@ from lib.builds.values import OWNER_PATTERN, SLUG_PATTERN
 from lib.nginx_validation import validate_nginx_path
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 from lib.validators import validate_host
-from lib.manifest_serving import parse_runtime, _exec_binary_path
+from lib.manifest_serving import parse_runtime, release_check_binary, _exec_binary_path
 from lib.project_manifest import PUBLIC_UDP_REMEDY
 
 
@@ -380,6 +380,11 @@ def _component(value: object, where: str) -> dict[str, Any]:
         runtime = parse_runtime(raw["runtime"])
         if "exec" in runtime and _exec_binary_path(runtime["exec"]) != binary:
             raise ValueError("Runtime exec differs from the projected executable")
+        if "release_check" in runtime:
+            if health is None:
+                raise ValueError(f"{where}: release_check requires a health path")
+            if not _covered_by_export(release_check_binary(runtime["release_check"]), normalized["artifacts"]):
+                raise ValueError(f"{where}: release_check program is not covered by the declared exports")
         normalized["runtime"] = runtime
     return normalized
 

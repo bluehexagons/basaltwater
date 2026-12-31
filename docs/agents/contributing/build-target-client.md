@@ -88,6 +88,7 @@ interruption. It exposes `action`, `operation_id`, `idempotency_key` and
 `error_code` (only a fixed service code when available).
 Stage accepts `artifact_byte_limit`, `artifact_record_limit`, and
 `storage_exhausted` in addition to the generic `rejected` and `unavailable` codes.
+Activate also accepts `release_rejected`, which confirms a completed rollback.
 
 For an uncertain reservation, repeat `reserve()` with the same idempotency key
 and exact inputs to recover the operation ID. Never choose a replacement key
@@ -130,7 +131,8 @@ Every response is one strict JSON line of at most 64 KiB, with duplicate keys
 and non-finite numbers rejected, exact envelope/result keys and no payload.
 Trailing bytes, even another newline, fail closed. Stderr is drained while
 retaining at most 64 KiB privately. Exceptions never expose response content or
-stderr. Fixed public errors are only `rejected` and `unavailable`.
+stderr. Fixed public errors are `rejected`, `unavailable` and the stage and activate
+codes above.
 
 Tests use temporary fixtures, mocked SSH processes with real local pipes and
 the target dispatcher. They exercise no native SSH, network, VM or deployment

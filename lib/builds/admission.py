@@ -75,6 +75,10 @@ def _empty_state() -> dict[str, Any]:
     return {"schema": 1, "desired_generations": {}, "operations": {}, "replays": {}}
 
 
+class ReleaseRejected(RuntimeError):
+    """A release failed its own checks and the previous one is verified in service."""
+
+
 class DeploymentAdmissionStore:
     """A bounded, private store for deployment reservations and activation.
 
@@ -408,6 +412,7 @@ class DeploymentAdmissionStore:
 
         The action has no arguments and must return bounded JSON. Its effects
         are caller-owned and cannot be rolled back by this admission record.
+        It raises ReleaseRejected only after it verified its own rollback.
         """
         operation_id = hexadecimal(operation_id, "Operation ID")
         principal = build_owner(owner)
@@ -455,6 +460,12 @@ class DeploymentAdmissionStore:
                 encoded_result = encode_document(result, maximum=MAX_RESULT_BYTES)
                 # Decode through the strict parser so the stored result is detached JSON.
                 stored_result = decode_document(encoded_result, maximum=MAX_RESULT_BYTES)
+            except ReleaseRejected:
+                # The outcome is known, so this admission can be replaced.
+                record["state"] = "cancelled"
+                record["artifact_sha256"] = None
+                self._save(state)
+                raise
             except BaseException:
                 record["state"] = "uncertain"
                 try:

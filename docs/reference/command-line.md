@@ -83,7 +83,7 @@ basaltw info [pattern] [--compact]
 basaltw cmd [pattern]
 basaltw rm <pattern> [--retired] [--yes]
 basaltw cleanup [host] [options]
-basaltw deploy <pattern> [--yes]
+basaltw deploy <pattern> [--yes] [--retry-build-setup]
 basaltw credentials set <username> [password] --service SERVICE --destination DESTINATION
 basaltw credentials cloudflare <domain>
 basaltw credentials list
@@ -108,6 +108,8 @@ basaltw manifest check-output [REPOSITORY] (--component NAME | --output DIRECTOR
 basaltw manifest rehearse [REPOSITORY] (--component NAME | --output DIRECTORY [--spa]) [--mount /PATH] [--page /PATH]... [--previous DIRECTORY] [--max-total-bytes N] [--max-file-bytes N] [--json]
 basaltw manifest check-site URL... [--expect-sha256 HEX] [--timeout SECONDS] [--require-complete] [--json]
 basaltw manifest ci [REPOSITORY] [--stage install|build|test] [--dry-run] [--timeout SECONDS] [--json]
+basaltw manifest live-checks [REPOSITORY] [--check NAME]... [--dry-run] [--json]
+basaltw manifest live-checks --scheduled [--json]
 basaltw manifest check-t3-worktree [REPOSITORY] [--ref REF] [--require-file PATH]... [--json]
 basaltw manifest check-t3-worktree [REPOSITORY] --antistatic [--animator PATH] [--translations PATH] [--json]
 basaltw manifest tests changed [REPOSITORY] [--base REF | --path FILE ...] [--reuse | --fresh] [--queue-timeout SECONDS] [--json]

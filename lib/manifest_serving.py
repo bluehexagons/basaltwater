@@ -71,6 +71,21 @@ def _exec_binary_path(value: object) -> str:
         raise ValueError("Service exec must name a safe relative release executable") from exc
 
 
+def release_check_binary(command: str) -> str:
+    """Return the release-relative program of a release check.
+
+    A check runs a program that ships in the release, on both deployment paths.
+    """
+    try:
+        binary = _exec_binary_path(command)
+        _reject_interpreter(binary)
+    except ValueError as exc:
+        raise ValueError(f"release_check: {exc}") from exc
+    if "$" in command or "%" in command:
+        raise ValueError("release_check cannot contain systemd expansion")
+    return binary
+
+
 def _validate_literal_systemd_path(value: str, where: str) -> None:
     """Keep the checked executable path identical to raw generated ExecStart."""
     if any(character in _SYSTEMD_PATH_META or character.isspace() for character in value):
@@ -122,7 +137,7 @@ def parse_runtime(value: object) -> dict:
     from lib.project_manifest import parse_manifest
 
     allowed = {"exec", "port", "runtime_env", "working_dir", "sqlite_backup",
-               "backup_retention", "public_udp", "runtime_binding"}
+               "backup_retention", "public_udp", "runtime_binding", "release_check"}
     if not isinstance(value, Mapping) or not set(value) <= allowed:
         raise ValueError("Runtime contains unsupported fields (including literal env_file paths)")
     raw = dict(value)
@@ -136,8 +151,12 @@ def parse_runtime(value: object) -> dict:
              "port": "auto", **raw}
     if command is None:
         entry["binary"] = "bin/runtime"
+    if "release_check" in raw:
+        if raw["release_check"] is None:
+            raise ValueError("Runtime release_check must be a command")
+        entry["health"] = "/"
     component = parse_manifest({"version": 1, "components": [entry]}).components[0]
-    for text in [command or "", *component.runtime_env.values()]:
+    for text in [command or "", component.release_check or "", *component.runtime_env.values()]:
         if any(name in {"binary", "env_file"} for name in re.findall(r"\{\{\s*(\w+)\s*\}\}", text)):
             raise ValueError("Runtime cannot reference optional binary or secret file bindings")
         if re.search(r"\{\{\s*udp_", text):
@@ -164,6 +183,8 @@ def parse_runtime(value: object) -> dict:
         result["exec"] = command
     if component.runtime_binding is not None:
         result["runtime_binding"] = component.runtime_binding
+    if component.release_check is not None:
+        result["release_check"] = component.release_check
     encode_document(result, maximum=64 * 1024)
     return result
 
@@ -183,9 +204,11 @@ def runtime_from_component(component: Component) -> dict | None:
         raw["exec"] = component.exec
     if component.runtime_binding is not None:
         raw["runtime_binding"] = component.runtime_binding
+    if component.release_check is not None:
+        raw["release_check"] = component.release_check
     if (component.exec is None and component.port is None and not component.runtime_env
             and component.working_dir is None and component.sqlite_backup is None
             and component.backup_retention == 10 and not component.public_udp
-            and component.runtime_binding is None):
+            and component.runtime_binding is None and component.release_check is None):
         return None
     return parse_runtime(raw)

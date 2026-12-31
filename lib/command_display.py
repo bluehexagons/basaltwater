@@ -48,12 +48,11 @@ def redacted_saved_args(args: dict[str, Any]) -> dict[str, Any]:
         for record in records:
             if isinstance(record, list) and len(record) > index and isinstance(record[index], str):
                 record[index] = redacted_git_url(record[index])
-    repositories = visible.get("agent_repos")
-    if isinstance(repositories, list):
-        visible["agent_repos"] = [
-            redacted_git_url(value) if isinstance(value, str) else value
-            for value in repositories
-        ]
+    for field in ("agent_repos", "live_checks"):
+        repositories = visible.get(field)
+        if isinstance(repositories, list):
+            visible[field] = [redacted_git_url(value) if isinstance(value, str) else value
+                              for value in repositories]
     notifications = visible.get("notify_specs")
     if isinstance(notifications, list):
         for spec in notifications:

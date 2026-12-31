@@ -38,7 +38,7 @@ from lib.deploy_utils import (
     save_deployment_metadata,
     should_redeploy
 )
-from lib.systemd_service import cleanup_service, create_managed_service
+from lib.systemd_service import cleanup_service, create_managed_service, run_release_check
 from lib.builds.artifacts import unpack_artifact
 from lib.builds.protocol import parse_build_request, request_digest
 from lib.builds.runtime import validate_prebuilt_runtime
@@ -1826,6 +1826,10 @@ class DeploymentOrchestrator:
 
         if component.health:
             self._poll_health(component)
+        if component.release_check:
+            run_release_check(service_name, render_template(component.release_check, context),
+                              context['working_dir'], username, runtime_env)
+            print(f"  ✓ Release check passed for '{component.name}'")
 
     def _poll_health(
         self,

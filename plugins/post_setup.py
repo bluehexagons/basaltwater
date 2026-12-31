@@ -189,6 +189,11 @@ def build_post_setup_steps(
 
         steps.append(("Installing the command for game build recipes", install_publishing_client))
 
+    if config.live_checks is not None:
+        from common.live_check_steps import configure_live_checks
+
+        steps.append(("Scheduling live checks", configure_live_checks))
+
     if config.enable_smbclient and not config.include_desktop:
         from desktop.desktop_environment_steps import install_smbclient
 

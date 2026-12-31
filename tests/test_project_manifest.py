@@ -379,6 +379,37 @@ class TestRejects(unittest.TestCase):
     def test_health_without_leading_slash(self):
         self._assert_rejected(_manifest(_service(health="health")), "health")
 
+    def test_release_check_must_be_a_shipped_program_that_runs_after_health(self):
+        check = "{{release_dir}}/bin/api --check {{port}}"
+        component = parse_manifest(_manifest(_service(health="/up", release_check=check))).components[0]
+        self.assertEqual(component.release_check, check)
+        self._assert_rejected(_manifest(_service(release_check=check)), "needs health")
+        for value, message in (
+            ("", "non-empty"), (5, "non-empty"), ("/usr/bin/curl http://127.0.0.1", "release_check"),
+            ("{{release_dir}}/../bin/api", "release_check"), ("{{release_dir}}/bin/api $HOME", "release_check"),
+            ("{{release_dir}}/bin/api {{unknown}}", "unknown"),
+        ):
+            with self.subTest(value=value):
+                self._assert_rejected(_manifest(_service(health="/up", release_check=value)), message)
+
+    def test_live_checks_stand_alone_and_validate_their_interval(self):
+        data = {"version": 1, "components": [], "live_checks": {
+            "official": {"argv": ["node", "check.mjs"], "every": "1h", "timeout": 60},
+            "by-hand": {"argv": ["./check.sh"], "directory": "tools", "env": {"MODE": "full"}},
+        }}
+        checks = parse_manifest(data).live_checks
+        self.assertEqual((checks["official"].every, checks["official"].timeout), (3600, 60))
+        self.assertEqual((checks["by-hand"].every, checks["by-hand"].timeout), (None, 600))
+        self.assertEqual(checks["by-hand"].step.directory, "tools")
+        for field, value in (("every", "5m"), ("every", "8d"), ("every", 60), ("every", "1w"), ("timeout", 0),
+                             ("timeout", 3601), ("timeout", True), ("argv", []), ("argv", "node"),
+                             ("directory", "../x"), ("shell", True)):
+            with self.subTest(field=field, value=value):
+                entry = {"argv": ["true"], field: value}
+                self._assert_rejected({"version": 1, "components": [], "live_checks": {"x": entry}}, "live_checks")
+        self._assert_rejected({"version": 1, "components": [], "live_checks": {"Bad Name": {"argv": ["true"]}}},
+                              "live_checks")
+
     def test_path_rejects_injected_nginx_directive(self):
         self._assert_rejected(
             _manifest(_static(path="/\nlocation /admin")),

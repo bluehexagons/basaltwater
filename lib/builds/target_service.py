@@ -18,6 +18,7 @@ from typing import Any, BinaryIO
 from lib.builds.admission import (
     MAX_TTL_SECONDS,
     DeploymentAdmissionStore,
+    ReleaseRejected,
 )
 from lib.builds.protocol import (
     MAX_ARTIFACT_BYTES,
@@ -51,6 +52,7 @@ MAX_ARTIFACT_BUNDLE_BYTES = MAX_ARTIFACT_BYTES + MAX_DESCRIPTOR_BYTES + 1024
 TARGET_ERROR_CODES = frozenset({"rejected", "unavailable"})
 _ARTIFACT_CAPACITY_CODES = frozenset({"artifact_byte_limit", "artifact_record_limit"})
 TARGET_STAGE_ERROR_CODES = TARGET_ERROR_CODES | _ARTIFACT_CAPACITY_CODES | {"storage_exhausted"}
+RELEASE_REJECTED = "release_rejected"
 _MAX_GENERATION = 2**63 - 1
 _OPERATION_STATES = frozenset({"reserved", "cancelled", "activating", "uncertain", "completed"})
 _EFFECTIVE_STATES = frozenset({
@@ -69,7 +71,16 @@ def _fixed_response(*, error: str | None = None, result: object = None) -> bytes
     return encoded
 
 
+def target_error_codes(action: str) -> frozenset[str]:
+    """Return the fixed codes that one action may report."""
+    if action == "stage":
+        return TARGET_STAGE_ERROR_CODES
+    return TARGET_ERROR_CODES | {RELEASE_REJECTED} if action == "activate" else TARGET_ERROR_CODES
+
+
 def _error_code(error: Exception, *, action: str | None = None) -> str:
+    if action == "activate" and isinstance(error, ReleaseRejected):
+        return RELEASE_REJECTED
     if action == "stage":
         if isinstance(error, TargetArtifactCapacityError) and error.code in _ARTIFACT_CAPACITY_CODES:
             return error.code

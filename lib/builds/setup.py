@@ -42,6 +42,7 @@ from lib.builds.storage_preflight import (
 from lib.builds.target_client import BuildTargetClient, TargetConnectionError
 from lib.builds.target_policy import authorize_target_deployment
 from lib.builds.target_routing import routing_for_config
+from lib.builds.target_service import RELEASE_REJECTED
 from lib.config import SetupConfig
 from lib.operation_state import OperationStateStore
 from lib.ssh_control_session import SSHControlError
@@ -468,21 +469,26 @@ def _prepared_attempt(config: SetupConfig, attempt: str, capabilities: object,
 def _cancel_interrupted_delivery(applications: list[dict[str, Any]], builder: BuildHostClient,
                                  target: BuildTargetClient, builder_endpoint: SSHEndpoint) -> None:
     """Confirm the builder outcome and cancel admissions before replacing IDs."""
-    interrupted = next(item for item in applications if item["local_status"] in {"building", "submitting"})
+    interrupted = next(item for item in applications
+                       if item["local_status"] in {"building", "submitting", "activating"})
     if interrupted["local_status"] == "submitting":
         require_unadmitted_request(builder_endpoint, interrupted["request_id"])
-    else:
+    elif interrupted["local_status"] == "building":
         job = builder.status(interrupted["request_id"])
         expected_reason = REPLACEABLE_BUILD_FAILURES.get(job["state"])
         if (expected_reason is None or job["reason"] != expected_reason
                 or any(job[key] != interrupted[key] for key in ("request_id", "project", "source"))):
             raise ValueError("The builder did not confirm the recorded build failed, expired, or was cancelled.")
 
+    # The target cancels an admission itself when it rejects the release. Any
+    # other state after an activation started needs an operator.
+    states = {"completed": {"completed"}, "activating": {"cancelled"}}
+
     def verify(entry: dict[str, Any], admission: dict[str, Any]) -> None:
         if (any(admission[key] != entry[key] for key in (
                 "operation_id", "generation", "application", "project", "source", "bindings_sha256"))
                 or admission["input"] != {key: entry[key] for key in ("request_id", "request_sha256")}
-                or admission["superseded"] or admission["state"] not in {"reserved", "cancelled"}):
+                or admission["superseded"] or admission["state"] not in states.get(entry["local_status"], {"reserved", "cancelled"})):
             raise ValueError("The target did not confirm every recorded admission is unactivated and current.")
 
     admissions = []
@@ -491,7 +497,7 @@ def _cancel_interrupted_delivery(applications: list[dict[str, Any]], builder: Bu
         verify(entry, admission)
         admissions.append(admission)
     for entry, admission in zip(applications, admissions, strict=True):
-        if admission["state"] != "cancelled":
+        if admission["state"] == "reserved":
             cancelled = target.cancel(entry["operation_id"])
             verify(entry, cancelled)
             if cancelled["state"] != "cancelled":
@@ -743,9 +749,11 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                         and error.staging_retryable and phase == "delivering"):
                     stage_failure = "staging_interrupted"
                 build_wait_interrupted = isinstance(error, DeliveryRecoveryRequired) and error.build_retryable
+                rejected = isinstance(diagnostic, DeliveryStepError) and diagnostic.service_code == RELEASE_REJECTED
                 failure = ("storage_exhausted" if isinstance(error, OSError) and error.errno == 28
                            else "interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit))
                            else build_failure.reason if build_failure is not None
+                           else RELEASE_REJECTED if rejected
                            else "build_wait_interrupted" if build_wait_interrupted
                            else stage_failure if stage_failure is not None
                            else "ssh_connection_failed" if ssh_failed
@@ -761,6 +769,9 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     pass
                 if ssh_failed or isinstance(diagnostic, (DeliveryStepError, StagingRecoveryConflict)):
                     print(f"  {diagnostic}")
+                if rejected:
+                    print(f"  On the target ({config.host}), find out why with")
+                    print("    sudo journalctl -u 'app-*' -u 'basaltwater-release-check-*' -n 60 --no-pager")
                 if build_failure is not None:
                     print(f"  {build_failure}")
                     if build_failure.state == "expired":

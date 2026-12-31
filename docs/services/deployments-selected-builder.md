@@ -369,6 +369,14 @@ cancellation reply is lost, rerun the command to verify its outcome and
 continue. An unfinished activation, a superseding admission, or a submission
 with retained builder input or job evidence still requires inspection.
 
+If a new release fails its health or [release check](release-and-live-checks.md#release-checks),
+the target restores the previous release and cancels that admission. Once the
+target confirms this, the same option builds and delivers the current commit.
+`deploy` and `patch` also accept `--retry-build-setup`, so a saved setup can be
+retried with `basaltw deploy HOST --retry-build-setup`. Use the command that
+failed. If the rollback itself could not be verified, inspection is still
+required.
+
 Builder retention is separate from these controller workspaces and target
 releases. See [builder capacity and maintenance](build-systems.md#inspect-capacity-and-retain-evidence)
 for local-root capacity inspection, exact-revision settlement, source/log

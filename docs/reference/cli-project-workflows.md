@@ -81,6 +81,12 @@ CI sends child output to stderr. JSON `step_results` records each attempted
 stage and step with status, elapsed milliseconds and any exit code. A failed child returns 1 with its status
 in `exit_code`, invalid input returns 2 and a timeout returns 124.
 
+`manifest live-checks` runs the project's [live checks](../services/release-and-live-checks.md#live-checks)
+with your environment. It runs every selected check, even after a failure, and
+returns 1 if any failed. `--check NAME` selects one and `--dry-run` lists them.
+`--scheduled` shows the last results of the checks scheduled on this machine
+without running any, and returns 1 if one is failing.
+
 After building, run `basaltw manifest check-output --component site` from the
 repository or pass `--output dist --mount /guide/` for a standalone build.
 This offline check reads HTML and CSS on Linux, including base URLs, responsive

@@ -39,6 +39,8 @@ def service(exec_only=False, stun=3478):
                      "-port {{port}} -trust-proxy -trusted-proxy-cidrs 127.0.0.1/32,::1/128 "
                      f"-stun-port {stun}", runtime_env={"ANTISTATIC_DATA_DIR": "{{data_dir}}"},
                      health="/health", sqlite_backup=None, backup_retention=10,
+                     release_check="{{release_dir}}/.basaltwater/bin/antistatic-server "
+                                   "-check http://127.0.0.1:{{port}}",
                      public_udp=[{"port": 3478, "hostname": "stun.example.com"}] if stun else [])
     return entry
 
@@ -67,7 +69,8 @@ class ServingTests(unittest.TestCase):
                 _, reconstructed = _bindings_manifest(checked["bindings"], plan.request, "alice")
                 expected = original.components[0]
                 actual = reconstructed.components[0]
-                for field in ("exec", "runtime_env", "sqlite_backup", "backup_retention", "public_udp", "health"):
+                for field in ("exec", "runtime_env", "sqlite_backup", "backup_retention", "public_udp", "health",
+                              "release_check"):
                     self.assertEqual(getattr(actual, field), getattr(expected, field))
                 self.assertEqual(plan.request, request_from_manifest(original, request_id="a" * 32,
                                  project="approved-source", source=plan.request["source"],
@@ -100,13 +103,20 @@ class ServingTests(unittest.TestCase):
                     manager, "_get_used_ports", return_value=set()
                 ), patch.object(manager, "_find_free_port", return_value=8123), patch(
                     "lib.deployment.create_managed_service"
-                ) as install, patch("lib.deployment.open_loopback", return_value=response) as health, patch(
+                ) as install, patch("lib.deployment.run_release_check") as release_check, patch("lib.deployment.open_loopback", return_value=response) as health, patch(
                     "lib.deployment.rename_path_durable", side_effect=rename
                 ), patch.object(manager, "_copy_deployment_source", wraps=manager._copy_deployment_source) as copy_tree:
                     manager.deploy_prebuilt(reconstructed, str(bundle), plan.request, artifact["sha256"],
                                             None, "/app", "https://example.com/source.git", staging_root=str(staging),
                                             target_platform=plan.request["platform"])
                 self.assertEqual(copy_tree.call_count, int(cross_device))
+                if entry.get("release_check"):
+                    release_check.assert_called_once()
+                    self.assertEqual(release_check.call_args.args[1],
+                                     f"{root}/apps/app/.basaltwater/bin/antistatic-server "
+                                     f"-check http://127.0.0.1:{health.call_args.args[0].full_url.split(':')[2].split('/')[0]}")
+                else:
+                    release_check.assert_not_called()
                 self.assertEqual(list(staging.iterdir()), [])
                 self.assertEqual(health.call_args.args[0].full_url, "http://127.0.0.1:8123" + entry["health"])
                 env = install.call_args.kwargs["runtime_env"]

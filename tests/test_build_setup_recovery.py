@@ -26,9 +26,11 @@ from lib.builds.artifacts import unpack_artifact
 from lib.builds.client import ArtifactPublicationUncertain
 from lib.builds.delivery import DeliveryRecoveryRequired
 from lib.builds.selection import SSHEndpoint
-from lib.builds.setup import RENEW_STAGE_RESERVATIONS, _renew_staging_reservations
+from lib.builds.setup import (
+    RENEW_STAGE_RESERVATIONS, _cancel_interrupted_delivery, _renew_staging_reservations,
+)
 from lib.builds.setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
-from lib.builds.target_client import TargetConnectionError
+from lib.builds.target_client import TargetConnectionError, TargetOperationUnconfirmed
 from lib.builds.protocol import encode_document
 from lib.operation_state import OperationStateStore
 from tests.test_build_delivery import BuildDeliveryFixture
@@ -396,7 +398,7 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
         with self.assertRaises(BuildSetupRecoveryRequired) as caught:
             require_no_pending_build_setup("target.example", workspace=str(self.root))
         self.assertIn("phase=delivering, failure=submission_unconfirmed", str(caught.exception))
-        self.assertIn("original setup command with --retry-build-setup", str(caught.exception))
+        self.assertIn("original command with --retry-build-setup", str(caught.exception))
         self.assertIn("Basaltwater will check", str(caught.exception))
         self.assertEqual(snapshot(self.root), before)
 
@@ -436,6 +438,43 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
         for secret in (b"private-build-input", b"go build", str(self.root).encode(), b"source_path", b"commands", b"env"):
             self.assertNotIn(secret, encoded)
         self.assertLessEqual(len(encoded) + 1, recovery.MAX_REPORT_BYTES)
+
+    def test_rejected_release_can_be_replaced_after_the_target_confirms_its_rollback(self) -> None:
+        self.start_delivery()
+
+        def activate(**fields):
+            if fields["deployment"]["application"] == "app2":
+                raise TargetOperationUnconfirmed("activate", fields, code="release_rejected")
+            return self.activate(**fields)
+
+        self.target.activate.side_effect = activate
+        with self.assertRaises(DeliveryRecoveryRequired):
+            self.controller.deliver(self.plans)
+        self.transition("recovery_required", status="recovery_required")
+        with self.assertRaises(BuildSetupRecoveryRequired) as pending:
+            require_no_pending_build_setup("target.example", workspace=str(self.root))
+        self.assertIn("went back to the previous release", str(pending.exception))
+        self.assertIn("--retry-build-setup", str(pending.exception))
+        self.assertEqual([item["activation_rejected"] for item in self.inspect()["applications"]], [False, True])
+        with OperationStateStore(str(self.journal)).ownership() as store:
+            applications = recovery.load_retryable_delivery(
+                str(self.journal), store.load(), builder="builder.example",
+                profile_sha256=self.context["profile_sha256"],
+            )
+
+        observed = {"app1": "completed", "app2": "uncertain"}
+
+        def status(operation_id):
+            record = self.status(operation_id)
+            record["state"] = record["effective_status"] = observed[record["application"]]
+            return record
+
+        self.target.status.side_effect = status
+        with self.assertRaisesRegex(ValueError, "did not confirm"):
+            _cancel_interrupted_delivery(applications, self.builder, self.target, None)
+        observed["app2"] = "cancelled"
+        _cancel_interrupted_delivery(applications, self.builder, self.target, None)
+        self.target.cancel.assert_not_called()
 
     def test_repeated_inspection_cannot_write_create_sync_spawn_connect_or_open_payloads(self) -> None:
         self.failed_delivery()

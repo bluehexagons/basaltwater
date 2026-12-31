@@ -199,6 +199,7 @@ _AGENT_HOST_OPTIONAL_MAINTENANCE_UNITS = (
     "codex-auth-maintenance",
     "basaltwater-maintenance-agent",
     "basaltwater-web-panel-audit",
+    "basaltwater-live-checks",
 )
 _AGENT_HOST_MIN_RECOMMENDED_MEMORY = 4 * BYTES_PER_GB
 _AGENT_HOST_LOW_AVAILABLE_MEMORY = 512 * BYTES_PER_MB
