@@ -124,7 +124,7 @@ def _probe(target: NotificationConfig) -> str:
             and tls is None
             and getattr(exc, "verify_code", None) in _lazy("SELF_SIGNED_VERIFY_CODES")
         ):
-            result = _lazy("verify_self_signed_context")(url)
+            result = _lazy("verify_self_signed_context")(url, remember=False)
             summary = f"TLS verified (self-signed, sha256:{result.fingerprint[:16]}"
             if result.not_after:
                 summary += f", expires {result.not_after}"

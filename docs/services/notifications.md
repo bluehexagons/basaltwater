@@ -38,14 +38,19 @@ sanity checks: valid cryptographic signature, valid `notBefore`/`notAfter`
 dates, matching hostname or IP SAN, `serverAuth` purpose, and TLS 1.2 or newer.
 Expired, not-yet-valid, hostname/IP-mismatched, wrong-purpose, or tampered
 certificates are rejected without sending webhook credentials or payloads.
-For this fallback the sender remembers the first verified leaf fingerprint
-for each host and port, including observations from earlier releases. A new
-self-signed leaf stops delivery, including retries. An unreadable, unsafe or
-full trust store also stops new enrollment. The store holds up to 256 origins
+For each host and port, the sender remembers the verified leaf fingerprint.
+For a directly self-signed receiver it also records the public key fingerprint.
+A valid renewal using that key works automatically. On upgrade, the sender
+learns the key from the original matching leaf on the next delivery. Until
+it learns the key, or if OpenSSL is unavailable, the sender requires an
+exact certificate match. An unrecognized key or a changed
+leaf in an unpinned private chain stops delivery, including retries.
+An unreadable, unsafe or full trust store also stops new enrollment.
+The store holds up to 256 origins
 per Linux sender. Expiry within 14 days, non-private addresses and unpinned
 private chains still produce warnings.
 
-First contact relies on the network. For planned rotation verify the new
+First contact relies on the network. For planned key rotation verify the new
 certificate independently, supply the new PEM or issuing CA on each sender,
 then test delivery. For panels use a verified CA link. A trusted CA permits
 routine renewal without relying on the fallback. Check queued events and
@@ -114,7 +119,8 @@ Status shows each target's last success, failure category and time, pending
 count and the total number discarded by this account. A TLS probe verifies
 the origin with no HTTP request to the webhook, bearer token or event.
 It skips mailboxes and HTTP. A missing hash-pinned CA can still require
-downloading the public PEM. A probe never enrolls a first-use LAN pin.
+downloading the public PEM. Probes check existing trust without enrolling
+a first-use LAN pin or recording a self-signed certificate.
 
 **A test without `--probe-only` sends a real event.** Omit the number to test
 all enabled destinations. Tests bypass severity and event filters, respect
@@ -268,7 +274,8 @@ pin or try system trust first. If the issuer is unknown or self-signed, they
 automatically [enroll the panel CA](#enroll-on-a-trusted-lan). If port 8442 is
 not available and the receiver serves a valid self-signed certificate directly,
 the default policy verifies and trusts that self-signed certificate with sanity
-checks and remembers that leaf. Automatic enrollment will not replace it.
+checks and remembers its key. A subsequent automatic CA download cannot
+override this identity.
 A previously saved LAN pin is never bypassed if the
 receiver certificate stops matching it. The first download relies on the
 security of that LAN. On an untrusted network, use a verified hash or

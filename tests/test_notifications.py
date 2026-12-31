@@ -1480,6 +1480,57 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
         self.assertEqual(received, [])
         self.assertIn("serverAuth", issues[0].summary)
 
+    def test_self_signed_renewal_upgrades_legacy_pin_only_after_exact_match(self):
+        from lib import notification_cli, notification_trust
+
+        args = ["-days", "365", "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1"]
+        crt, key = self._make_self_signed("original", args)
+        renewed = self.tmpdir / "renewed.crt"
+        subprocess.run(
+            ["openssl", "req", "-x509", "-key", key, "-out", str(renewed), *args],
+            check=True, capture_output=True,
+        )
+        server, port, received = self._start_https_server(str(renewed), key)
+        token = "t" * 43
+        target = NotificationConfig("webhook", f"https://127.0.0.1:{port}/hook#{token}")
+        sender = NotificationSender([target])
+        event = Notification("Alert", "sync", "warning", "Example")
+        path = self.tmpdir / "trust" / "observed-self-signed.json"
+        path.parent.mkdir(mode=0o700)
+        origin = notification_trust._origin_hash("127.0.0.1", port)
+        original = hashlib.sha256(ssl.PEM_cert_to_DER_cert(Path(crt).read_text())).hexdigest()
+        legacy = {"sha256": original, "first_seen": "first", "last_seen": "last"}
+        path.write_text(json.dumps({origin: legacy}))
+        path.chmod(0o600)
+        self.assertFalse(sender.send(event))
+        self.assertEqual(json.loads(path.read_text())[origin], legacy)
+        self.assertEqual(received, [])
+
+        server._tls_ctx.load_cert_chain(crt, key)
+        self.assertTrue(sender.send(event))
+        upgraded = json.loads(path.read_text())[origin]
+        self.assertRegex(upgraded["spki_sha256"], r"^[a-f0-9]{64}$")
+        self.assertEqual(upgraded["first_seen"], "first")
+        server._tls_ctx.load_cert_chain(renewed, key)
+        self.assertIn("TLS verified", notification_cli._probe(target))
+        self.assertEqual(json.loads(path.read_text())[origin], upgraded)
+        self.assertTrue(sender.send(event))
+        self.assertEqual([item[1] for item in received], ["Bearer " + token] * 2)
+        latest = json.loads(path.read_text())[origin]
+        self.assertEqual(latest["sha256"], hashlib.sha256(ssl.PEM_cert_to_DER_cert(renewed.read_text())).hexdigest())
+        self.assertEqual(latest["spki_sha256"], upgraded["spki_sha256"])
+        self.assertEqual(latest["first_seen"], "first")
+
+        # Even a matching key must authenticate the configured IP.
+        subprocess.run(
+            ["openssl", "req", "-x509", "-key", key, "-out", str(renewed), *args[:-1], "subjectAltName=IP:127.0.0.2"],
+            check=True, capture_output=True,
+        )
+        server._tls_ctx.load_cert_chain(renewed, key)
+        self.assertFalse(sender.send(event))
+        self.assertEqual(json.loads(path.read_text())[origin], latest)
+        self.assertEqual(len(received), 2)
+
     def test_changed_self_signed_leaf_stays_blocked_until_trusted_explicitly(self):
         crt1, key1 = self._make_self_signed(
             "first",
@@ -1592,6 +1643,24 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
         self.assertTrue(issues[0].warning)
         self.assertIn("unpinned private CA chain", issues[0].summary)
 
+        # Replacing the leaf between the probe and POST must stop the
+        # request even when both certificates chain to the same authority.
+        from lib.notification_trust import verify_self_signed_context
+
+        url = f"https://127.0.0.1:{port}/hook"
+        verified = verify_self_signed_context(url)
+        subprocess.run(
+            ["openssl", "x509", "-req", "-in", srv_csr, "-CA", ca_crt, "-CAkey", ca_key,
+             "-set_serial", "42", "-days", "366", "-extfile", str(ext_cnf), "-out", srv_crt],
+            check=True, capture_output=True,
+        )
+        Path(fullchain).write_text(Path(srv_crt).read_text() + Path(ca_crt).read_text())
+        _server._tls_ctx.load_cert_chain(fullchain, srv_key)
+        with self.assertRaises(URLError) as error:
+            _open_webhook_request(urllib.request.Request(url, data=b"{}"), panel_tls=verified.context)
+        self.assertIsInstance(error.exception.reason, ssl.SSLCertVerificationError)
+        self.assertEqual(len(received), 1)
+
     def test_non_private_host_detection_and_warning(self):
         from lib import notification_trust as trust
 
@@ -1693,6 +1762,7 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
         summary = cli._probe(target)
         self.assertIn("TLS verified (self-signed, sha256:", summary)
         self.assertNotIn("secret", summary)
+        self.assertFalse((self.tmpdir / "trust" / "observed-self-signed.json").exists())
 
     def test_saved_lan_pin_mismatch_stays_hard_certificate_error(self):
         token = "p" * 43

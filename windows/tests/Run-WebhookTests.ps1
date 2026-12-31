@@ -4,8 +4,8 @@ Set-StrictMode -Version Latest
 function Assert-True([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 . (Join-Path $PSScriptRoot '..\Webhook.Common.ps1')
 
-function New-WebhookFixtureCertificate([string]$Address) {
-    $key = [Security.Cryptography.RSA]::Create(2048)
+function New-WebhookFixtureCertificate([string]$Address, $SharedKey = $null) {
+    $key = if ($SharedKey) { $SharedKey } else { [Security.Cryptography.RSA]::Create(2048) }
     try {
         $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
             "CN=$Address", $key, [Security.Cryptography.HashAlgorithmName]::SHA256,
@@ -19,7 +19,7 @@ function New-WebhookFixtureCertificate([string]$Address) {
             return [Security.Cryptography.X509Certificates.X509Certificate2]::new(
                 $issued.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx))
         } finally { $issued.Dispose() }
-    } finally { $key.Dispose() }
+    } finally { if (-not $SharedKey) { $key.Dispose() } }
 }
 
 function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes, [switch]$Changed) {
@@ -27,13 +27,21 @@ function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes, [switch]
     function Get-NativeWebhookTrustDirectory { return $trust.FullName }
     $rejected = -not $NameMatches -or $Changed
     $ip = if ($NameMatches) { '127.0.0.1' } else { '127.0.0.2' }
-    $certificate = New-WebhookFixtureCertificate $ip
+    $keyPair = [Security.Cryptography.RSA]::Create(2048)
+    $renewed = $null
+    try {
+        $certificate = New-WebhookFixtureCertificate $ip $keyPair
+        if ($ResponseCodes.Count -eq 2) {
+            $renewed = New-WebhookFixtureCertificate $ip $keyPair
+            Assert-True ($renewed.Thumbprint -ne $certificate.Thumbprint) 'The renewed fixture must have a different leaf'
+        }
+    } finally { $keyPair.Dispose() }
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()
     $job = $null
     try {
-        $job = Start-ThreadJob -ArgumentList $listener, $certificate, $ResponseCodes, $rejected -ScriptBlock {
-            param($Listener, $Certificate, $ResponseCodes, $Rejected)
+        $job = Start-ThreadJob -ArgumentList $listener, $certificate, $ResponseCodes, $rejected, $renewed -ScriptBlock {
+            param($Listener, $Certificate, $ResponseCodes, $Rejected, $Renewed)
             foreach ($status in $ResponseCodes) {
                 $client = $Listener.AcceptTcpClient()
                 $client.ReceiveTimeout = 12000
@@ -61,6 +69,7 @@ function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes, [switch]
                         [pscustomobject]@{ Request = $requestLine; Headers = $headers; Payload = (-join $body[0..($count-1)] | ConvertFrom-Json) }
                     } finally { $reader.Dispose() }
                 } finally { $stream.Dispose(); $client.Dispose() }
+                if ($Renewed) { $Certificate = $Renewed }
             }
         }
         $token = 'fixture_token_' + ('x' * 32)
@@ -112,6 +121,7 @@ function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes, [switch]
         $listener.Stop()
         if ($job) { Remove-Job -Job $job -Force }
         $certificate.Dispose()
+        if ($renewed) { $renewed.Dispose() }
         $trust.Delete($true)
     }
 }

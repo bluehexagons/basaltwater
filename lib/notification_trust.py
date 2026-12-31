@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -359,6 +360,11 @@ def _read_observed_map(path: Path, owner: int) -> dict[str, dict[str, str]]:
                 "first_seen": str(entry.get("first_seen") or entry["last_seen"]),
                 "last_seen": entry["last_seen"],
             }
+            if "spki_sha256" in entry:
+                key_digest = entry["spki_sha256"]
+                if not isinstance(key_digest, str) or not re.fullmatch("[0-9a-f]{64}", key_digest):
+                    raise PanelTrustError("Invalid self-signed public key fingerprint")
+                cleaned[origin_key]["spki_sha256"] = key_digest
     if len(cleaned) != len(data):
         raise PanelTrustError("Invalid self-signed certificate entry")
     return cleaned
@@ -382,14 +388,33 @@ def read_observed_self_signed_fingerprint(host: str, port: int, *, strict: bool 
     return None
 
 
-def _remember_self_signed_fingerprint(host: str, port: int, fingerprint: str) -> None:
-    """Check or enroll an implicit leaf before releasing any HTTP credentials."""
+def _public_key_fingerprint(der: bytes) -> str | None:
+    """Extract SubjectPublicKeyInfo with OpenSSL. Fall back to exact leaf matching."""
+    try:
+        result = subprocess.run(
+            ["openssl", "x509", "-inform", "DER", "-noout", "-pubkey"],
+            input=der, capture_output=True, timeout=3, check=True,
+        )
+        lines = result.stdout.splitlines()
+        if len(lines) < 3 or lines[0] != b"-----BEGIN PUBLIC KEY-----" or lines[-1] != b"-----END PUBLIC KEY-----":
+            return None
+        spki = base64.b64decode(b"".join(lines[1:-1]), validate=True)
+        return hashlib.sha256(spki).hexdigest() if spki else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _check_self_signed_identity(
+    host: str, port: int, fingerprint: str, key_digest: str | None, *, remember: bool,
+) -> None:
+    """Learn a key on first use or from an exact legacy leaf match."""
     origin_key = _origin_hash(host, port)
     paths = _observed_self_signed_paths()
     own_path, own_owner = paths[0]
     try:
         with resource_lock("notification-trust", str(own_path), wait=True):
-            records = {}
+            records: dict[str, dict[str, str]] = {}
+            shared_match = False
             for path, owner in paths:
                 try:
                     observed = _read_observed_map(path, owner)
@@ -398,18 +423,31 @@ def _remember_self_signed_fingerprint(host: str, port: int, fingerprint: str) ->
                 if path == own_path:
                     records = observed
                 existing = observed.get(origin_key)
-                if existing is not None and existing["sha256"] != fingerprint:
+                if existing is None:
+                    continue
+                same_key = key_digest is not None and existing.get("spki_sha256") == key_digest
+                if existing["sha256"] != fingerprint and not same_key:
                     raise SelfSignedTrustError(
                         "self-signed certificate fingerprint changed "
                         f"(was sha256:{existing['sha256'][:16]}, now sha256:{fingerprint[:16]})",
                         guidance="Verify the replacement independently and supply its certificate or issuing CA with --notification-ca-file PATH.",
                     )
-                if existing is not None:
+                if path != own_path:
+                    shared_match = True
+            previous = records.get(origin_key)
+            if not remember or (shared_match and previous is None):
+                return
+            if previous and previous["sha256"] == fingerprint:
+                if key_digest is None or "spki_sha256" in previous:
                     return
-            if own_owner != os.geteuid() or len(records) >= _MAX_OBSERVED_ORIGINS:
+            if own_owner != os.geteuid() or (previous is None and len(records) >= _MAX_OBSERVED_ORIGINS):
                 raise PanelTrustError("Cannot add a self-signed certificate")
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            records[origin_key] = {"sha256": fingerprint, "first_seen": now, "last_seen": now}
+            records[origin_key] = {
+                "sha256": fingerprint, "first_seen": previous["first_seen"] if previous else now, "last_seen": now,
+            }
+            if key_digest is not None:
+                records[origin_key]["spki_sha256"] = key_digest
             mode = 0o755 if own_owner == 0 else 0o700
             with directory_fd(str(own_path.parent), create=True, mode=mode, exact_create_mode=own_owner == 0) as directory:
                 parent = os.fstat(directory)
@@ -463,7 +501,9 @@ def _verify_anchored_peer(
             return peer_cert, peer_der
 
 
-def verify_self_signed_context(url: str, *, timeout: float = 10.0) -> SelfSignedTrustResult:
+def verify_self_signed_context(
+    url: str, *, timeout: float = 10.0, remember: bool = True,
+) -> SelfSignedTrustResult:
     """Verify a self-signed certificate with minimal sanity checks and warnings."""
     parsed = urlsplit(url)
     host = parsed.hostname
@@ -570,7 +610,7 @@ def verify_self_signed_context(url: str, *, timeout: float = 10.0) -> SelfSigned
             guidance="Verify receiver connectivity and retry.",
         ) from exc
 
-    if verified_der and verified_der != leaf_der:
+    if verified_der != leaf_der:
         raise SelfSignedTrustError(
             "receiver presented different certificates across consecutive TLS handshakes",
             guidance="Investigate possible network interception or inconsistent TLS backends before trusting this receiver.",
@@ -587,7 +627,20 @@ def verify_self_signed_context(url: str, *, timeout: float = 10.0) -> SelfSigned
     not_after = _clean_cert_text(raw_not_after, 64) if raw_not_after else None
     warnings: list[SelfSignedWarning] = []
 
-    _remember_self_signed_fingerprint(host, port, leaf_fp)
+    # A presented private chain is not authorization to trust its CA for
+    # future leaves. Only a directly self-signed receiver can renew by key.
+    key_digest = _public_key_fingerprint(leaf_der) if len(chain_ders) <= 1 else None
+    _check_self_signed_identity(host, port, leaf_fp, key_digest, remember=remember)
+
+    class VerifiedLeafSocket(ssl.SSLSocket):
+        def do_handshake(self, block: bool = False) -> None:
+            super().do_handshake(block)
+            # The POST and every retry open a fresh connection. Require the
+            # leaf we just checked even when the candidate anchor is a CA.
+            if self.getpeercert(binary_form=True) != leaf_der:
+                raise ssl.SSLCertVerificationError("Webhook certificate changed before delivery")
+
+    context.sslsocket_class = VerifiedLeafSocket
     if not _is_private_or_local_host(host):
         warnings.append(
             SelfSignedWarning(

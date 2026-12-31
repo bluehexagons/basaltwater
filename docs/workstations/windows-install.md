@@ -144,9 +144,10 @@ Use `basaltw refresh --notification-level off` to pause delivery, and set
 
 Windows accepts self-signed HTTPS server certificates by default and still
 checks their hostname, validity and server usage. For this fallback the sender
-remembers a leaf digest per host and port in the account's
-`%LOCALAPPDATA%\Basaltwater\notification-trust` directory. Replacement leaves
-fail until independently trusted. For planned renewal use system trust or a
+remembers the leaf and public key digests per host and port in the account's
+`%LOCALAPPDATA%\Basaltwater\notification-trust` directory. Valid renewals using
+the same key work automatically. Older records learn the key on the next
+delivery with the original certificate. For a key change use system trust or a
 verified panel CA link. A matching self-signed
 certificate alone does not establish server identity. Use a panel link with
 its verified CA hash to authenticate a private panel. The sender fetches the

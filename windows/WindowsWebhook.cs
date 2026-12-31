@@ -44,24 +44,38 @@ namespace Basaltwater {
             return Path.Combine(directory, key + ".sha256");
         }
 
-        // The file contains only the public leaf digest. Never overwrite a
-        // prior observation, even if another setup enrolled it concurrently.
-        private static bool RememberLeaf(Uri receiver, string directory, X509Certificate2 certificate) {
-            var path = LeafPath(receiver, directory);
-            var digest = certificate.GetCertHash(HashAlgorithmName.SHA256);
-            Directory.CreateDirectory(directory);
+        // Publish complete digests without replacing another setup's observation.
+        private static byte[] ReadOrEnroll(string path, byte[] digest, bool enroll) {
+            if (enroll && !File.Exists(path)) {
+                var temporary = path + "." + Guid.NewGuid().ToString("N");
+                try {
+                    File.WriteAllBytes(temporary, digest);
+                    try { File.Move(temporary, path); }
+                    catch (IOException) when (File.Exists(path)) { }
+                } finally { File.Delete(temporary); }
+            }
             try {
-                using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                    output.Write(digest, 0, digest.Length);
-                return true;
-            } catch (IOException) {
                 using (var input = File.OpenRead(path)) {
-                    if (input.Length != digest.Length) return false;
+                    if (input.Length != digest.Length) return null;
                     var saved = new byte[digest.Length];
                     input.ReadExactly(saved);
-                    return saved.SequenceEqual(digest);
+                    return saved;
                 }
-            }
+            } catch (FileNotFoundException) { return null; }
+        }
+
+        private static bool RememberLeaf(Uri receiver, string directory, X509Certificate2 certificate) {
+            Directory.CreateDirectory(directory);
+            var path = LeafPath(receiver, directory);
+            var digest = certificate.GetCertHash(HashAlgorithmName.SHA256);
+            var original = ReadOrEnroll(path, digest, true);
+            if (original == null) return false;
+            // Keep legacy pins readable. Only the original leaf can introduce
+            // its public key, which can authenticate subsequent renewals.
+            var keyPath = path + "." + Convert.ToHexString(original) + ".spki";
+            var key = SHA256.HashData(certificate.PublicKey.ExportSubjectPublicKeyInfo());
+            var savedKey = ReadOrEnroll(keyPath, key, original.SequenceEqual(digest));
+            return savedKey != null && savedKey.SequenceEqual(key);
         }
 
         public static int Send(string url, string token, string caHash, string eventId, string json, string trustDirectory) {
