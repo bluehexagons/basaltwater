@@ -25,6 +25,8 @@ setup and artifact delivery.
 
 ## Later scope
 
+- [Certificate management and software signing](trust.md) start with read-only
+  certificate inventory and independent verification of release artifacts.
 - Native Windows builders and broader platform support follow the Debian build
   host. [Windows plan](windows-support.md) · [Mobile proposal](mobile-agent-support.md)
 - Game publishing and public release communications need provider and rendering
