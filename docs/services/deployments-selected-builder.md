@@ -313,11 +313,11 @@ build outputs before lowering their limits with
 `--build-target-auto --build-limit artifact_bytes BYTES
 --build-limit artifact_entries COUNT --dry-run`. Each limit applies to every
 application, and builds that exceed it fail. Non-dry attempts
-retain private inputs under `<workspace>/build-setups/HOST-HASH`, with at most 32
-active attempts per host and no automatic garbage collection. Explicit
-[completed-history archival](../agents/contributing/build-setup-history.md)
-frees controller attempt slots while retaining all payloads and identities;
-it does not free disk space or builder/target slots. On failure or an uncertain
+retain private inputs under `<workspace>/build-setups/HOST-HASH`. Each new attempt
+first [archives older ones](../agents/contributing/build-setup-history.md#automatic-retention):
+the three newest stay complete for up to seven days, and the rest keep their
+receipts and request records without sources or bundles. An unfinished setup's
+attempt is never archived. This does not free builder or target slots. On failure or an uncertain
 response, preserve the durable guard, pinned sources, prepared inputs, delivery
 receipts and exact request/operation IDs. Staging can retry the same upload once
 after a target storage check and cleanup. Other uncertain mutations, including

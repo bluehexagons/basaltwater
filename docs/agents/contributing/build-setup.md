@@ -150,15 +150,16 @@ packaging; they are not disk reservations. Refusals before remote intent dispose
 of their temporary attempt unless source-process cleanup is uncertain.
 
 Non-dry setup stores private attempts under the controller workspace's
-`build-setups/HOST-HASH`. There are at most 32 active retained attempts per host,
-with no automatic garbage collection. [Explicit completed-history archival](build-setup-history.md)
-frees active slots while preserving evidence and disk usage. `prepared.json` retains exact build requests,
+`build-setups/HOST-HASH`. [Automatic retention](build-setup-history.md#automatic-retention)
+archives older attempts without their payloads before each new one, so the limit
+of 32 active attempts per host is only a safeguard. `prepared.json` retains exact build requests,
 serving projections, pinned snapshot paths and idempotency keys. The durable
 `setup.json` guard precedes bootstrap and records phases through final profile
 application. Delivery uses its own separate empty directory and receipt.
 The separate completed-payload collector can reclaim sources, bundles and
-extraction trees while preserving this metadata. Host timers do not sweep
-controller workspaces. Preflight observations live in private `storage.json`;
+extraction trees of one attempt sooner while preserving this metadata. Root host
+timers do not sweep controller workspaces; the owner's daily cache maintenance
+does. Preflight observations live in private `storage.json`;
 handled failures add phase/category-only `failure.json` without exception text.
 For an SSH connection failure, the CLI also displays the fixed connection
 diagnostic alongside the reconciliation message.

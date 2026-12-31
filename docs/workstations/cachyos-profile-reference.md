@@ -144,8 +144,8 @@ account cannot inspect every process. It keeps the recorded rollback and
 running releases. Incomplete observations still defer removal.
 
 The job runs the shared [user cache policies](../agents/storage-cleanup-caches.md)
-including eligible Podman images, then the selected pacman policy. It never
-runs upgrades or pressure recovery. Existing distro timers stay unchanged.
+including eligible Podman images and [older `--build-on` attempts](../agents/contributing/build-setup-history.md#automatic-retention),
+then the selected pacman policy. It never runs upgrades or pressure recovery. Existing distro timers stay unchanged.
 For future disposable build trees, use
 `basaltw agent storage register-artifact --keep-days 7 --json` and write
 reproducible output into the returned path. Keep reports and source elsewhere.

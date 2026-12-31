@@ -50,12 +50,11 @@ Plan explicit builder maintenance. The default 64 GiB logical quota can fill
 after roughly fifteen unsettled jobs, even with free disk space. Inspect and
 settle terminal reservations using the [maintenance commands](../../services/build-systems.md#inspect-capacity-and-retain-evidence)
 to reclaim unused charges while preserving payloads. Settlement does not free
-record slots. The policies also default to 128 records, and the controller retains
-at most 32 active attempts per target. Use [completed-history archival](../../agents/contributing/build-setup-history.md)
-to free controller slots without deleting evidence. The builder worker settles
+record slots. The policies also default to 128 records. The builder worker settles
 and later rotates eligible terminal jobs; target maintenance can retire eligible
-superseded bundles. Builder and target record limits still need operator
-planning, and archived controller data still consumes disk space.
+superseded bundles. The controller [archives its older attempts](../../agents/contributing/build-setup-history.md#automatic-retention)
+without their sources and bundles. Builder and target record limits still need
+operator planning.
 
 The target command selects both applications, Cloudflare/SSL serving options
 and the saved builder.

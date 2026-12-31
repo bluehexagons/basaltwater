@@ -234,8 +234,9 @@ receipts use disk space outside the live admission quota. Target admission and
 artifact history records count against their own limits.
 
 Controller workspaces are owned by their controller account and are not swept
-by a root host timer. Use the explicit completed-attempt collector in the
-[build operations guide](../services/build-operations.md#collect-completed-controller-payloads).
+by a root host timer. That account's daily cache maintenance and each new
+`--build-on` setup [archive older attempts](../agents/contributing/build-setup-history.md#automatic-retention)
+and remove their sources and bundles.
 
 ## Exclusion and headroom
 

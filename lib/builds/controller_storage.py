@@ -11,61 +11,16 @@ import stat
 import sys
 
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.agent.storage_inventory import _mounts
 from lib.builds.protocol import encode_document
 from lib.builds.setup_history import _inspect
 from lib.builds.setup_recovery import _Evidence, _hex
+from lib.builds.setup_retention import payload_inventory
 from lib.concurrency import resource_lock
 from lib.managed_storage import filesystem
 
 
 MARKER = "payload-retirement.json"
-MAX_ENTRIES = 100000
 MAX_BYTES = 32 * 1024**2
-
-
-def _inventory(parent: int, names: list[str]) -> dict:
-    result = {}
-    device = os.fstat(parent).st_dev
-    parent_path = os.readlink(f"/proc/self/fd/{parent}")
-    for mount in _mounts():
-        if any(mount == parent_path + "/" + name or mount.startswith(parent_path + "/" + name + "/") for name in names):
-            raise ValueError("Controller payload contains a mounted filesystem")
-
-    def walk(directory, name, relative, depth):
-        if depth > 64 or len(result) >= MAX_ENTRIES:
-            raise ValueError("Controller payload inventory exceeds bounds")
-        try:
-            info = os.stat(name, dir_fd=directory, follow_symlinks=False)
-        except FileNotFoundError:
-            return
-        if (info.st_uid != os.geteuid() or info.st_dev != device
-                or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
-                or stat.S_ISREG(info.st_mode) and info.st_nlink != 1):
-            raise ValueError("Controller payload has unsafe ownership, type, links or mount")
-        identity = [info.st_dev, info.st_ino, info.st_mode, info.st_uid]
-        if stat.S_ISREG(info.st_mode):
-            identity += [info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
-        result[relative] = dict(identity=identity, logical_bytes=info.st_size, allocated_bytes=info.st_blocks * 512)
-        if stat.S_ISDIR(info.st_mode):
-            child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
-            try:
-                for entry in sorted(os.listdir(child)):
-                    walk(child, entry, relative + "/" + entry, depth + 1)
-            finally:
-                os.close(child)
-
-    for name in names:
-        parts = name.split("/")
-        if len(parts) == 1:
-            walk(parent, name, name, 0)
-        else:
-            directory = os.open(parts[0], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-            try:
-                walk(directory, parts[1], name, 0)
-            finally:
-                os.close(directory)
-    return result
 
 
 def _delete(parent: int, relative: str, directory: bool) -> None:
@@ -111,7 +66,7 @@ def collect_completed_payloads(journal: str, attempt_id: str, *, expected_revisi
         for item in report["applications"]:
             identifier = item["request_id"]
             names.extend(["delivery/artifact-" + identifier + ".bundle", "delivery/verified-" + identifier])
-        current = _inventory(attempt, names)
+        current = payload_inventory(attempt, names)
         marker_path = state["host_path"] + "/" + ("archived-" if report["archived"] else "") + attempt_id + "/" + MARKER
         marker = None
         if os.path.lexists(marker_path):
@@ -159,7 +114,7 @@ def collect_completed_payloads(journal: str, attempt_id: str, *, expected_revisi
             marker = dict(schema=1, revision=revision, history_revision=report["revision"], state="pending", entries=original)
             write_json_atomic(marker_path, marker, mode=0o600)
         # Recheck all named payload identities after persisting intent.
-        fresh = _inventory(attempt, names)
+        fresh = payload_inventory(attempt, names)
         if fresh != current:
             raise ValueError("Controller payload changed before deletion")
         for path in sorted(current, key=lambda value: (value.count("/"), value), reverse=True):

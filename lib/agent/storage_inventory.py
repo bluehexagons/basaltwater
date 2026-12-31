@@ -40,6 +40,7 @@ _ROOTS = (
     (".amplify", "installed-software", "AWS Amplify CLI: installed programs and libraries, not a cache. Its admin directory can hold sign-in tokens. Update or uninstall with the Amplify CLI; do not delete parts of it to free space."),
     (".local/share/pnpm/store", "pnpm-store", "Shared package store; use the installed package manager and account for active installs and offline dependencies."),
     (".local/share/basaltwater/worktrees", "managed-worktrees", "Basaltwater-owned worktrees: inspect workspace status and preview workspace remove; preserve dirty/unmerged/unowned work and ignored evidence. T3 owns its separate worktrees."),
+    (".config/basaltwater/build-setups", "build-setup-attempts", "Selected-builder setup attempts. Each new --build-on setup and daily user cache maintenance archive older attempts without their sources and bundles. Never delete an attempt that an unfinished setup.json names."),
     (".local/state/basaltwater/agent-backups", "agent-backups", "Recovery snapshots: use managed agent maintenance and preserve the selected rollback and running executables; age alone does not establish redundancy."),
     (".nvm/versions/node", "node-runtimes", "Check active processes, nvm aliases, project .nvmrc/.node-version/package engines and per-version global packages before approved nvm uninstall of an exact unused version."),
     (".nvm/.cache", "node-downloads", "Preview daily archive retention with basaltw agent storage downloads. Preserve installed versions and current or rollback downloads."),

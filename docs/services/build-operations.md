@@ -404,7 +404,7 @@ quota or record capacity, and reclaiming logical charges does not erase history.
 | Target retained bytes | Target staging store | Preview/apply [role-aware payload collection](../storage/host-maintenance.md#managed-build-payloads); current bundles and uncertain operations remain pinned. |
 | Target payload records | Target staging store | Completed bundle retirement frees payload slots. Setup attempts collection when a new deployment needs the slots. |
 | Target history records | Target staging, admission and release stores | The stores retain replay identities under independent limits. Reconcile exhausted history capacity administratively. |
-| Controller active attempts | Controller `build-setups/HOST-HASH` | Explicitly archive a proven completed attempt as shown below. Failed or unproven attempts need reconciliation. |
+| Controller active attempts | Controller `build-setups/HOST-HASH` | Setup and daily user maintenance [archive older attempts](../agents/contributing/build-setup-history.md#automatic-retention). If setup still refuses, check the ownership and permissions of the directory it names. |
 | Physical bytes or inodes | Each host's filesystem | Inspect that filesystem and retain required evidence. Logical settlement and controller archival do not promise physical reclamation. |
 
 The policy draft defaults are 128 builder input records and 128 target artifact
@@ -414,8 +414,8 @@ source, logs and bundles, and retains their receipts in a private archive.
 The 128-slot limit covers jobs inside that window and records held for
 reconciliation. Targets reuse payload slots after retirement and retain compact replay
 records under a separate history limit. Other targets, failed attempts and
-independent history limits can reduce headroom. The controller separately
-permits 32 active attempts per target.
+independent history limits can reduce headroom. The controller archives its own
+older attempts for each target.
 See [policy ceilings and request limits](build-policy-drafts.md) when sizing jobs.
 
 Upgrade the builder through its [managed setup](#upgrade-and-restart-a-build-host-safely)
@@ -450,6 +450,10 @@ before applying the deployment.
 
 ## Archive completed controller attempts
 
+Older attempts are [archived automatically](../agents/contributing/build-setup-history.md#automatic-retention)
+without their sources and bundles. Archive one by hand to keep it complete for
+longer.
+
 Start with the retained attempt directory printed on successful setup. Its last
 path component is the attempt ID; its parent contains the host's `setup.json`.
 Use those original absolute paths, including after an archive rename.
@@ -480,7 +484,8 @@ for exact proof, locking and interruption rules.
 
 ## Collect completed controller payloads
 
-Run as the workspace owner using the original journal and attempt ID, before
+Automatic retention removes older payloads. To free a recent attempt's space
+sooner, run as the workspace owner using the original journal and attempt ID, before
 or after archival:
 
 ```bash
@@ -504,7 +509,7 @@ Apply rechecks the revision under controller resource, setup and delivery locks,
 persists private `payload-retirement.json` before unlink, and syncs deletion.
 Interrupted apply can resume only with the original revision. Mounted trees,
 symlinks, hardlinks, foreign ownership, changed files or unfinished operations
-refuse. Automatic sweeping of arbitrary old or failed attempts is unsupported.
+refuse.
 Ordinary preparation failures before remote mutation now remove their own
 temporary attempt; uncertain source-process cleanup retains it for inspection.
 

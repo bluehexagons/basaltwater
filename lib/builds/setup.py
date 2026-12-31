@@ -34,6 +34,7 @@ from lib.builds.setup_history import count_retained_attempts, record_setup_succe
 from lib.builds.setup_recovery import (
     REPLACEABLE_BUILD_FAILURES, load_bootstrap_attempt, load_delivery_attempt, load_retryable_delivery,
 )
+from lib.builds.setup_retention import retire_attempts
 from lib.builds.setup_state import BuildSetupRecoveryRequired, build_setup_journal_path, require_no_pending_build_setup
 from lib.builds.storage_preflight import (
     _TARGET_RUNTIME, observe_builder_queue, preflight_delivery_storage, recover_stage_storage,
@@ -44,7 +45,7 @@ from lib.builds.target_policy import authorize_target_deployment
 from lib.builds.target_routing import routing_for_config
 from lib.builds.target_service import RELEASE_REJECTED
 from lib.config import SetupConfig
-from lib.operation_state import OperationStateStore
+from lib.operation_state import OperationRecord, OperationStateStore
 from lib.ssh_control_session import SSHControlError
 from lib.ssh_utils import build_ssh_command, reuse_strict_root_connection, strict_ssh_transport
 from lib.setup_rules.deployments import validate_deploy_specs
@@ -422,6 +423,25 @@ def _conversion_inventory(config: SetupConfig, plans: list[Any]) -> dict[str, An
     return result
 
 
+def _make_room_for_attempt(host_root: str, operation: OperationRecord | None) -> None:
+    """Retire older attempts, then refuse only if this target is still at its limit."""
+    retired = retire_attempts(host_root, operation)
+    if retired.retired:
+        print(f"  Archived {retired.retired} older setup attempt(s) for this target and freed "
+              f"{retired.freed_bytes / 1024**2:,.0f} MiB")
+    if retired.kept_whole:
+        print(f"  {retired.kept_whole} of them kept their sources and bundles in {host_root} "
+              "because these could not be removed safely")
+    for failure in retired.failures:
+        print(f"  Could not archive {failure}")
+    retained = count_retained_attempts(host_root)
+    if retained >= MAX_RETAINED_ATTEMPTS:
+        raise ValueError(
+            f"{host_root} still holds {retained} setup attempts (limit {MAX_RETAINED_ATTEMPTS}) after automatic "
+            "cleanup. Check the ownership and permissions of its directories, then rerun the setup"
+        )
+
+
 @contextmanager
 def _prepared_attempt(config: SetupConfig, attempt: str, capabilities: object,
                       selected: Any, endpoint: SSHEndpoint) -> Iterator[tuple[list[Any], str]]:
@@ -660,17 +680,13 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
             else:
                 if operation is not None and not retry_delivery:
                     raise BuildSetupRecoveryRequired(journal)
-                if count_retained_attempts(host_root) >= MAX_RETAINED_ATTEMPTS:
-                    raise ValueError(
-                        "Build-on setup retention is full; inspect and explicitly archive completed attempts "
-                        "with python3 -B -m lib.builds.setup_history before continuing"
-                    )
                 if retry_delivery:
                     if operation is None:
                         raise ValueError("No unfinished build setup was found.")
                     applications = load_retryable_delivery(
                         journal, operation, builder=selected.config.host, profile_sha256=profile_sha256,
                     )
+                _make_room_for_attempt(host_root, operation)
                 attempt = os.path.join(host_root, uuid.uuid4().hex)
                 _private_directory(attempt)
                 report("Preparing pinned build sources and checking storage")

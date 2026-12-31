@@ -12,6 +12,7 @@ import multiprocessing
 import os
 from pathlib import Path
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -29,6 +30,7 @@ from lib.builds.delivery import (
 )
 from lib.builds.protocol import encode_document, request_digest
 from lib.builds.selection import BuilderSelection, SSHEndpoint
+from lib.builds.setup_history import count_retained_attempts
 from lib.builds.setup_recovery import inspect_build_setup_recovery
 from lib.builds.setup_sources import PreparedSource
 from lib.builds.target_client import TargetConnectionError
@@ -155,17 +157,37 @@ class BuildSetupTests(unittest.TestCase):
         self.assertEqual(marker.context["delivery_receipt"], "/retained/delivery/receipt.json")
         self.assertEqual(self.apply.call_count, 2)
 
-    def test_archived_history_no_longer_blocks_the_active_attempt_limit(self):
-        with patch.object(build_setup, "MAX_RETAINED_ATTEMPTS", 1):
+    def seed_history(self, count):
+        """Leave earlier attempts behind, alternating completed and replaced ones."""
+        self.assertEqual(build_setup.run_build_setup(self.config, apply_setup=self.apply), 0)
+        template = next(self.root.glob("build-setups/*/*/profile-success.json")).parent
+        for index in range(1, count):
+            path = template.with_name(f"{index:032x}")
+            shutil.copytree(template, path)
+            os.utime(path / "prepared.json", (index, index))
+            if index % 2:
+                (path / "profile-success.json").rename(path / "failure.json")
+        return template.parent
+
+    def test_full_history_is_archived_automatically_before_the_next_setup(self):
+        host_root = self.seed_history(build_setup.MAX_RETAINED_ATTEMPTS + 3)
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
             self.assertEqual(build_setup.run_build_setup(self.config, apply_setup=self.apply), 0)
-            self.apply.reset_mock()
-            with self.assertRaisesRegex(ValueError, "retention is full"):
-                build_setup.run_build_setup(self.config, apply_setup=self.apply)
-            self.apply.assert_not_called()
-            attempt = next(self.root.glob("build-setups/*/*/profile-success.json")).parent
-            attempt.rename(attempt.with_name("archived-" + attempt.name))
-            self.assertEqual(build_setup.run_build_setup(self.config, apply_setup=self.apply), 0)
-            self.assertEqual(self.apply.call_count, 2)
+        self.assertRegex(output.getvalue(), r"Archived \d+ older setup attempt\(s\)")
+        self.assertEqual(count_retained_attempts(str(host_root)), 2)
+        archived = list(host_root.glob("archived-*"))
+        self.assertEqual(len(archived), build_setup.MAX_RETAINED_ATTEMPTS + 2)
+        for path in archived:
+            self.assertTrue((path / "prepared.json").is_file())
+            self.assertFalse((path / "sources").exists())
+
+    def test_retention_refuses_only_when_automatic_archiving_cannot_make_room(self):
+        self.seed_history(1)
+        self.apply.reset_mock()
+        with patch.object(build_setup, "MAX_RETAINED_ATTEMPTS", 1), \
+             self.assertRaisesRegex(ValueError, "after automatic cleanup"):
+            build_setup.run_build_setup(self.config, apply_setup=self.apply)
+        self.apply.assert_not_called()
 
     def test_bootstrap_freezes_inferred_lan_sources_without_network_mutation_options(self):
         self.config.host = "192.168.0.52"

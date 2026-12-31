@@ -138,6 +138,9 @@ bounded policies:
   are removed once their Node version is neither installed nor running;
 - [Yarn 2+ metadata and archives](../agents/storage-cleanup-caches.md#yarn) are
   evicted only under disk pressure. Archives named by a project's lockfile stay;
+- older `--build-on` attempts in the account's controller workspace are
+  [archived](../agents/contributing/build-setup-history.md#automatic-retention)
+  without their sources and bundles;
 - pip purges above 2 GiB or under disk pressure. uv runs its supported prune
   operation. Go cleans build and module caches above 2 GiB and 5 GiB
   respectively, or under disk pressure;

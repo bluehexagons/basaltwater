@@ -30,6 +30,7 @@ from lib.agent.storage import (
     cleanup_codex_update_backups as reconcile_codex_update_backups,
     cleanup_t3_rotated_logs as reconcile_t3_rotated_logs,
 )
+from lib.builds.setup_retention import retire_workspace_attempts
 from lib.cleanup_paths import process_uses_path, remove_checked_path
 from lib.cleanup_process_observer import CacheName, observed_cache_in_use, use_process_observer
 from lib.developer_cache import developer_caches, npx_cache
@@ -59,6 +60,7 @@ from lib.maintenance_defaults import (
 from lib.types import BYTES_PER_MB, JSONDict
 from lib.streamed_process import CommandOutputLimitError, run_captured
 from lib.validation import validate_filesystem_path
+from lib.workspace import DEFAULT_WORKSPACE_DIR
 
 
 logger = get_service_logger("user_cache_maintenance", "common", use_syslog=True)
@@ -1303,6 +1305,19 @@ def cleanup_lifespans(context: UserContext, *, dry_run: bool) -> list[str]:
             for item in report["items"] if item["status"] == "failed"]
 
 
+def cleanup_build_setups(context: UserContext, *, dry_run: bool) -> list[str]:
+    """Retire old --build-on attempts from this account's controller workspace."""
+    workspace = os.path.join(context.home, DEFAULT_WORKSPACE_DIR.removeprefix("~/"))
+    result = retire_workspace_attempts(workspace, apply=not dry_run)
+    log_event(logger, "Build setup attempt retention", dry_run=dry_run, retired=result.retired,
+              freed_bytes=result.freed_bytes, kept_whole=result.kept_whole, deferred=result.deferred)
+    if result.deferred:
+        note_deferred("build-setups", "active")
+    if not dry_run:
+        note_reclaimed(result.freed_bytes)
+    return [f"Build setup attempts: {failure}" for failure in result.failures]
+
+
 def cleanup_podman_images(context: UserContext, *, dry_run: bool) -> list[str]:
     """Prune only safe rootless Podman images through the dedicated helper."""
     # Keep this optional integration lazy so systems without the helper can
@@ -1386,6 +1401,7 @@ def run_user_cache_maintenance(context: UserContext, *, dry_run: bool, include_p
         note_deferred("browser-test-runs", "active")
     failures.extend(browser_runs["failures"])
     failures.extend(cleanup_lifespans(context, dry_run=dry_run))
+    failures.extend(cleanup_build_setups(context, dry_run=dry_run))
     if include_podman:
         failures.extend(cleanup_podman_images(context, dry_run=dry_run))
     for result in (*download_caches(context.home, apply=not dry_run),

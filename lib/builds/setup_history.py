@@ -22,11 +22,11 @@ from lib.builds.setup_recovery import (
     _APP_PHASES, _SETUP_PHASES, _Evidence, _applications, _fields, _hex, _identity, _operation,
     _path, _plans, _require, _timestamp, setup_history,
 )
+from lib.builds.setup_retention import ARCHIVE_PREFIX
 from lib.operation_state import OperationRecord
 from lib.validators import validate_host
 
 
-ARCHIVE_PREFIX = "archived-"
 COMPLETION_FILE = "profile-success.json"
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from lib.builds import controller_storage as storage
+from lib.builds import controller_storage as storage, setup_retention
 from lib.builds.setup_history import maintain_completed_setup
 from tests import test_build_setup_history as history_tests
 
@@ -48,7 +48,7 @@ class ControllerCollectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.collect()
         payload.unlink()
-        with patch.object(storage, "_mounts", return_value=[str(f.attempt / "sources")]), self.assertRaises(ValueError):
+        with patch.object(setup_retention, "_mounts", return_value=[str(f.attempt / "sources")]), self.assertRaises(ValueError):
             self.collect()
 
     def test_partial_deletion_exact_retry_and_legacy_proof_survive_rotation(self):

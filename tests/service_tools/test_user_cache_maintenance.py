@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 from common.service_tools import user_cache_maintenance
 from lib import maintenance_results
 from lib.agent.storage import CodexCleanupResult
+from lib.builds.setup_retention import AttemptRetirement
 
 
 class TestUserCacheHelpers(unittest.TestCase):
@@ -474,6 +475,9 @@ class TestUserCachePolicies(unittest.TestCase):
             user_cache_maintenance, "clean_artifacts",
             return_value={"selected": 1, "deferred": 0, "failures": ["artifact failed"]},
         ) as artifacts, patch.object(
+            user_cache_maintenance, "retire_workspace_attempts",
+            return_value=AttemptRetirement(retired=1, failures=["attempt failed"]),
+        ) as attempts, patch.object(
             user_cache_maintenance, "cleanup_podman_images", return_value=["Podman failed"],
         ) as podman, patch.object(
             user_cache_maintenance, "download_caches", return_value=[
@@ -494,11 +498,12 @@ class TestUserCachePolicies(unittest.TestCase):
         ), patch.object(user_cache_maintenance, "cleanup_agent_caches", return_value=[]):
             self.assertEqual(
                 user_cache_maintenance.run_user_cache_maintenance(self.context, dry_run=True),
-                ["artifact failed", "Podman failed", "nvm-downloads cleanup: disposal_failed",
+                ["artifact failed", "Build setup attempts: attempt failed", "Podman failed", "nvm-downloads cleanup: disposal_failed",
                  "yarn-metadata cleanup: disposal_failed", "npm failed"],
             )
         self.assertEqual(artifacts.call_args.args, (self.context.home,))
         self.assertTrue(artifacts.call_args.kwargs["dry_run"])
+        attempts.assert_called_once_with(f"{self.context.home}/.config/basaltwater", apply=False)
         podman.assert_called_once_with(self.context, dry_run=True)
         for caches in (downloads, developer):
             caches.assert_called_once_with(self.context.home, apply=False)
