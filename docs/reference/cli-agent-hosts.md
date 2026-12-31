@@ -2,6 +2,37 @@
 
 [Documentation index](command-line.md)
 
+### Shared controller options
+
+`setup` and `patch` accept repeatable `--options-file PATH`. Use a trusted,
+regular UTF-8 file up to 64 KiB with one long option per line. Relative
+paths start in the controller's working directory. The reader rejects
+symlinks, empty files, nested files and unsupported options.
+
+Use `--flag`, `--option value` or `--option=value`. Quotes group words, as in
+`--git-name "Example Developer"`. An unquoted `#` starts a comment. Shell
+commands and variables are never evaluated. Keep secrets out of these files.
+Specify the host, account, workspace, credentials and run controls separately.
+
+Files expand at their position in the command. Later scalar settings win,
+repeatable options accumulate, and mutually exclusive options still conflict.
+Repeat `--access-source` once per address. A patch follows the usual provider
+replacement rules even when the provider comes from a file.
+
+Supported options include the following groups.
+
+| Group | Options |
+| --- | --- |
+| Profile settings | `--timezone`, `--tags`, `--memory`, `--cores`, `--swap-mode` |
+| Agents | `--codex`, `--claude`, `--opencode`, `--antigravity`, `--gh`, `--no-gh`, `--agent-tool`, `--no-agent-tool`, `--agent-auth`, `--agent-workspace` |
+| Git | `--git-access`, `--git-name`, `--git-email`, `--git-lfs`, `--no-git-lfs`, `--repo` |
+| Software | [Software switches](../../lib/software_options.py) such as `--python`, `--node`, `--go` and their supported `--no-` forms |
+| Interfaces | `--t3code-ready`, `--t3code-desktop`, `--browser`, `--browser-automation`, `--no-browser-automation`, `--web-interface`, `--web-interface-port`, `--web-port` |
+| Client access | `--access-source`, `--ssh-access-source`, `--rdp-source`, `--web-interface-source`, `--web-interface-lan`, `--no-web-interface-lan` |
+
+Normal profile and command restrictions apply. See the
+[two-VM example](../agents/agentic-vms.md#share-options-across-controller-commands).
+
 ### Agent host flags
 
 These flags prepare a Debian VM or local control plane for agentic coding. Their

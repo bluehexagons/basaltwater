@@ -411,6 +411,31 @@ class _CommandArgumentParser(FastArgumentParser):
         return super().add_argument(*args, **kwargs)
 
 
+class _ControllerSetupParser(_CommandArgumentParser):
+    """Expand shared options before argparse applies its usual merge rules."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.add_argument(
+            "--options-file", metavar="PATH", default=argparse.SUPPRESS,
+            help="Read shared controller settings here, one supported option per line. Repeat as needed",
+        )
+
+    def parse_known_args(self, args=None, namespace=None):
+        words = list(sys.argv[1:] if args is None else args)
+        if any(word.partition("=")[0] == "--options-file" for word in words):
+            from lib.setup_options_file import expand_options_files
+
+            try:
+                words = expand_options_files(words, self._option_string_actions)
+            except (ValueError, OSError) as exc:
+                self.error(str(exc))
+        parsed, extras = super().parse_known_args(words, namespace)
+        if hasattr(parsed, "options_file"):
+            self.error("Spell out --options-file in full")
+        return parsed, extras
+
+
 class _LazySubParsersAction(LazySubParsersAction):
     """Resolve string loader names via basaltwater's lazy import table."""
 
@@ -894,12 +919,12 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         default=argparse.SUPPRESS, help="show program's version number and exit",
     )
 
-    setup_parser = _CommandArgumentParser(
+    setup_parser = _ControllerSetupParser(
         prog=f"{LAUNCHER_NAME} setup",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="Run 'basaltw setup --help' for full options",
     )
-    patch_parser = _CommandArgumentParser(
+    patch_parser = _ControllerSetupParser(
         prog=f"{LAUNCHER_NAME} patch",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="Run 'basaltw patch --help' for full options",

@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import fields, replace
+import io
+from pathlib import Path
 import shlex
+import tempfile
 import unittest
 from unittest.mock import patch
 
+import basaltwater
 from lib.arg_parser import add_setup_arguments
 from lib.config import SetupConfig
 from lib.setup_arguments import OptionList
@@ -33,6 +37,76 @@ def _parser(*, for_remote: bool) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(add_help=False)
     add_setup_arguments(parser, for_remote=for_remote, allow_steps=True, include_system_type=not for_remote)
     return parser
+
+
+class SharedOptionsTest(unittest.TestCase):
+    def setUp(self):
+        self.parser, self.setup, self.patch = basaltwater.create_basaltwater_parser()
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.shared = self.directory / "shared settings"
+
+    def test_shared_and_host_settings_match_the_inline_command(self):
+        self.shared.write_text(
+            "# team defaults\n\n--agent-tool codex,claude\n--python\n--timezone UTC\n"
+            "--git-name 'Example Developer'\n--git-access=none\n--access-source 192.0.2.4\n"
+        )
+        second = self.directory / "team"
+        second.write_text("--go\n--git-access read-write\n--access-source 192.0.2.5\n")
+        for prefix in (["setup", "agent_vm"], ["patch"]):
+            start = [*prefix, HOST, "operator"]
+            end = ["--git-access", "read", "--no-python", "--dry-run"]
+            file_args = self.parser.parse_args([
+                *start, "--options-file", str(self.shared), f"--options-file={second}", *end,
+            ])
+            inline = self.parser.parse_args([
+                *start, "--agent-tool", "codex,claude", "--python", "--timezone", "UTC",
+                "--git-name", "Example Developer", "--git-access", "none", "--access-source",
+                "192.0.2.4", "--go", "--git-access", "read-write", "--access-source", "192.0.2.5", *end,
+            ])
+            self.assertEqual(file_args, inline)
+            self.assertEqual(file_args.git_access, "read")
+            self.assertFalse(file_args.install_python)
+            self.assertEqual(file_args.access_sources, ["192.0.2.4", "192.0.2.5"])
+        config = SetupConfig.from_args(file_args, "agent_vm")
+        self.assertNotIn(str(self.shared), str(config.to_dict()))
+        self.assertNotIn("--options-file", " ".join(config.to_remote_args() + config.to_setup_command()))
+        self.assertIn("--go", config.to_setup_command())
+
+    def test_file_data_never_runs_as_shell_code_or_changes_the_target(self):
+        marker = self.directory / "marker"
+        value = f"$(touch {marker}) $USER"
+        self.shared.write_text(f'--git-name "{value}"\n--access-source 192.0.2.5\n')
+        args = self.setup.parse_args(["--options-file", str(self.shared), "agent_vm", HOST, "operator", "--codex"])
+        self.assertEqual(args.git_author_name, value)
+        self.assertFalse(marker.exists())
+        self.assertEqual((args.host, args.username), (HOST, "operator"))
+        self.assertNotIn("--options-file", _parser(for_remote=True)._option_string_actions)
+
+    def test_bad_file_stops_parsing_at_the_offending_line(self):
+        for bad in ("--password private-value", "--workspace other", "--dry-run", "--options-file other",
+                    "another-host", "--python --go", "--git-access", "--git-name 'open", "--help",
+                    "--access-source 192.0.2.2 --shutdown", "--cod", "--unknown"):
+            with self.subTest(bad=bad), patch("sys.stderr", new_callable=io.StringIO) as errors:
+                self.shared.write_text("--codex\n" + bad)
+                with self.assertRaises(SystemExit):
+                    self.patch.parse_args([HOST, "--options-file", str(self.shared)])
+                self.assertIn(f"{self.shared}:2", errors.getvalue())
+                self.assertNotIn("private-value", errors.getvalue())
+
+    def test_invalid_files_and_normal_cli_conflicts_are_rejected(self):
+        link = self.directory / "link"
+        link.symlink_to(self.shared)
+        for data, path, extra in (
+            (b"# empty", self.shared, []), (b"\xff", self.shared, []),
+            (b"#" * 65537, self.shared, []), (b"--go", link, []),
+            (b"--go", self.directory / "missing", []),
+            (b"--git-access invalid", self.shared, []),
+            (b"--web-interface t3code", self.shared, ["--no-web-interface"]),
+        ):
+            self.shared.write_bytes(data)
+            with self.subTest(path=path, size=len(data)), patch("sys.stderr", new_callable=io.StringIO):
+                with self.assertRaises(SystemExit):
+                    self.setup.parse_args(["agent_vm", HOST, "--options-file", str(path), *extra])
 
 
 class SetupArgumentsTest(unittest.TestCase):

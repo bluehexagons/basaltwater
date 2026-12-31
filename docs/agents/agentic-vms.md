@@ -31,6 +31,35 @@ authentication always requires an explicit source or target sign-in. Claude and 
 credentials are never copied implicitly. See [provider authentication
 defaults](agent-authentication.md#credential-sources) for independent overrides.
 
+## Share options across controller commands
+
+Keep one command per VM and move repeated flags into a file on the
+controller. For example, save the following as `coding.options` for two
+existing Debian VMs.
+
+```text
+# Shared development tools
+--timezone UTC
+--codex
+--agent-auth none
+--git-access read
+--python
+```
+
+```bash
+basaltw setup agent_vm 192.0.2.21 agent --options-file coding.options --dry-run
+basaltw setup agent_vm 192.0.2.22 agent --options-file coding.options --go --git-access none --dry-run
+```
+
+The second VM adds Go and explicitly disables Git access. Both skip Codex
+sign-in during setup. Omit `--agent-auth none` if you want the normal
+target login flow. Review each preview, then remove `--dry-run` to apply.
+
+Rerun the original commands to pick up edits to the file. The controller
+saves the resolved settings, so `cmd` prints the individual options and
+`deploy` keeps the saved choices. See the [supported file options](../reference/cli-agent-hosts.md#shared-controller-options)
+for syntax and merge rules.
+
 ## A low-memory coding VM
 
 `agent_vm_lite` keeps the shared terminal tools, SSH hardening, firewall, and
