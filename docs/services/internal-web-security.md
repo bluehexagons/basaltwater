@@ -36,13 +36,20 @@ fresh key and server certificate for the existing DNS names and IP addresses.
 The CA stays the same, so enrolled clients and webhook senders keep working.
 Public certificates have their own renewal schedules.
 
-The job checks the new pair before publishing it, tests and reloads Nginx,
+Setup and scheduled renewal validate the server key and certificate and
+publish them together in one directory swap. The job tests and reloads Nginx
 and verifies the certificate served on each managed port over loopback.
-If activation fails, it restores the previous pair and attempts a reload.
-It also corrects a missed reload when the certificate on disk is current.
+If activation fails, it restores the previous files and attempts a reload
+when the previous key exists. It also corrects a missed reload.
 Use `journalctl -u basaltwater-web-certificate.service` to inspect the result.
-The job leaves an incomplete CA or unexpected files in the private certificate
-directory for an administrator to inspect. It never generates a replacement CA.
+
+The job can replace a missing server key using the names on the existing
+CA-signed certificate. If the server certificate itself is missing, rerun
+saved setup to supply those names. The job restores a missing public CA
+download only when the issuer matches the CA installed on the VM. It leaves
+a conflicting download or unexpected private files untouched. If the CA
+or its private key is lost, restore the original pair from backup. Setup
+refuses to create a new CA when evidence of the previous one remains.
 
 ## Security and state
 

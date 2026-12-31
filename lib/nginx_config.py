@@ -368,6 +368,12 @@ def generate_self_signed_cert(
     cert_file, key_file = _self_signed_cert_path(domain)
     identities = list(dict.fromkeys((domain, *additional_identities)))
 
+    for path in (cert_file, key_file):
+        if os.path.lexists(path) and (os.path.islink(path) or not os.path.isfile(path)):
+            raise RuntimeError(f"Refusing unsafe self-signed certificate path: {path}")
+    if os.path.isfile(cert_file) and not os.path.isfile(key_file):
+        raise RuntimeError(f"Restore the missing self-signed private key for {cert_file} before renewal")
+
     if (
         os.path.exists(cert_file)
         and os.path.exists(key_file)
@@ -393,17 +399,18 @@ def generate_self_signed_cert(
     subject_alt_name = ",".join(subject_alt_names)
     request = (f"openssl req -x509 -nodes -days 365 -subj {shlex.quote(f'/CN={domain}')} "
                f"-addext {shlex.quote(f'subjectAltName={subject_alt_name}')}")
-    if os.path.isfile(cert_file) and os.path.isfile(key_file) and not is_dry_run():
+    if os.path.isfile(key_file) and not is_dry_run():
         # Directly self-signed listeners have no stable CA. Keep their identity
         # across ordinary reissues and leave the working leaf intact on error.
         info = os.lstat(key_file)
         if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077
-                or info.st_uid != os.geteuid() or os.path.islink(cert_file)):
+                or info.st_uid != os.geteuid()):
             raise RuntimeError(f"Refusing unsafe self-signed certificate pair: {cert_file}")
-        if not certificate_key_matches(cert_file, key_file):
-            raise RuntimeError(f"Self-signed certificate key mismatch: {cert_file}")
-        run(["openssl", "verify", "-no_check_time", "-check_ss_sig", "-trusted", cert_file, cert_file],
-            capture_output=True)
+        if os.path.isfile(cert_file):
+            if not certificate_key_matches(cert_file, key_file):
+                raise RuntimeError(f"Self-signed certificate key mismatch: {cert_file}")
+            run(["openssl", "verify", "-no_check_time", "-check_ss_sig", "-trusted", cert_file, cert_file],
+                capture_output=True)
         with tempfile.TemporaryDirectory(prefix=".renew-", dir=cert_dir) as staging:
             candidate = os.path.join(staging, "server.crt")
             run(f"{request} -key {shlex.quote(key_file)} -out {shlex.quote(candidate)}")

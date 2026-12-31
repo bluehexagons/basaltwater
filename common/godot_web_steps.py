@@ -14,12 +14,12 @@ import socket
 import stat
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from common.agent_steps import install_managed_agent_skills
 from lib.agent.skill_bundles import BASE_AGENT_SKILL_NAMES
-from lib.atomic_io import _fsync_directory, write_text_atomic
+from lib.atomic_io import _fsync_directory, exchange_paths, fsync_tree, write_text_atomic
 from lib.command_results import command_error
 from lib.config import GODOT_WEB_HTTPS_PORT
 from lib.headscale import machine_certificate
@@ -276,17 +276,23 @@ def _ensure_local_ca() -> bool:
 
     if _managed_pair_is_partial(GODOT_WEB_CA_CERT, GODOT_WEB_CA_KEY):
         raise RuntimeError("The managed internal-web CA is incomplete")
-    if os.path.exists(GODOT_WEB_CA_CERT):
+    if os.path.lexists(GODOT_WEB_CA_CERT) or os.path.lexists(GODOT_WEB_CA_KEY):
+        _check_local_pki(require_leaf=False)
         if not certificate_key_matches(GODOT_WEB_CA_CERT, GODOT_WEB_CA_KEY):
             raise RuntimeError("The managed internal-web CA key does not match")
         return False
 
+    prior_files = (GODOT_WEB_CERT, GODOT_WEB_KEY, GODOT_WEB_TRUST_CERT, GODOT_WEB_CA_DOWNLOAD)
+    if any(os.path.lexists(path) for path in prior_files):
+        raise RuntimeError("The existing internal-web CA is missing. Restore its certificate and key before setup.")
+
     _ensure_managed_directory(GODOT_WEB_PKI_DIR, 0o700)
-    with tempfile.TemporaryDirectory(
-        prefix=".ca-", dir=GODOT_WEB_PKI_DIR
-    ) as temporary_dir:
-        cert_path = os.path.join(temporary_dir, "ca.crt")
-        key_path = os.path.join(temporary_dir, "ca.key")
+    parent = os.path.dirname(GODOT_WEB_PKI_DIR)
+    with tempfile.TemporaryDirectory(prefix=".web-ca-", dir=parent) as temporary_dir:
+        staged = os.path.join(temporary_dir, "pki")
+        os.mkdir(staged, 0o700)
+        cert_path = os.path.join(staged, "ca.crt")
+        key_path = os.path.join(staged, "ca.key")
         run(
             "openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 3650 "
             f"-subj {shlex.quote('/CN=' + _LOCAL_CA_COMMON_NAME)} "
@@ -297,8 +303,12 @@ def _ensure_local_ca() -> bool:
         )
         os.chmod(key_path, 0o600)
         os.chmod(cert_path, 0o644)
-        _fsync_and_replace(key_path, GODOT_WEB_CA_KEY)
-        _fsync_and_replace(cert_path, GODOT_WEB_CA_CERT)
+        if not certificate_key_matches(cert_path, key_path):
+            raise RuntimeError("The new internal-web CA key does not match")
+        fsync_tree(staged)
+        # Directory replacement only succeeds if the destination is still empty.
+        os.replace(staged, GODOT_WEB_PKI_DIR)
+        _fsync_directory(parent)
     return True
 
 
@@ -315,12 +325,73 @@ def _ensure_local_server_certificate(identities: list[str]) -> bool:
         )
         if verified.returncode == 0:
             return False
-    if _managed_pair_is_partial(GODOT_WEB_CERT, GODOT_WEB_KEY):
-        raise RuntimeError("The managed internal-web server certificate is incomplete")
-
     _ensure_managed_directory(GODOT_WEB_PKI_DIR, 0o700)
-    _issue_local_server_certificate(identities, GODOT_WEB_PKI_DIR)
+    _publish_local_server_certificate(identities)
     return True
+
+
+def _check_local_pki(*, require_leaf: bool) -> None:
+    """Setup can rebuild a partial leaf. Scheduled renewal needs its original SANs."""
+    directory = Path(GODOT_WEB_PKI_DIR)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise RuntimeError("Unsafe internal web certificate directory")
+    required = {"ca.crt", "ca.key"}
+    expected = required | {"server.crt", "server.key"}
+    if require_leaf:
+        required.add("server.crt")
+    contents = set(os.listdir(directory))
+    if not required <= contents <= expected:
+        raise RuntimeError("Incomplete or unexpected internal web certificate files")
+    for name in contents:
+        info = (directory / name).lstat()
+        forbidden = 0o077 if name.endswith(".key") else 0o022
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & forbidden:
+            raise RuntimeError(f"Unsafe internal web certificate file {name}")
+
+
+def _publish_local_server_certificate(
+    identities: list[str],
+    *,
+    activate: Callable[[], None] | None = None,
+    restore: Callable[[], None] | None = None,
+) -> None:
+    """Publish a verified key and leaf together, retaining the CA and rollback pair."""
+    _check_local_pki(require_leaf=activate is not None)
+    parent = os.path.dirname(GODOT_WEB_PKI_DIR)
+    staged = tempfile.mkdtemp(prefix=".web-renewal-", dir=parent)
+    keep_backup = False
+    try:
+        for name in ("ca.key", "ca.crt"):
+            os.link(os.path.join(GODOT_WEB_PKI_DIR, name), os.path.join(staged, name))
+        _issue_local_server_certificate(identities, staged)
+        cert, key = os.path.join(staged, "server.crt"), os.path.join(staged, "server.key")
+        run(["openssl", "verify", "-purpose", "sslserver", "-no-CApath", "-no-CAstore",
+             "-CAfile", GODOT_WEB_CA_CERT, cert], capture_output=True)
+        if not _certificate_is_usable(cert, key, identities):
+            raise RuntimeError("The staged internal HTTPS certificate failed validation")
+        if not exchange_paths(staged, GODOT_WEB_PKI_DIR):
+            raise RuntimeError("The filesystem cannot atomically exchange certificate directories")
+        keep_backup = True
+        try:
+            _fsync_directory(parent)
+            if activate is not None:
+                activate()
+        except BaseException:
+            if not exchange_paths(staged, GODOT_WEB_PKI_DIR):
+                raise RuntimeError(f"Could not restore the previous certificate pair from {staged}")
+            keep_backup = False
+            _fsync_directory(parent)
+            if restore is not None:
+                restore()
+            raise
+        keep_backup = False
+    finally:
+        if not keep_backup:
+            # Never recursively delete unexpected files added during issuance.
+            for name in ("server.key", "server.crt", "ca.key", "ca.crt"):
+                (Path(staged) / name).unlink(missing_ok=True)
+            os.rmdir(staged)
 
 
 def _issue_local_server_certificate(identities: list[str], directory: str) -> None:

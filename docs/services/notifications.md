@@ -57,7 +57,9 @@ check. Use `basaltw notify test --probe-only` for a check without enrollment.
 
 Basaltwater's Nginx deployment generator keeps a directly self-signed
 listener's matching private key when reissuing its certificate during setup
-or deployment. For a third-party receiver, configure its own renewal process
+or deployment. It can recreate a missing certificate from that key. If only
+the certificate remains, restore the key from backup before reissuing.
+For a third-party receiver, configure its own renewal process
 to retain the key or enroll a CA. Basaltwater panels with a VM-local CA
 [renew automatically](internal-web-security.md#automatic-certificate-renewal)
 and can rotate their server keys without changing the enrolled CA.

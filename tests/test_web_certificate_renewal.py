@@ -120,6 +120,12 @@ class TestLocalRenewal(unittest.TestCase):
         for name, suffix in (("ca.crt", "CA_CERT"), ("ca.key", "CA_KEY"), ("server.crt", "CERT"), ("server.key", "KEY")):
             paths["GODOT_WEB_" + suffix] = shutil.copy(str(self.fixture / name), str(self.directory / name))
             (self.directory / name).chmod(0o600 if name.endswith(".key") else 0o644)
+        self.download = self.directory.parent / "basaltwater-ca.crt"
+        self.trusted = self.directory.parent / "trusted.crt"
+        paths["GODOT_WEB_CA_DOWNLOAD"] = str(self.download)
+        paths["GODOT_WEB_TRUST_CERT"] = str(self.trusted)
+        for copy in (self.download, self.trusted):
+            copy.write_bytes((self.fixture / "ca.crt").read_bytes())
         self.enterContext(patch.multiple(web, **paths))
         self.original = self._contents()
 
@@ -152,7 +158,88 @@ class TestLocalRenewal(unittest.TestCase):
         for name in ("server.crt", "server.key"):
             self.assertNotEqual(current[name], self.original[name])
         self.assertTrue(web._certificate_is_usable(web.GODOT_WEB_CERT, web.GODOT_WEB_KEY, self.names))
-        self.assertEqual(len(list(self.directory.parent.iterdir())), 1)
+        self.assertEqual(list(self.directory.parent.glob(".web-renewal-*")), [])
+
+    def test_setup_publishes_atomically_and_can_repair_an_incomplete_pair(self):
+        with patch.object(web, "exchange_paths", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "atomically"):
+                web._ensure_local_server_certificate(self.names)
+        self.assertEqual(self._contents(), self.original)
+        self.assertEqual(list(self.directory.parent.glob(".web-renewal-*")), [])
+        Path(web.GODOT_WEB_KEY).unlink()
+        self.assertTrue(web._ensure_local_server_certificate(self.names))
+        self.assertFalse(web._ensure_local_server_certificate(self.names))
+        for name in ("ca.crt", "ca.key"):
+            self.assertEqual(self._contents()[name], self.original[name])
+
+    def test_setup_never_replaces_a_lost_ca_with_an_existing_trust_installation(self):
+        for path in self.directory.iterdir():
+            path.unlink()
+        with self.assertRaisesRegex(RuntimeError, "CA is missing"):
+            web._ensure_local_ca()
+        self.assertEqual(self._contents(), {})
+
+    def test_initial_ca_publication_is_all_or_nothing_and_reusable(self):
+        for path in self.directory.iterdir():
+            path.unlink()
+        self.download.unlink()
+        self.trusted.unlink()
+        with patch.object(web, "fsync_tree", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                web._ensure_local_ca()
+        self.assertEqual(self._contents(), {})
+        self.assertEqual(list(self.directory.parent.glob(".web-ca-*")), [])
+        self.assertTrue(web._ensure_local_ca())
+        self.assertFalse(web._ensure_local_ca())
+        self.assertEqual(set(self._contents()), {"ca.crt", "ca.key"})
+        self.assertTrue(web._ensure_local_server_certificate(self.names))
+        self.assertFalse(web._ensure_local_server_certificate(self.names))
+
+    def test_timer_can_rebuild_a_missing_server_key_only_with_the_signed_names(self):
+        Path(web.GODOT_WEB_KEY).unlink()
+        with patch.object(renewal, "_activate") as activate, patch.object(renewal, "_reload") as reload:
+            activate.side_effect = RuntimeError("activation failed")
+            with self.assertRaisesRegex(RuntimeError, "activation failed"):
+                renewal._renew([443])
+            self.assertFalse(Path(web.GODOT_WEB_KEY).exists())
+            self.assertEqual(Path(web.GODOT_WEB_CERT).read_bytes(), self.original["server.crt"])
+            reload.assert_not_called()
+            activate.side_effect = None
+            self.assertIn("Renewed", renewal._renew([443]))
+            self.assertTrue(web._certificate_is_usable(web.GODOT_WEB_CERT, web.GODOT_WEB_KEY, self.names))
+            self.assertEqual(self.trusted.read_bytes(), Path(web.GODOT_WEB_CA_CERT).read_bytes())
+            Path(web.GODOT_WEB_CERT).unlink()
+            with self.assertRaisesRegex(RuntimeError, "Incomplete"):
+                renewal._renew([443])
+            self.assertEqual(activate.call_count, 2)
+
+    def test_restore_missing_download_only_with_confirmed_ca_and_never_overwrite(self):
+        self.download.unlink()
+        with patch.object(web, "_CERTIFICATE_RENEWAL_SECONDS", 0), \
+                patch.object(renewal, "_serving", return_value=True), \
+                patch.object(renewal, "_reload") as reload:
+            renewal._renew([443])
+            self.assertEqual(self.download.read_bytes(), self.original["ca.crt"])
+            self.assertEqual(self.download.stat().st_mode & 0o777, 0o644)
+            self.download.write_bytes(b"different")
+            with self.assertRaisesRegex(RuntimeError, "differs"):
+                renewal._renew([443])
+            self.assertEqual(self.download.read_bytes(), b"different")
+            self.download.unlink()
+            self.trusted.write_bytes(b"different")
+            with self.assertRaisesRegex(RuntimeError, "Cannot confirm"):
+                renewal._renew([443])
+            self.assertFalse(self.download.exists())
+            reload.assert_not_called()
+        self.assertEqual(self._contents(), self.original)
+
+    def test_interrupted_activation_restores_the_original_pair(self):
+        with patch.object(renewal, "_activate", side_effect=KeyboardInterrupt), \
+                patch.object(renewal, "_reload") as reload:
+            with self.assertRaises(KeyboardInterrupt):
+                renewal._renew([443])
+            reload.assert_called_once()
+        self.assertEqual(self._contents(), self.original)
 
     def test_unconfirmed_activation_restores_old_pair_and_reloads(self):
         with patch.object(renewal, "_reload") as reload, \
@@ -221,3 +308,11 @@ class TestDirectSelfSignedRenewal(unittest.TestCase):
                 current = cert.read_bytes()
                 nginx_config.generate_self_signed_cert("localhost")
                 self.assertEqual(cert.read_bytes(), current)
+                cert.unlink()
+                nginx_config.generate_self_signed_cert("localhost")
+                self.assertEqual(key.read_bytes(), private)
+                self.assertTrue(nginx_config.certificate_is_usable(str(cert), str(key), ["localhost"]))
+                key.unlink()
+                with self.assertRaisesRegex(RuntimeError, "missing self-signed private key"):
+                    nginx_config.generate_self_signed_cert("localhost")
+                self.assertFalse(key.exists())

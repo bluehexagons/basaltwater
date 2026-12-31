@@ -6,13 +6,9 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack
 import os
-from pathlib import Path
-import shutil
 import socket
 import ssl
-import stat
 import sys
-import tempfile
 import time
 
 if __name__ == "__main__" and not __package__:
@@ -21,25 +17,37 @@ if __name__ == "__main__" and not __package__:
 from common import godot_web_steps as web
 from common.service_tools import basaltwater_web as gateway
 from common.web_certificate_steps import managed_https_ports
-from lib.atomic_io import _fsync_directory, exchange_paths, read_regular_file
+from lib.atomic_io import create_file_durable, read_regular_file
 from lib.machine_state import PERSISTENT_STATE_DIR
 from lib.maintenance_lock import maintenance_lock
 from lib.nginx_config import certificate_key_matches
 from lib.operation_state import OperationStateStore
 from lib.remote_utils import run
+from lib.setup_directories import directory_fd
 
 
-def _check_pki(directory: Path) -> None:
-    """Only swap the private, exclusively managed four-file directory."""
-    info = directory.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        raise RuntimeError("Unsafe internal web certificate directory")
-    if set(os.listdir(directory)) != {"ca.crt", "ca.key", "server.crt", "server.key"}:
-        raise RuntimeError("Incomplete or unexpected internal web certificate files")
-    for path in directory.iterdir():
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
-            raise RuntimeError(f"Unsafe internal web certificate file {path.name}")
+def _check_ca_download() -> None:
+    """Restore a missing public download only from the already installed CA."""
+    ca = read_regular_file(web.GODOT_WEB_CA_CERT, max_bytes=65536)
+    parent, filename = os.path.split(web.GODOT_WEB_CA_DOWNLOAD)
+    with directory_fd(parent) as directory:
+        try:
+            published = read_regular_file(filename, dir_fd=directory, max_bytes=65536)
+        except FileNotFoundError:
+            info = os.fstat(directory)
+            if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                raise RuntimeError("Unsafe internal web CA download directory")
+            trusted = read_regular_file(web.GODOT_WEB_TRUST_CERT, max_bytes=65536)
+            der = ssl.PEM_cert_to_DER_cert(ca.decode("ascii"))
+            if ca != trusted or ca != ssl.DER_cert_to_PEM_cert(der).encode("ascii"):
+                raise RuntimeError("Cannot confirm the installed internal web CA for publication")
+            run(["openssl", "verify", "-check_ss_sig", "-trusted", web.GODOT_WEB_CA_CERT,
+                 web.GODOT_WEB_CA_CERT], capture_output=True)
+            create_file_durable(filename, ca, dir_fd=directory, mode=0o644)
+            print("Restored the existing public CA download")
+        else:
+            if published != ca:
+                raise RuntimeError("The public CA download differs from the internal web issuer")
 
 
 def _verify_issuer(cert: str, *, allow_expired: bool = False) -> None:
@@ -79,9 +87,9 @@ def _activate(ports: list[int]) -> None:
 
 
 def _renew(ports: list[int]) -> str:
-    directory = Path(web.GODOT_WEB_PKI_DIR)
-    _check_pki(directory)
+    web._check_local_pki(require_leaf=True)
     _verify_issuer(web.GODOT_WEB_CERT, allow_expired=True)
+    _check_ca_download()
     if web._certificate_is_usable(web.GODOT_WEB_CERT, web.GODOT_WEB_KEY, []):
         _verify_issuer(web.GODOT_WEB_CERT)
         if _serving(ports):
@@ -95,36 +103,12 @@ def _renew(ports: list[int]) -> str:
     result = run(["openssl", "x509", "-in", web.GODOT_WEB_CERT, "-noout", "-ext", "subjectAltName"],
                  capture_output=True)
     identities = web.validate_web_identities(sorted(web._parse_openssl_san_identities(result.stdout)))
-    staged = tempfile.mkdtemp(prefix=".web-renewal-", dir=directory.parent)
-    swapped = False
-    try:
-        # Keep the original CA files and publish both leaf files in one rename.
-        for name in ("ca.key", "ca.crt"):
-            os.link(directory / name, os.path.join(staged, name))
-        web._issue_local_server_certificate(identities, staged)
-        cert, key = os.path.join(staged, "server.crt"), os.path.join(staged, "server.key")
-        _verify_issuer(cert)
-        if not web._certificate_is_usable(cert, key, identities):
-            raise RuntimeError("The staged internal HTTPS certificate failed validation")
-        if not exchange_paths(staged, str(directory)):
-            raise RuntimeError("The filesystem cannot atomically exchange certificate directories")
-        swapped = True
-        try:
-            _fsync_directory(str(directory.parent))
-            _activate(ports)
-        except Exception:
-            if not exchange_paths(staged, str(directory)):
-                raise RuntimeError(f"Could not restore the previous certificate pair from {staged}")
-            swapped = False
-            _fsync_directory(str(directory.parent))
-            _reload()
-            raise
-        swapped = False
-        return "Renewed and verified the internal HTTPS certificate"
-    finally:
-        # Preserve the last working pair for recovery if the rollback itself failed.
-        if not swapped:
-            shutil.rmtree(staged)
+    # Without the old key Nginx can only keep serving from memory on rollback.
+    web._publish_local_server_certificate(
+        identities, activate=lambda: _activate(ports),
+        restore=_reload if os.path.isfile(web.GODOT_WEB_KEY) else None,
+    )
+    return "Renewed and verified the internal HTTPS certificate"
 
 
 def renew() -> str:
