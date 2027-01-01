@@ -8,7 +8,7 @@ and the [release matrix](../release-qualification.md) for publication criteria.
 
 | Area | Plan |
 | --- | --- |
-| Build and CI | [Shared Debian host](cicd-manifest-reuse.md) · [Actions runners](github-runner-support.md) · [Conversion and storage](build-conversion-storage.md) · [Build reuse](build-reuse.md) · [Resource use](resource-aware-optimization.md) |
+| Build and CI | [Shared Debian host](cicd-manifest-reuse.md) · [Actions runners](github-runner-support.md) · [Conversion and storage](build-conversion-storage.md) · [Resource use](resource-aware-optimization.md) |
 | Deployment and recovery | [Runtime secrets](deploy-secrets.md) · [Security configuration](security-configuration.md) · [Proxmox and storage](vm-management-and-lightweight-git-hosting.md) |
 | Agent tooling | [Tool contracts](agent-tool-interface-switch.md) · [PR and review skills](pr-and-review-skills.md) · [Claude Code](claude-code-integration.md) · [Antigravity](antigravity-integration.md) |
 | Workstations and media | [Workstation acceptance](workstation-feedback.md) · [Audio and video](audio-video-support.md) · [Visual review](visual-review-recipes.md) |
