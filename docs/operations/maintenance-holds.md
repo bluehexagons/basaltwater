@@ -47,7 +47,8 @@ A provider command line that cannot be read or classified, such as a Codex
 option this check does not know, is treated the same way. Create a hold
 only when such work must cross the restart window.
 For T3 Workflows, this activity check covers executing provider turns and
-code steps recorded by the current server with a registered workflow runner.
+code steps recorded by the current server. When T3 keeps a runner registry,
+the check also requires a runner heartbeat from this server session.
 A code step can still be active while a sibling waits. T3 persists completed
 step results and human waits. Runs waiting for a workflow concurrency limit
 or named pool can resume when capacity returns. Check the run and pool after

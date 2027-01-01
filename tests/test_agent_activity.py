@@ -180,6 +180,36 @@ class AgentActivityTest(unittest.TestCase):
         self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)),
                          ["coding agent task"])
 
+    def test_one_disappearing_rollout_does_not_hide_another_live_turn(self):
+        cli = self.process(101, "codex", ["codex", "app-server"])
+        sessions = self.root / "sessions"
+        sessions.mkdir()
+        rollout = sessions / "rollout-current.jsonl"
+        rollout.write_text('{"type":"event_msg","payload":{"type":"task_started"}}\n')
+        gone = cli / "fd/3"
+        live = cli / "fd/4"
+        gone.symlink_to(sessions / "rollout-closed.jsonl")
+        live.symlink_to(rollout)
+        with patch("lib.agent.activity._process_files", return_value=(set(), [gone, live])):
+            self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)),
+                             ["coding agent turn"])
+            (cli / "cmdline").unlink()
+            self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)),
+                             ["coding agent turn"])
+            rollout.write_text('{"type":"event_msg","payload":{"type":"task_complete"}}\n')
+            self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)), [])
+
+    def test_malformed_rollout_event_does_not_break_lifecycle_inspection(self):
+        cli = self.process(101, "codex", ["codex"])
+        sessions = self.root / "sessions"
+        sessions.mkdir()
+        rollout = sessions / "rollout-current.jsonl"
+        (cli / "fd/4").symlink_to(rollout)
+        for kind, expected in (("task_started", ["coding agent turn"]), ("turn_aborted", [])):
+            rollout.write_text(json.dumps({"type": "event_msg", "payload": {"type": kind}})
+                               + '\n{"type":"event_msg","payload":{"type":[]}}\n' + "[" * 2000)
+            self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)), expected)
+
     def test_claude_stream_input_can_stay_connected_between_prompts(self):
         for index, (args, active) in enumerate((
             (["-p", "Check"], True),
@@ -233,15 +263,25 @@ class AgentActivityTest(unittest.TestCase):
             CREATE INDEX recover_items ON orchestration_v2_projection_turn_items(run_id)
                 WHERE type IN ('command_execution', 'dynamic_tool', 'subagent')
                   AND status IN ('pending', 'running', 'waiting');
+            CREATE INDEX live_turns ON orchestration_v2_projection_provider_turns(thread_id, node_id)
+                WHERE status IN ('starting', 'running', 'waiting');
             WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5000)
                 INSERT INTO orchestration_v2_projection_runs(run_id, status)
                 SELECT i, 'completed' FROM n;
             INSERT INTO orchestration_v2_projection_turn_items(run_id, type, status)
                 SELECT run_id, 'command_execution', 'completed' FROM orchestration_v2_projection_runs;
+            INSERT INTO orchestration_v2_projection_provider_turns(provider_turn_id, status)
+                SELECT run_id, 'completed' FROM orchestration_v2_projection_runs;
         """)
         self.insert("runs", run_id="wait", status="waiting", requested_at=NOW)
         self.insert("turn_items", type="command_execution", status="pending", updated_at=NOW)
-        with patch("lib.agent.activity._T3_QUERY_BUDGET", 20000):
+        with patch("lib.agent.activity._T3_QUERY_BUDGET", 10000):
+            self.assertFalse(self.active())
+            self.insert("provider_turns", provider_turn_id="current", status="running", started_at=NOW)
+            self.assertTrue(self.active())
+            self.writer.execute("UPDATE orchestration_v2_projection_provider_turns SET status='waiting' "
+                                "WHERE provider_turn_id='current'")
+            self.writer.commit()
             self.assertFalse(self.active())
             self.insert("turn_items", type="command_execution", status="running",
                         updated_at=NOW, payload_json="{}")
@@ -410,6 +450,18 @@ class AgentActivityTest(unittest.TestCase):
         self.assertFalse(self.active())
         self.writer.execute("UPDATE cluster_runners SET last_heartbeat = ?", (NOW,))
         self.writer.execute("UPDATE workflow_runs SET status = 'paused'")
+        self.writer.commit()
+        self.assertFalse(self.active())
+
+    def test_workflow_journal_without_a_runner_table_still_protects_current_steps(self):
+        self.workflow_schema()
+        self.writer.execute("DROP TABLE cluster_runners")
+        self.writer.execute("INSERT INTO workflow_runs VALUES ('run', 'running', NULL)")
+        self.writer.execute("INSERT INTO workflow_steps VALUES ('run', 'code', 'step', 'running', ?, NULL)",
+                            (NOW,))
+        self.writer.commit()
+        self.assertTrue(self.active())
+        self.writer.execute("UPDATE workflow_steps SET status='completed', ended_at=?", (NOW,))
         self.writer.commit()
         self.assertFalse(self.active())
 

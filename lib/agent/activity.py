@@ -151,7 +151,7 @@ def _codex_turn_active(descriptor: Path) -> bool:
     for line in reversed(lines):
         try:
             event = json.loads(line)
-        except (ValueError, UnicodeError):
+        except (ValueError, RecursionError):
             continue
         if not isinstance(event, dict) or event.get("type") != "event_msg":
             continue
@@ -159,6 +159,8 @@ def _codex_turn_active(descriptor: Path) -> bool:
         if not isinstance(payload, dict):
             continue
         kind = payload.get("type")
+        if not isinstance(kind, str):
+            continue
         if kind in {"task_started", "turn_started"}:
             return True
         if kind in {"task_complete", "turn_complete", "turn_aborted", "shutdown_complete"}:
@@ -205,6 +207,12 @@ def _t3_workflow_code_active(connection: sqlite3.Connection, started_at: str) ->
     """, (started_at,)).fetchone()
     if executing_step is None:
         return False
+    # Some T3 installations have a workflow journal without a runner registry.
+    # In that layout the current step is the only positive execution signal.
+    if connection.execute("""
+        SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'cluster_runners'
+    """).fetchone() is None:
+        return True
     # Turning Workflows off unregisters the runner but leaves interrupted steps
     # in the journal. Runner heartbeats have whole-second precision.
     return connection.execute("""
@@ -260,7 +268,8 @@ def _t3_work_active(database: Path, started_at: str, uid: int) -> bool:
               )
             UNION ALL
             SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn
-            WHERE status = 'running' AND julianday(started_at) >= julianday(?)
+            WHERE status IN ('starting', 'running', 'waiting') AND status = 'running'
+              AND julianday(started_at) >= julianday(?)
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
                 WHERE request.status = 'pending' AND (
@@ -422,10 +431,16 @@ def active_agent_workloads(
             try:
                 if _one_shot(process, name):
                     categories.add("coding agent task")
-                elif any(_codex_turn_active(descriptor) for descriptor in rollouts):
-                    categories.add("coding agent turn")
+                    continue
             except (OSError, ValueError):
-                continue  # An unreadable session is not evidence of work.
+                pass  # Open rollouts can still identify an interactive turn.
+            for descriptor in rollouts:
+                try:
+                    if _codex_turn_active(descriptor):
+                        categories.add("coding agent turn")
+                        break
+                except (OSError, ValueError):
+                    continue  # One rollout can close while another stays active.
     except (OSError, ValueError, IndexError, OverflowError, sqlite3.Error) as exc:
         if on_error is not None:
             if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
