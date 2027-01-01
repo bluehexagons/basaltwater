@@ -308,6 +308,7 @@ def render_web_panel_nginx(
     *,
     cert_path: str | None = None,
     key_path: str | None = None,
+    http2: bool = True,
     notification_ingest: bool = False,
     guacamole: bool = False,
     github_runner_registration: bool = False,
@@ -332,6 +333,10 @@ def render_web_panel_nginx(
     ssl_session_cache shared:basaltwater_web_panel:10m;
     ssl_session_timeout 1d;
 """
+        # An IP request can negotiate HTTP/2 with the default site before
+        # Host selects the panel. Nginx returns 421 if the panel disallows it.
+        if http2:
+            tls += "    http2 on;\n"
     server_names = " ".join(_url_host(identity) for identity in identities)
     ca_download = ""
     ca_tls_location = ""
@@ -841,11 +846,20 @@ def _install_ingest_token(enabled: bool, service_gid: int) -> bool:
     return changed
 
 
-def _ensure_nginx() -> None:
+def _ensure_nginx(*, https: bool) -> bool:
+    """Start Nginx and report whether to enable per-server HTTP/2."""
     if not install_package("nginx", "nginx", "apt-get install -y -qq nginx"):
         raise RuntimeError("Failed to install Nginx for the web panel")
     if not is_service_active("nginx"):
         run("systemctl enable --now nginx", check=True)
+    if not https:
+        return False
+    # Debian 12's Nginx predates the per-server directive. Leave its shared
+    # listen options alone so that the panel still works on those hosts.
+    build = run("nginx -V", capture_output=True).stderr
+    version = re.search(r"nginx/(\d+)\.(\d+)\.(\d+)", build)
+    return (version is not None and tuple(map(int, version.groups())) >= (1, 25, 1)
+            and "--with-http_v2_module" in build.split())
 
 
 def _restore_nginx_site(previous: str | None, link_created: bool) -> None:
@@ -1425,7 +1439,7 @@ def configure_web_panel(config: SetupConfig) -> None:
 
         preflight_proxmox_panel_nginx()
         preflight_proxmox_snapshot()
-    _ensure_nginx()
+    http2 = _ensure_nginx(https=bool(config.enable_ssl))
     if config.t3_panel_pairing and not install_package("qrencode", "qrencode", "apt-get install -y -qq qrencode"):
         print("  ⚠ T3 Code pairing links will have no QR code")
     if config.system_type == "server_proxmox":
@@ -1507,6 +1521,7 @@ def configure_web_panel(config: SetupConfig) -> None:
                 config.web_panel_port,
                 cert_path=cert_path,
                 key_path=key_path,
+                http2=http2,
                 notification_ingest=ingest_enabled,
                 guacamole=config.guacamole is True,
                 github_runner_registration=runner_registration_enabled,

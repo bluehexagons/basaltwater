@@ -97,6 +97,30 @@ are not rolled back. This also applies to the first Proxmox inventory collection
 its timer is armed only after an idle collector succeeds, while an existing
 collection can finish independently.
 
+## 421 Misdirected Request on a shared HTTPS port
+
+When you open the panel by IP address, Nginx can negotiate HTTP/2 with the
+default site before it sees the panel address in the request. If the panel
+does not accept HTTP/2, Nginx can return 421 before sign-in. On affected
+hosts, the same URL works over HTTP/1.1.
+
+Compare the two requests from a client that trusts the certificate and has
+HTTP/2 support. Replace the example address with the panel address.
+
+```bash
+curl --http2 -sS -o /dev/null -w '%{http_version} %{http_code}\n' https://192.0.2.10/
+curl --http1.1 -sS -o /dev/null -w '%{http_version} %{http_code}\n' https://192.0.2.10/
+```
+
+If HTTP/2 returns 421 and HTTP/1.1 returns 401, reapply the saved setup with
+the updated Basaltwater code. On supported Nginx builds, setup enables HTTP/2
+on the panel's HTTPS server blocks. A reload alone keeps the old configuration.
+Retry both requests and expect 401, the normal sign-in challenge.
+
+If certificate verification fails, use the panel hostname covered by its
+certificate or give the panel a dedicated HTTPS port. The default site on
+a shared port may present its own certificate to clients connecting by IP.
+
 ## Browser desktop
 
 Add `--guacamole` to an HTTPS panel setup to install an embedded browser desktop.

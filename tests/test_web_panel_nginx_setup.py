@@ -1,4 +1,4 @@
-"""Publication and ownership failures in panel Nginx setup."""
+"""Protocol selection, publication and ownership in panel Nginx setup."""
 
 from __future__ import annotations
 
@@ -9,6 +9,39 @@ import unittest
 from unittest.mock import patch
 
 from common import web_panel_steps as panel
+
+
+class WebPanelProtocolTest(unittest.TestCase):
+    def test_panel_accepts_http2_negotiated_by_another_site_on_the_listener(self) -> None:
+        public = {"name": "panel.example.test", "certificate": "/public.crt", "certificate_key": "/public.key"}
+        config = panel.render_web_panel_nginx(
+            ["192.0.2.10", public["name"]], 443, cert_path="/local.crt", key_path="/local.key",
+            public_name=public,
+        )
+        _, download, local, named = config.split("\nserver {")
+        self.assertNotIn("http2", download)
+        for server in (local, named):
+            self.assertIn("listen 443 ssl;", server)
+            self.assertIn("listen [::]:443 ssl;", server)
+            self.assertIn("http2 on;", server.split("location", 1)[0])
+            self.assertIn("proxy_http_version 1.1;", server)
+        self.assertNotIn("http2", panel.render_web_panel_nginx(["192.0.2.10"], 80))
+
+    def test_only_enable_per_server_http2_on_supported_nginx_builds(self) -> None:
+        with patch.object(panel, "install_package", return_value=True), \
+                patch.object(panel, "is_service_active", return_value=True), patch.object(panel, "run") as run:
+            for version, module, enabled in (
+                ("1.22.1", "--with-http_v2_module", False),
+                ("1.25.1", "--with-http_v2_module", True),
+                ("1.26.3", "--with-http_ssl_module", False),
+            ):
+                with self.subTest(version=version, module=module):
+                    run.return_value.stderr = f"nginx version: nginx/{version}\nconfigure arguments: {module}\n"
+                    config = panel.render_web_panel_nginx(
+                        ["192.0.2.10"], 443, cert_path="/local.crt", key_path="/local.key",
+                        http2=panel._ensure_nginx(https=True),
+                    )
+                    self.assertEqual("http2 on;" in config, enabled)
 
 
 class WebPanelNginxSetupTest(unittest.TestCase):
