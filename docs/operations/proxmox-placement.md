@@ -45,7 +45,7 @@ The guest must belong to the selected host's local node (QEMU or LXC).
 Basaltwater checks guest ownership and inventories the selected active backup
 storage before submitting the native `vzdump` request. Success requires its own
 matching Proxmox task to finish successfully and a fresh storage inventory to
-contain a new, nonempty archive for that VMID. Proxmox can skip a guest that
+contain a new, nonempty archive for that VMID and guest type. Proxmox can skip a guest that
 moves away after the ownership check. A skipped request returns no task ID and
 is reported as unverified even if storage contains a new archive. Completed
 tasks with native warnings report them after archive verification.
@@ -67,6 +67,18 @@ the selected storage has enough capacity and a retention policy outside
 Basaltwater. Configure scheduled backups, retention, and off-host copies in
 Proxmox.
 
+For directory storage, immediate backups and dry runs check the mount that
+holds the backup directory. A read-only mount, including ext4 `emergency_ro`,
+or an unverifiable mount blocks submission. When the recent `smartd` journal
+sample reports pending or offline-uncorrectable sectors, Basaltwater checks
+whether the mounted block device or one of its parents has that device name.
+An affected automatic selection stops without trying a different pool.
+Inspect the disk and choose a destination with `--storage`. Explicit selection
+keeps the media warning visible and allows a writable target.
+The check depends on available journal entries and device names. It cannot
+establish the health of remote storage, a replaced drive or every member of
+a storage array.
+
 Backup listing reports failed or malformed storage inventories as errors,
 including a failure in one pool after another pool was read successfully.
 Storage queries select enabled pools and reject duplicate pool identities or
@@ -76,6 +88,34 @@ booleans, fractional values, and duplicate volume identities are rejected.
 These checks also apply to the fresh inventory used to verify backup completion.
 An empty result means the queried active pools contained no matching backups;
 it does not establish that offline pools contain none.
+
+### Backup coverage for running guests
+
+Check all running VMs and containers before planned maintenance.
+
+```bash
+basaltw proxmox audit pve1 --backups
+basaltw proxmox audit pve1 pve2 --backups --max-age-hours 12 --json
+```
+
+The optional check reads each active backup pool's inventory once per node.
+It matches the VMID and guest type, then checks the newest timestamped
+archive per pool. At least one pool must have a nonempty archive within the
+age limit (24 hours by default). Future timestamps fail. PBS snapshots
+also need the verification evidence described below. When several pools
+qualify, the report shows the newest passing copy. If none qualify, it shows
+the most recent evidence and the reason it failed.
+
+The command exits nonzero for a coverage gap or an incomplete pool inventory.
+JSON `backup_coverage` retains results from readable pools and lists the ones
+that failed. Warnings about directory mounts, media errors and absent or
+unavailable backup jobs are separate from archive freshness. The enabled
+job count is cluster-wide. Check each job's selection and run history before
+assuming it protects a guest.
+
+Stopped guests and archives outside configured pools are outside this check.
+Reusing the same VMID and guest type can leave archives from an older guest.
+Confirm identity and test recovery before relying on a copy.
 
 ### Backup audit and restore drill
 

@@ -8,12 +8,13 @@ import shlex
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from lib.command_results import command_error
 from lib.proxmox.guest import _proxmox_ssh_command, _ssh_opts, _ssh_run
 from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.storage_health import CommandRunner, inspect_backup_directory, read_smartd_sample
 from lib.proxmox.tasks import parse_guest_task_id, read_task_exit_status
 from lib.validation import validate_network_ip, validate_positive_integer, validate_proxmox_storage_name
 from lib.validators import validate_host
@@ -80,14 +81,14 @@ def _run(
         raise ProxmoxBackupError(f"Backup SSH failed on {host.address}: {exc}") from exc
 
 
-def _backup_storages(host: ProxmoxHost) -> list[str]:
-    """Return active storage names that support the backup content type."""
+def _backup_storages(host: ProxmoxHost) -> dict[str, str | None]:
+    """Return active backup storage names and their reported types."""
     result = _run(
         host,
         "pvesh get /nodes/$(hostname -s)/storage --enabled 1 --output-format json",
     )
     data = _inventory(result, f"storage on {host.address}")
-    pools: list[str] = []
+    pools: dict[str, str | None] = {}
     seen: set[str] = set()
     for entry in data:
         content = entry.get("content")
@@ -106,7 +107,7 @@ def _backup_storages(host: ProxmoxHost) -> list[str]:
         seen.add(storage)
         if ("backup" in content.split(",") and entry.get("active", 0)
                 and entry.get("enabled", 1)):
-            pools.append(storage)
+            pools[storage] = entry.get("type")
     return pools
 
 
@@ -124,14 +125,18 @@ def _inventory(result: subprocess.CompletedProcess[str], label: str) -> list[dic
     return data
 
 
-def _storage_backups(host: ProxmoxHost, storage: str, vmid: int) -> list[BackupInfo]:
+def _storage_backups(
+    host: ProxmoxHost, storage: str, vmid: int | None, *, run_command: CommandRunner | None = None,
+) -> list[BackupInfo]:
     """Read one storage's archive inventory, failing closed on incomplete data."""
+    validate_proxmox_storage_name(storage)
     backups: list[BackupInfo] = []
+    selector = f" --vmid {vmid}" if vmid is not None else ""
     cmd = (
         f"pvesh get /nodes/$(hostname -s)/storage/{shlex.quote(storage)}/content"
-        f" --content backup --vmid {vmid} --output-format json"
+        f" --content backup{selector} --output-format json"
     )
-    entries = _inventory(_run(host, cmd), f"backups in {storage} on {host.address}")
+    entries = _inventory((run_command or _run)(host, cmd), f"backups in {storage} on {host.address}")
     seen: set[str] = set()
     for entry in entries:
         try:
@@ -147,7 +152,7 @@ def _storage_backups(host: ProxmoxHost, storage: str, vmid: int) -> list[BackupI
         except (KeyError, TypeError, ValueError) as exc:
             raise ProxmoxBackupError(f"Invalid backup entry in {storage}") from exc
         seen.add(volid)
-        if entry_vmid != vmid:
+        if vmid is not None and entry_vmid != vmid:
             continue
         verification = entry.get("verification")
         state = verification.get("state") if isinstance(verification, dict) else None
@@ -156,7 +161,7 @@ def _storage_backups(host: ProxmoxHost, storage: str, vmid: int) -> list[BackupI
         node = task[1] if task and validate_host(task[1]) else None
         backups.append(BackupInfo(
             volid=volid,
-            vmid=vmid,
+            vmid=entry_vmid,
             size=size,
             ctime=ctime,
             format=str(entry.get("format", "")),
@@ -175,8 +180,12 @@ def list_backups(host: ProxmoxHost, vmid: int) -> list[BackupInfo]:
     return sorted(backups, key=lambda b: b.ctime or 0)
 
 
-def _backup_pool_config(host: ProxmoxHost, storage: str) -> dict:
-    result = _run(host, shlex.join(["pvesh", "get", f"/storage/{storage}", "--output-format", "json"]))
+def _backup_pool_config(
+    host: ProxmoxHost, storage: str, *, run_command: CommandRunner | None = None,
+) -> dict:
+    validate_proxmox_storage_name(storage)
+    cmd = shlex.join(["pvesh", "get", f"/storage/{storage}", "--output-format", "json"])
+    result = (run_command or _run)(host, cmd)
     try:
         data = json.loads(result.stdout)
         if result.returncode or not isinstance(data, dict) or not isinstance(data.get("type"), str):
@@ -203,6 +212,29 @@ def _check_offsite_storage(primary: dict, offsite: dict) -> None:
         fingerprints.append(fingerprint.lower())
     if servers[0] == servers[1] or fingerprints[0] and fingerprints[0] == fingerprints[1]:
         raise ProxmoxBackupError("Off-site storage must identify a different PBS server")
+
+
+def _archive_issues(
+    latest: BackupInfo | None, storage_type: str, now: int, max_age_hours: int,
+) -> list[str]:
+    """Apply the same age, size and verification rules to both audit commands."""
+    age = now - latest.ctime if latest and latest.ctime else None
+    issues = []
+    if age is None:
+        issues.append("No backup with a creation time")
+    elif age < 0:
+        issues.append("Newest backup timestamp is in the future")
+    elif age > max_age_hours * 3600:
+        issues.append("Newest backup exceeds the maximum allowed age")
+    if latest and not latest.size:
+        issues.append("Newest backup is empty")
+    if latest and storage_type == "pbs":
+        if latest.verification != "ok":
+            issues.append("Newest backup has failed verification" if latest.verification == "failed"
+                          else "Newest backup has no successful PBS verification record")
+        elif not latest.verification_node:
+            issues.append("Newest backup has no valid PBS verification task ID")
+    return issues
 
 
 def audit_backups(
@@ -234,21 +266,7 @@ def audit_backups(
     latest = max((item for item in archives if item.ctime), key=lambda item: item.ctime, default=None)
     now = int(time.time())
     age = now - latest.ctime if latest else None
-    issues = []
-    if latest is None:
-        issues.append("No backup with a creation time")
-    elif age < 0:
-        issues.append("Newest backup timestamp is in the future")
-    elif age > max_age_hours * 3600:
-        issues.append("Newest backup exceeds the maximum allowed age")
-    if latest and not latest.size:
-        issues.append("Newest backup is empty")
-    if latest and primary["type"] == "pbs":
-        if latest.verification != "ok":
-            issues.append("Newest backup has failed verification" if latest.verification == "failed"
-                          else "Newest backup has no successful PBS verification record")
-        elif not latest.verification_node:
-            issues.append("Newest backup has no valid PBS verification task ID")
+    issues = _archive_issues(latest, primary["type"], now, max_age_hours)
     copy = None
     if offsite_storage is not None:
         matches = [
@@ -283,9 +301,136 @@ def audit_backups(
     }
 
 
-def _require_local_guest(host: ProxmoxHost, vmid: int) -> None:
+def _directory_status(
+    host: ProxmoxHost, storage: str, media_devices: set[str], run_command: CommandRunner,
+) -> tuple[bool, list[str]]:
+    config = _backup_pool_config(host, storage, run_command=run_command)
+    if config["type"] != "dir":
+        raise ProxmoxBackupError(f"Storage type changed for {storage}. Check the pool before retrying.")
+    try:
+        return inspect_backup_directory(host, config, media_devices, run_command)
+    except ValueError as exc:
+        raise ProxmoxBackupError(f"Cannot check backup storage {storage}: {exc}") from exc
+
+
+def _media_warning(storage: str, devices: list[str]) -> str:
+    return f"Backup storage {storage} uses {', '.join(devices)} with recent smartd media errors"
+
+
+def _check_backup_target(host: ProxmoxHost, storage: str, *, automatic: bool) -> None:
+    sample = read_smartd_sample(host, _run)
+    devices = {device for device, _ in sample[1]} if sample else set()
+    read_only, affected = _directory_status(host, storage, devices, _run)
+    if read_only:
+        raise ProxmoxBackupError(f"Backup storage {storage} is mounted read-only")
+    if affected:
+        warning = _media_warning(storage, affected)
+        if automatic:
+            raise ProxmoxBackupError(f"{warning}. Inspect the device and select a destination with --storage.")
+        print(f"Warning: {warning}", file=sys.stderr)
+
+
+@dataclass
+class GuestBackup:
+    """Newest passing archive across pools, or the most recent failing evidence."""
+
+    vmid: int
+    guest_type: str
+    storage: str | None
+    created: int | None
+    age_seconds: int | None
+    issues: list[str]
+
+
+@dataclass
+class BackupCoverage:
+    """Read-only evidence for running guests in active, configured backup pools."""
+
+    max_age_hours: int
+    pools: list[str]
+    enabled_cluster_jobs: int | None = None
+    guests: list[GuestBackup] = field(default_factory=list)
+    failed_pools: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+def _enabled_backup_jobs(host: ProxmoxHost, run_command: CommandRunner) -> int | None:
+    try:
+        jobs = _inventory(run_command(host, "pvesh get /cluster/backup --output-format json"), "backup jobs")
+    except (ProxmoxBackupError, OSError, subprocess.TimeoutExpired):
+        return None
+    total = 0
+    for job in jobs:
+        enabled = job.get("enabled", 1)
+        if type(enabled) not in (bool, int) or enabled not in (0, 1) or not job.get("schedule"):
+            return None
+        total += enabled
+    return total
+
+
+def collect_backup_coverage(
+    host: ProxmoxHost, guests: dict[int, str], pools: dict[str, str], *,
+    max_age_hours: int, media_devices: set[str], run_command: CommandRunner,
+) -> BackupCoverage:
+    """List each pool once. A reused VMID must also match the guest type."""
+    coverage = BackupCoverage(max_age_hours, sorted(pools))
+    coverage.enabled_cluster_jobs = _enabled_backup_jobs(host, run_command)
+    if coverage.enabled_cluster_jobs is None:
+        coverage.warnings.append("Could not inspect scheduled Proxmox backup jobs")
+    elif not coverage.enabled_cluster_jobs:
+        coverage.warnings.append("No enabled Proxmox backup jobs in the cluster")
+    if not pools:
+        coverage.warnings.append("No active backup storage on this node")
+
+    latest: dict[tuple[int, str], BackupInfo] = {}
+    for storage in coverage.pools:
+        kind = pools[storage]
+        if kind == "dir":
+            try:
+                read_only, devices = _directory_status(host, storage, media_devices, run_command)
+            except (ProxmoxBackupError, OSError, subprocess.TimeoutExpired):
+                coverage.warnings.append(f"Could not check the backup mount for {storage}")
+            else:
+                if read_only:
+                    coverage.warnings.append(f"Backup storage {storage} is mounted read-only")
+                if devices:
+                    coverage.warnings.append(_media_warning(storage, devices))
+        if not guests:
+            continue
+        try:
+            archives = _storage_backups(host, storage, None, run_command=run_command)
+        except (ProxmoxBackupError, OSError, subprocess.TimeoutExpired):
+            coverage.failed_pools.append(storage)
+            continue
+        for item in archives:
+            if item.vmid not in guests or item.guest_type != guests[item.vmid]:
+                continue
+            key = (item.vmid, storage)
+            if key not in latest or (item.ctime or 0) > (latest[key].ctime or 0):
+                latest[key] = item
+
+    now = int(time.time())
+    for vmid, guest_type in sorted(guests.items()):
+        candidates = []
+        for storage in coverage.pools:
+            archive = latest.get((vmid, storage))
+            if archive:
+                issues = _archive_issues(archive, pools[storage], now, max_age_hours)
+                age = now - archive.ctime if archive.ctime else None
+                candidates.append(GuestBackup(vmid, guest_type, storage, archive.ctime, age, issues))
+        if candidates:
+            row = max(candidates, key=lambda item: (not item.issues, item.created or 0))
+        else:
+            issue = ("Backup coverage unknown because a pool inventory failed" if coverage.failed_pools
+                     else "No matching archive in active backup storage")
+            row = GuestBackup(vmid, guest_type, None, None, None, [issue])
+        coverage.guests.append(row)
+    return coverage
+
+
+def _require_local_guest(host: ProxmoxHost, vmid: int) -> str:
     """vzdump can silently skip a guest owned by another cluster node."""
-    matches = 0
+    matches = []
     for kind in ("qemu", "lxc"):
         entries = _inventory(_run(
             host, f"pvesh get /nodes/$(hostname -s)/{kind} --output-format json",
@@ -295,12 +440,14 @@ def _require_local_guest(host: ProxmoxHost, vmid: int) -> None:
                 guest_vmid = validate_positive_integer(str(entry["vmid"]), "VMID")
             except (KeyError, ValueError) as exc:
                 raise ProxmoxBackupError(f"Invalid local guest inventory on {host.address}") from exc
-            matches += guest_vmid == vmid
-    if matches != 1:
+            if guest_vmid == vmid:
+                matches.append(kind)
+    if len(matches) != 1:
         raise ProxmoxBackupError(
             f"Guest {vmid} is not uniquely owned by the local node on {host.address}. "
             "Select the guest's owning host before backing up."
         )
+    return matches[0]
 
 
 def create_backup(
@@ -335,16 +482,21 @@ def create_backup(
             f"Invalid compress value {compress!r}. Use one of: {', '.join(_VALID_COMPRESS)}."
         )
 
-    _require_local_guest(host, vmid)
+    guest_type = _require_local_guest(host, vmid)
     pools = _backup_storages(host)
     if not pools:
         raise ProxmoxBackupError(
             f"No backup-capable storage found on {host.address}. "
             "Add a storage pool with 'backup' content type in Proxmox."
         )
-    target_storage = storage if storage is not None else pools[0]
+    target_storage = storage if storage is not None else next(iter(pools))
     if target_storage not in pools:
         raise ProxmoxBackupError(f"Storage {target_storage!r} is not active backup storage on {host.address}")
+    pool_type = pools[target_storage]
+    if not isinstance(pool_type, str) or not pool_type.strip():
+        raise ProxmoxBackupError(f"Cannot determine backup storage type for {target_storage}")
+    if pool_type == "dir":
+        _check_backup_target(host, target_storage, automatic=storage is None)
     before = {backup.volid for backup in _storage_backups(host, target_storage, vmid)}
 
     # Use the real node name because the backup handler compares it directly
@@ -406,7 +558,10 @@ def create_backup(
             f"Could not verify vzdump {vmid} completion on {host.address}: {exc}. "
             f"{recovery}"
         ) from exc
-    if not any(backup.volid not in before and backup.size > 0 for backup in after):
+    if not any(
+        backup.volid not in before and backup.size > 0 and backup.guest_type == guest_type
+        for backup in after
+    ):
         raise ProxmoxBackupError(
             f"vzdump {vmid} task {upid} finished but no new nonempty backup archive "
             f"was found in {target_storage} on {host.address}. {recovery}"
@@ -416,7 +571,9 @@ def create_backup(
 
 
 __all__ = [
+    "BackupCoverage",
     "BackupInfo",
+    "collect_backup_coverage",
     "DEFAULT_BACKUP_TIMEOUT",
     "ProxmoxBackupError",
     "audit_backups",

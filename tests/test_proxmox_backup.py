@@ -35,7 +35,7 @@ def _fail(stderr: str = "error") -> subprocess.CompletedProcess:
 
 
 _STORAGE_JSON = json.dumps([
-    {"storage": "local", "content": "backup,iso", "active": 1},
+    {"storage": "local", "content": "backup,iso", "active": 1, "type": "nfs"},
     {"storage": "local-lvm", "content": "images,rootdir", "active": 1},
 ])
 
@@ -192,10 +192,87 @@ class TestCreateBackup(unittest.TestCase):
         self.assertEqual(commands[3], commands[4])
 
     def test_lxc_guest_is_supported(self) -> None:
+        archive = {**self.archive, "volid": "local:backup/vzdump-lxc-100-2026_10_23-00_00_00.tar.zst"}
         self.inspect.side_effect = [_ok("[]"), _ok('[{"vmid":100}]'),
-                                    *self.preflight[2:], _ok(json.dumps([self.archive]))]
+                                    *self.preflight[2:], _ok(json.dumps([archive]))]
         create_backup(_host(), 100)
         self.assertEqual(self.execute.call_count, 2)
+
+    def test_new_archive_must_match_the_local_guest_type(self) -> None:
+        for kind in ("lxc", "qemu"):
+            with self.subTest(kind=kind):
+                rows = self.preflight.copy()
+                if kind == "lxc":
+                    rows[:2] = rows[:2][::-1]
+                other = "lxc" if kind == "qemu" else "qemu"
+                archive = {**self.archive, "volid": f"local:backup/vzdump-{other}-100-new"}
+                self.inspect.side_effect = [*rows, _ok(json.dumps([archive]))]
+                with self.assertRaisesRegex(ProxmoxBackupError, "no new nonempty backup archive"):
+                    create_backup(_host(), 100)
+
+    def _directory_checks(self, *, flags="rw", smart=None, config=None):
+        return [
+            *self.preflight[:2],
+            _ok('[{"storage":"local","content":"backup","active":1,"type":"dir"},'
+                '{"storage":"other","content":"backup","active":1,"type":"pbs"}]'),
+            smart or _ok('{"PRIORITY":"3","MESSAGE":"Device: /dev/sdb, 3 Offline uncorrectable sectors"}'),
+            _ok(json.dumps(config or {"type": "dir", "path": "/mnt/archive"})),
+            _ok(json.dumps({"filesystems": [{"source": "/dev/sdb2", "options": flags}]})),
+        ]
+
+    def test_automatic_selection_stops_on_affected_parent_without_fallback(self) -> None:
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                self.inspect.side_effect = [*self._directory_checks(), _ok("/dev/sdb2\n/dev/sdb\n")]
+                with self.assertRaisesRegex(ProxmoxBackupError, "local uses /dev/sdb.*--storage"):
+                    create_backup(_host(), 100, dry_run=dry_run)
+        self.assertFalse(any("/content" in c.args[3] for c in self.inspect.call_args_list))
+        self.execute.assert_not_called()
+
+    def test_explicit_selection_warns_but_unrelated_media_do_not(self) -> None:
+        for storage, parent in (("local", "/dev/sdb"), (None, "/dev/sda")):
+            with self.subTest(storage=storage), patch("sys.stderr", new_callable=StringIO) as errors:
+                self.inspect.side_effect = [
+                    *self._directory_checks(), _ok(f"/dev/sdb2\n{parent}\n"), _ok("[]"), _ok(),
+                ]
+                create_backup(_host(), 100, storage=storage, dry_run=True)
+                self.assertEqual("media errors" in errors.getvalue(), storage is not None)
+                self.assertTrue(self.inspect.call_args.kwargs["dry_run"])
+        self.execute.assert_not_called()
+
+    def test_read_only_and_unknown_mounts_block_even_explicit_writes(self) -> None:
+        for flags in ("ro,noatime", "rw,emergency_ro", ""):
+            with self.subTest(flags=flags):
+                self.inspect.side_effect = self._directory_checks(flags=flags, smart=_fail())
+                with self.assertRaisesRegex(ProxmoxBackupError, "read-only|mount options"):
+                    create_backup(_host(), 100, storage="local")
+        self.execute.assert_not_called()
+
+    def test_quoted_custom_backup_subdirectory_and_unavailable_smartd(self) -> None:
+        config = {"type": "dir", "path": "/mnt/back ups", "content-dirs": "iso=images,backup=copies"}
+        self.inspect.side_effect = [
+            *self._directory_checks(config=config, smart=_fail()), _ok("[]"), _ok(),
+        ]
+        create_backup(_host(), 100, dry_run=True)
+        self.assertIn("target='/mnt/back ups/copies'", self.inspect.call_args_list[5].args[3])
+        self.execute.assert_not_called()
+
+    def test_incomplete_directory_preflight_never_submits(self) -> None:
+        checks = self._directory_checks()
+        for results in (
+            [*checks[:2], _ok('[{"storage":"local","content":"backup","active":1}]')],
+            [*checks[:4], _ok('{"type":"pbs"}')],
+            [*checks[:4], _ok('{"type":"dir","path":"relative"}')],
+            [*checks[:4], _ok('{"type":"dir","path":"/mnt/data","content-dirs":"backup=../other"}')],
+            [*checks[:5], _ok('{"filesystems":[]}')],
+            [*checks[:5], _fail("mount unavailable")],
+            [*checks, _fail("lsblk unavailable")],
+        ):
+            with self.subTest(results=results):
+                self.inspect.side_effect = results
+                with self.assertRaises(ProxmoxBackupError):
+                    create_backup(_host(), 100)
+        self.execute.assert_not_called()
 
     def test_missing_or_other_node_guest_never_starts_backup(self) -> None:
         for guests in ("[]", '[{"vmid":200}]'):
@@ -295,8 +372,8 @@ class TestCreateBackup(unittest.TestCase):
         self.assertEqual(self.execute.call_count, 2)
 
     def test_explicit_pool_and_valid_options(self) -> None:
-        pool = _ok('[{"storage":"nas","content":"backup","active":1}]')
-        archive = {**self.archive, "volid": "nas:backup/new.vma.zst"}
+        pool = _ok('[{"storage":"nas","content":"backup","active":1,"type":"nfs"}]')
+        archive = {**self.archive, "volid": "nas:backup/vzdump-qemu-100-2026_10_23-00_00_00.vma.zst"}
         for mode, compress, timeout in (("snapshot", "zstd", 1), ("suspend", "gzip", 14400),
                                         ("stop", "lzo", 604800), ("snapshot", "0", 86400)):
             with self.subTest(mode=mode, compress=compress, timeout=timeout):

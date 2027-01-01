@@ -82,7 +82,7 @@ class TestProxmoxCliBackup(_CliFixture):
             with self.subTest(message=message):
                 inventories = [
                     _completed('[{"vmid":100}]'), _completed("[]"),
-                    _completed('[{"storage":"local","content":"backup","active":1}]'),
+                    _completed('[{"storage":"local","content":"backup","active":1,"type":"nfs"}]'),
                     _completed("[]"), _completed("[]"),
                 ]
                 with patch("lib.proxmox.backup._run", side_effect=inventories), \
@@ -447,6 +447,21 @@ class TestProxmoxCliAudit(_CliFixture):
         add_proxmox_host(
             ProxmoxHost(name="pve1", address="10.0.0.10"), self.workspace
         )
+
+    @patch("lib.proxmox.cli.collect_maintenance_report")
+    def test_backup_inventory_is_opt_in_and_age_has_a_default(self, collect) -> None:
+        collect.return_value = ProxmoxMaintenanceReport("pve1", "192.0.2.1")
+        for flags, age in (((), None), (("--backups",), 24), (("--backups", "--max-age-hours", "6"), 6)):
+            with self.subTest(flags=flags):
+                rc, out = self._run("audit", "pve1", "--json", *flags)
+                self.assertEqual(rc, 0)
+                self.assertEqual(json.loads(out)["operation"], "audit")
+                self.assertEqual(collect.call_args.kwargs["backup_max_age_hours"], age)
+        collect.reset_mock()
+        rc, out = self._run("audit", "pve1", "--max-age-hours", "12")
+        self.assertEqual(rc, 1)
+        self.assertIn("requires --backups", out)
+        collect.assert_not_called()
 
     @patch("lib.proxmox.cli.collect_maintenance_report")
     def test_audit_prints_human_report(self, mock_collect) -> None:

@@ -396,6 +396,14 @@ def add_proxmox_subparser(subparsers: argparse._SubParsersAction) -> argparse.Ar
         action="store_true",
         help="Print a stable JSON report",
     )
+    audit.add_argument(
+        "--backups", action="store_true",
+        help="Check running guests' backup coverage in active pools and inspect scheduled jobs",
+    )
+    audit.add_argument(
+        "--max-age-hours", type=int,
+        help="Maximum backup age for --backups (default: 24 hours)",
+    )
     audit.set_defaults(_handler=_cmd_audit)
 
     plan = sub.add_parser(
@@ -1224,9 +1232,12 @@ def _cmd_top(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 
 def _cmd_audit(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    if args.max_age_hours is not None and not args.backups:
+        raise ValueError("--max-age-hours requires --backups")
+    max_age = 24 if args.max_age_hours is None else args.max_age_hours
     collect_report = _load("collect_maintenance_report")
     reports = [
-        collect_report(_resolve_host(name, workspace))
+        collect_report(_resolve_host(name, workspace), backup_max_age_hours=max_age if args.backups else None)
         for name in args.hosts
     ]
     if args.json:

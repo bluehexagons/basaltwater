@@ -143,6 +143,7 @@ Run a maintenance-safety audit before planned work:
 ```bash
 basaltw proxmox audit pve1 pve2
 basaltw proxmox audit pve1 --json
+basaltw proxmox audit pve1 --backups --max-age-hours 24
 ```
 
 The audit checks core Proxmox services, quorum on clustered nodes, active tasks,
@@ -185,8 +186,10 @@ from the last 24 hours. It warns about I/O errors, USB Attached SCSI aborts
 and resets, ext4 errors, journal aborts and read-only remounts. These records
 can remain after recovery. JSON reports the number of matching records in
 `kernel_storage_warning_count` or `null` when the sample is unavailable.
-The count can include several records from one incident. To check when they
-occurred, run `journalctl -k --since '24 hours ago'` on the node.
+The count can include several records from one incident. The report includes
+the latest matching UTC timestamp in `kernel_storage_last_seen` when all
+matches have usable timestamps. Otherwise the field is `null`. To inspect the
+incident, run `journalctl -k --since '24 hours ago'` on the node.
 
 The audit samples up to 100 of the most recent `smartd` journal entries from
 the last 24 hours. Entries at warning severity or higher add an advisory
@@ -202,10 +205,11 @@ node:
 journalctl -u smartmontools.service -t smartd --since '24 hours ago' -p warning
 ```
 
-Use dedicated checks for current SMART/NVMe condition, ZFS pool and scrub
-health, detailed backup storage, certificate expiry, and timer delivery.
-Backup freshness, integrity, off-host storage and isolated restore each
-require independent verification.
+Use [`--backups`](proxmox-placement.md#backup-coverage-for-running-guests)
+to check running guests against the active backup pools. The default audit
+and automatic maintenance skip archive inventories. Use dedicated checks
+for current SMART/NVMe condition, ZFS pool and scrub health, backup integrity,
+off-host copies, isolated restores, certificate expiry and timer delivery.
 
 Proxmox SSH inspection commands reuse a short-lived OpenSSH control connection.
 With an encrypted key, the first connection prompts for its passphrase and the

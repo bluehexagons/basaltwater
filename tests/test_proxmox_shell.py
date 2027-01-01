@@ -84,7 +84,7 @@ class TestShellBackup(_ShellFixture):
                 self.shell._input = lambda _prompt: next(inputs)
                 inventories = [
                     _completed('[{"vmid":100}]'), _completed("[]"),
-                    _completed('[{"storage":"local","content":"backup","active":1}]'),
+                    _completed('[{"storage":"local","content":"backup","active":1,"type":"nfs"}]'),
                     _completed("[]"), _completed("[]"),
                 ]
                 with patch("lib.proxmox.backup._run", side_effect=inventories), \

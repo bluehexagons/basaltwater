@@ -267,6 +267,24 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         )
 
     @patch("lib.proxmox.maintenance._run")
+    def test_latest_storage_timestamp_only_uses_matching_records(self, command) -> None:
+        for stamp, expected in (("1704067210000000", "2024-01-01T00:00:10Z"),
+                                ("bad", None), (None, None), ("9" * 18, None)):
+            with self.subTest(stamp=stamp):
+                results = self._inventory_results("[]")
+                results[11] = _result("\n".join(json.dumps({"MESSAGE": m, "__REALTIME_TIMESTAMP": t})
+                                                  for m, t in (
+                    ("I/O error", stamp), ("EXT4-fs error", "1704067200000000"),
+                    ("Started driver", "1704067220000000"),
+                )))
+                command.side_effect = results
+                report = collect_maintenance_report(self.host)
+                self.assertEqual(report.kernel_storage_warning_count, 2)
+                self.assertEqual(report.to_dict()["kernel_storage_last_seen"], expected)
+                if expected:
+                    self.assertIn(expected, format_maintenance_report(report))
+
+    @patch("lib.proxmox.maintenance._run")
     def test_kernel_storage_sample_unavailable_preserves_other_checks(self, command) -> None:
         for result in (
             _result(), _result("not json"), _result('{"MESSAGE":null}'),
@@ -704,6 +722,149 @@ class TestCollectMaintenanceReport(unittest.TestCase):
             _result(_storage_status()), _result(_filesystem_capacity()),
             _result(returncode=1),
         ] + _healthy_host_diagnostics()
+
+
+class TestRunningGuestBackups(unittest.TestCase):
+    def setUp(self):
+        self.host = ProxmoxHost("pve1", "192.0.2.1")
+        self.now = 1704067200
+        self.enterContext(patch("lib.proxmox.backup.time.time", return_value=self.now))
+        self.command = self.enterContext(patch("lib.proxmox.maintenance._run"))
+        self.base = TestCollectMaintenanceReport._inventory_results(
+            '[{"vmid":201,"status":"running"},{"vmid":203,"status":"stopped"}]'
+        )
+        self.base[4] = _result('[{"vmid":202,"status":"running"}]')
+        self.pools = [
+            {"storage": "archive", "content": "iso,backup", "type": "nfs", "active": 1, "enabled": 1},
+            {"storage": "other", "content": "backup", "type": "dir", "active": 0, "enabled": 0},
+            {"storage": "local", "content": "images", "type": "dir", "active": 1, "enabled": 1},
+        ]
+        self.jobs = _result('[{"schedule":"daily"},{"schedule":"weekly","enabled":0}]')
+
+    def _archive(self, vmid=201, kind="qemu", age=3600, **fields):
+        return {"vmid": vmid, "volid": f"archive:backup/vzdump-{kind}-{vmid}-{age}",
+                "ctime": self.now - age, "size": 8192, "notes": "do not print", **fields}
+
+    def _collect(self, *results):
+        self.base[6] = _result(json.dumps(self.pools))
+        self.command.side_effect = [*self.base, self.jobs, *results]
+        return collect_maintenance_report(self.host, backup_max_age_hours=1)
+
+    def test_single_inventory_filters_reused_ids_and_excludes_stopped_guests(self):
+        report = self._collect(_result(json.dumps([
+            self._archive(age=3601), self._archive(kind="lxc", age=1),
+            self._archive(202, "lxc"), self._archive(203),
+        ])))
+        self.assertFalse(report.healthy)
+        coverage = report.to_dict()["backup_coverage"]
+        self.assertEqual(coverage["enabled_cluster_jobs"], 1)
+        self.assertEqual(coverage["pools"], ["archive"])
+        vm, ct = coverage["guests"]
+        self.assertEqual((vm["vmid"], vm["guest_type"], vm["age_seconds"]), (201, "qemu", 3601))
+        self.assertIn("maximum allowed age", vm["issues"][0])
+        self.assertEqual((ct["vmid"], ct["guest_type"], ct["issues"]), (202, "lxc", []))
+        self.assertIn("lxc 202 pool=archive", format_maintenance_report(report))
+        self.assertNotIn("do not print", json.dumps(report.to_dict()))
+        self.assertNotIn("vzdump-", format_maintenance_report(report))
+        probes = [c.args[1] for c in self.command.call_args_list if "--content backup" in c.args[1]]
+        self.assertEqual(len(probes), 1)
+        self.assertNotIn("--vmid", probes[0])
+
+    def test_empty_future_and_missing_archives_fail(self):
+        for rows, reason in (
+            ([self._archive(size=0, age=1), self._archive()], "empty"),
+            ([self._archive(age=-1)], "future"),
+            ([self._archive(ctime=None)], "creation time"),
+            ([self._archive(kind="lxc")], "No matching"),
+        ):
+            with self.subTest(reason=reason):
+                report = self._collect(_result(json.dumps(rows)))
+                self.assertFalse(report.healthy)
+                self.assertIn(reason, report.backup_coverage.guests[0].issues[0])
+
+    def test_healthy_alternative_and_pbs_verification(self):
+        self.pools.append({"storage": "vault", "content": "backup", "type": "pbs", "active": 1, "enabled": 1})
+        archives = _result(json.dumps([self._archive(), self._archive(202, "lxc", age=5000)]))
+        for valid in (True, False):
+            upid = "UPID:vault:00004F37:0039E469:00000000:69689D30:verify:store:root@pam:"
+            vault = _result(json.dumps([
+                self._archive(age=1, volid="vault:backup/vm/201/snapshot"),
+                self._archive(202, "lxc", age=10, volid="vault:backup/ct/202/snapshot",
+                              verification={"state": "ok", "upid": upid if valid else ""}),
+            ]))
+            report = self._collect(archives, vault)
+            self.assertEqual(report.healthy, valid)
+            vm, ct = report.backup_coverage.guests
+            self.assertEqual(vm.storage, "archive")
+            self.assertEqual(ct.storage, "vault")
+            if not valid:
+                self.assertIn("verification task ID", ct.issues[0])
+            self.assertNotIn(upid, json.dumps(report.to_dict()))
+
+    def test_bad_pool_keeps_neighbor_evidence_and_marks_absence_unknown(self):
+        self.pools.append({**self.pools[0], "storage": "broken"})
+        self.jobs = _result("invalid")
+        for failure in (_result("bad"), _result(returncode=1), subprocess.TimeoutExpired("ssh", 60)):
+            report = self._collect(_result(json.dumps([self._archive()])), failure)
+            self.assertFalse(report.healthy)
+            self.assertIsNone(report.backup_coverage.enabled_cluster_jobs)
+            self.assertEqual(report.backup_coverage.failed_pools, ["broken"])
+            vm, ct = report.backup_coverage.guests
+            self.assertFalse(vm.issues)
+            self.assertIn("unknown", ct.issues[0])
+            self.assertIn("Could not inspect backups in storage broken", report.errors)
+
+    def test_no_active_pool_and_no_enabled_jobs(self):
+        self.pools[0]["enabled"] = 0
+        self.jobs = _result("[]")
+        report = self._collect()
+        self.assertFalse(report.healthy)
+        self.assertEqual(report.backup_coverage.pools, [])
+        self.assertEqual(report.backup_coverage.enabled_cluster_jobs, 0)
+        self.assertIn("No enabled Proxmox backup jobs in the cluster", report.warnings)
+        self.assertIn("No active backup storage on this node", report.warnings)
+
+    def test_directory_alerts_share_the_host_smartd_sample(self):
+        self.pools[0]["type"] = "dir"
+        self.base[9] = _result(json.dumps({
+            "PRIORITY": "3", "MESSAGE": "Device: /dev/sdb, 5 Currently unreadable (pending) sectors",
+        }))
+        report = self._collect(
+            _result('{"type":"dir","path":"/mnt/private"}'),
+            _result('{"filesystems":[{"source":"/dev/sdb1","options":"ro"}]}'),
+            _result("/dev/sdb1\n/dev/sdb\n"),
+            _result(json.dumps([self._archive(), self._archive(202, "lxc")])),
+        )
+        self.assertTrue(report.healthy)
+        self.assertTrue(any("archive uses /dev/sdb" in message for message in report.warnings))
+        self.assertTrue(any("mounted read-only" in message for message in report.warnings))
+        self.assertNotIn("/mnt/private", json.dumps(report.to_dict()))
+        self.assertEqual(sum("--identifier=smartd" in c.args[1] for c in self.command.call_args_list), 1)
+
+    def test_invalid_sources_cannot_claim_coverage(self):
+        self.pools[0].pop("content")
+        report = self._collect()
+        self.assertFalse(report.healthy)
+        self.assertIsNone(report.backup_coverage)
+        self.base[4] = _result("invalid")
+        self.pools[0]["content"] = "backup"
+        report = self._collect()
+        self.assertFalse(report.healthy)
+        self.assertIsNone(report.backup_coverage)
+        self.assertFalse(any("/cluster/backup" in c.args[1] for c in self.command.call_args_list))
+
+    def test_no_running_guests_does_not_read_any_pool_contents(self):
+        self.base[4] = self.base[5] = _result("[]")
+        report = self._collect()
+        self.assertTrue(report.healthy)
+        self.assertEqual(report.backup_coverage.guests, [])
+        self.assertFalse(any("--content backup" in c.args[1] for c in self.command.call_args_list))
+
+    def test_invalid_age_rejected_before_probing(self):
+        for age in (0, -1, 1.5, True):
+            with self.assertRaises(ValueError):
+                collect_maintenance_report(self.host, backup_max_age_hours=age)
+        self.command.assert_not_called()
 
 
 class TestFormatMaintenanceReport(unittest.TestCase):

@@ -6,9 +6,11 @@ import json
 import re
 import subprocess
 from dataclasses import asdict, dataclass, field
-from typing import Callable, Optional
+from datetime import datetime, timezone
+from typing import Optional
 
 from lib.command_results import command_error
+from lib.proxmox.backup import BackupCoverage, collect_backup_coverage
 from lib.proxmox.hosts import ProxmoxHost
 from lib.proxmox.manage import ContainerInfo
 from lib.proxmox.memory import (
@@ -16,9 +18,10 @@ from lib.proxmox.memory import (
     HostSwapDevice,
     parse_swapon_output,
 )
+from lib.proxmox.storage_health import CommandRunner, SMARTD_JOURNAL_LIMIT, read_smartd_sample
 from lib.ssh_utils import build_ssh_command, get_ssh_control_path, ssh_batch_mode
 from lib.remote_utils import run
-from lib.validation import validate_no_control_characters, validate_proxmox_storage_name
+from lib.validation import validate_no_control_characters, validate_positive_integer, validate_proxmox_storage_name
 
 
 MIN_ROOT_FREE_BYTES = 4 * 1024 ** 3
@@ -27,16 +30,6 @@ MIN_ROOT_FREE_INODES = 1024
 MIN_BOOT_FREE_INODES = 128
 THIN_POOL_WARNING_PERCENT = 80
 THIN_POOL_CRITICAL_PERCENT = 95
-_SMARTD_JOURNAL_LIMIT = 100
-_SMARTD_JOURNAL_COMMAND = (
-    "timeout 5s journalctl --no-pager --quiet --unit=smartmontools.service "
-    "--identifier=smartd --since='24 hours ago' "
-    f"--lines={_SMARTD_JOURNAL_LIMIT} --output=json --output-fields=PRIORITY,MESSAGE"
-)
-_SMARTD_MEDIA_WARNING = re.compile(
-    r"Device: (/dev/[A-Za-z0-9_.+/-]{1,128})(?: \[[A-Za-z0-9_+/,-]{1,64}\])?, "
-    r"([1-9][0-9]{0,19}) (Currently unreadable \(pending\)|Offline uncorrectable) sectors?"
-)
 _KERNEL_JOURNAL_LIMIT = 1000
 _KERNEL_JOURNAL_COMMAND = (
     "timeout 5s journalctl --no-pager --quiet --dmesg --since='24 hours ago' "
@@ -66,7 +59,6 @@ _PREVIOUS_BOOT_PATTERN = re.compile(
     r"hardware error|(?:thermal|temperature).*(?:critical|trip|throttl)",
     re.IGNORECASE,
 )
-CommandRunner = Callable[[ProxmoxHost, str], subprocess.CompletedProcess[str]]
 
 
 @dataclass
@@ -114,6 +106,8 @@ class ProxmoxMaintenanceReport:
     warnings: list[str] = field(default_factory=list)
     smartd_warning_count: Optional[int] = None
     kernel_storage_warning_count: Optional[int] = None
+    kernel_storage_last_seen: str | None = None
+    backup_coverage: BackupCoverage | None = None
 
     @property
     def healthy(self) -> bool:
@@ -154,6 +148,8 @@ class ProxmoxMaintenanceReport:
             "thin_pools": [asdict(pool) for pool in self.thin_pools],
             "smartd_warning_count": self.smartd_warning_count,
             "kernel_storage_warning_count": self.kernel_storage_warning_count,
+            "kernel_storage_last_seen": self.kernel_storage_last_seen,
+            "backup_coverage": asdict(self.backup_coverage) if self.backup_coverage else None,
             "root_free_bytes": self.root_free_bytes,
             "boot_free_bytes": self.boot_free_bytes,
             "root_total_inodes": self.root_total_inodes,
@@ -208,7 +204,7 @@ def _format_task(task: dict[str, object]) -> str:
     return f"{label} ({user})" if user else label
 
 
-def _parse_storage_status(stdout: str) -> dict[str, str]:
+def _parse_storage_status(stdout: str) -> tuple[dict[str, str], list[dict]]:
     """Validate the complete node storage API response before trusting it."""
     payload = json.loads(stdout)
     if not isinstance(payload, list):
@@ -231,7 +227,7 @@ def _parse_storage_status(stdout: str) -> dict[str, str]:
             "disabled" if not entry["enabled"]
             else "active" if entry["active"] else "inactive"
         )
-    return states
+    return states, payload
 
 
 def _parse_guest_inventory(stdout: str, guest_type: str) -> list[ContainerInfo]:
@@ -406,33 +402,12 @@ def _collect_smartd_diagnostics(
     host: ProxmoxHost,
     report: ProxmoxMaintenanceReport,
     run_command: CommandRunner,
-) -> None:
-    """Summarize recent smartd warnings without polling disks."""
-    try:
-        result = run_command(host, _SMARTD_JOURNAL_COMMAND)
-        if result.returncode != 0:
-            return
-        entries = result.stdout.strip().splitlines()
-        if not entries or len(entries) > _SMARTD_JOURNAL_LIMIT:
-            return
-        warning_count = 0
-        media_counts: dict[tuple[str, str], int] = {}
-        for line in entries:
-            record = json.loads(line)
-            priority = record.get("PRIORITY") if isinstance(record, dict) else None
-            if priority not in ("0", "1", "2", "3", "4", "5", "6", "7"):
-                return
-            if int(priority) <= 4:
-                warning_count += 1
-                message = record.get("MESSAGE")
-                match = _SMARTD_MEDIA_WARNING.fullmatch(message) if isinstance(message, str) else None
-                if match:
-                    device, count, kind = match.groups()
-                    key = (device, kind.lower())
-                    media_counts[key] = max(media_counts.get(key, 0), int(count))
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return
-
+) -> set[str]:
+    """Report recent smartd warnings and return devices with media faults."""
+    sample = read_smartd_sample(host, run_command)
+    if sample is None:
+        return set()
+    warning_count, media_counts = sample
     report.smartd_warning_count = warning_count
     if warning_count:
         report.warnings.append(
@@ -444,6 +419,17 @@ def _collect_smartd_diagnostics(
             f"smartd journal for {device} reported up to {count} {kind} sectors "
             "in the recent sample"
         )
+    return {device for device, _kind in media_counts}
+
+
+def _journal_time(stamp: object) -> datetime | None:
+    """journalctl includes a realtime timestamp in microseconds even with --output-fields."""
+    if not isinstance(stamp, str) or not re.fullmatch(r"[1-9][0-9]{0,17}", stamp):
+        return None
+    try:
+        return datetime.fromtimestamp(int(stamp) // 1_000_000, tz=timezone.utc)
+    except (OSError, OverflowError, ValueError):
+        return None
 
 
 def _collect_kernel_storage_diagnostics(
@@ -457,7 +443,7 @@ def _collect_kernel_storage_diagnostics(
         entries = result.stdout.splitlines()
         if result.returncode or not entries or len(entries) > _KERNEL_JOURNAL_LIMIT:
             return
-        count = 0
+        matches = []
         readable = False
         for line in entries:
             record = json.loads(line)
@@ -466,14 +452,16 @@ def _collect_kernel_storage_diagnostics(
                 continue
             readable = True
             if _STORAGE_FAULT.search(message):
-                count += 1
+                matches.append(_journal_time(record.get("__REALTIME_TIMESTAMP")))
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return
 
     if not readable:
         return
-    report.kernel_storage_warning_count = count
+    count = report.kernel_storage_warning_count = len(matches)
     if count:
+        if None not in matches:
+            report.kernel_storage_last_seen = max(matches).isoformat().replace("+00:00", "Z")
         report.warnings.append(
             f"Current boot kernel journal has {count} possible storage fault "
             f"{'records' if count != 1 else 'record'} in the recent sample. "
@@ -628,9 +616,39 @@ def _collect_memory_diagnostics(
         )
 
 
+def _collect_backup_diagnostics(
+    host: ProxmoxHost, report: ProxmoxMaintenanceReport, run_command: CommandRunner,
+    storage_entries: list[dict], max_age_hours: int, media_devices: set[str],
+) -> None:
+    pools = {}
+    for entry in storage_entries:
+        name = entry["storage"]
+        if report.storage_states[name] != "active":
+            continue
+        content = entry.get("content")
+        kind = entry.get("type")
+        if not isinstance(content, str) or not isinstance(kind, str) or not kind.strip():
+            report.errors.append(f"Cannot determine backup capability for storage {name}")
+            return
+        if "backup" in content.split(","):
+            pools[name] = kind
+    coverage = collect_backup_coverage(
+        host, {g.vmid: "qemu" if g.guest_type == "vm" else "lxc" for g in report.running_guests},
+        pools, max_age_hours=max_age_hours, media_devices=media_devices, run_command=run_command,
+    )
+    report.backup_coverage = coverage
+    report.warnings.extend(coverage.warnings)
+    for name in coverage.failed_pools:
+        report.errors.append(f"Could not inspect backups in storage {name}")
+    for guest in coverage.guests:
+        if guest.issues:
+            report.errors.append(f"Guest {guest.vmid} backup: " + ". ".join(guest.issues))
+
+
 def collect_maintenance_report(
     host: ProxmoxHost, *, command_runner: CommandRunner | None = None,
     allow_inactive_storage: bool = False,
+    backup_max_age_hours: int | None = None,
 ) -> ProxmoxMaintenanceReport:
     """Collect a read-only audit, optionally tolerating storage outages.
 
@@ -638,6 +656,8 @@ def collect_maintenance_report(
     may stop a storage provider guest. Package updates and kernel-only cleanup
     also tolerate inactive guest storage; normal audits keep the strict default.
     """
+    if backup_max_age_hours is not None:
+        backup_max_age_hours = validate_positive_integer(str(backup_max_age_hours), "--max-age-hours")
     report = ProxmoxMaintenanceReport(host_name=host.name, address=host.address)
     run_command = command_runner or _run
 
@@ -713,19 +733,23 @@ def collect_maintenance_report(
                         )
 
         guests: list[ContainerInfo] = []
+        guest_inventory_complete = True
         for endpoint, guest_type in (("lxc", "lxc"), ("qemu", "vm")):
             result = run_command(
                 host, f"pvesh get /nodes/$(hostname -s)/{endpoint} --output-format json",
             )
             if result.returncode != 0:
                 report.errors.append(f"Could not list {guest_type} guests: {_failure_detail(result)}")
+                guest_inventory_complete = False
                 continue
             try:
                 guests.extend(_parse_guest_inventory(result.stdout, guest_type))
             except (TypeError, ValueError) as exc:
                 report.errors.append(f"Could not parse {guest_type} guest inventory: {exc}")
+                guest_inventory_complete = False
         if len({guest.vmid for guest in guests}) != len(guests):
             report.errors.append("Guest inventory contains duplicate VMIDs across types")
+            guest_inventory_complete = False
         guests.sort(key=lambda guest: guest.vmid)
         report.running_guests = [
             guest for guest in guests if guest.status.lower() == "running"
@@ -736,6 +760,7 @@ def collect_maintenance_report(
         if report.locked_guests:
             report.errors.append(f"{len(report.locked_guests)} locked guest(s)")
 
+        storage_entries = None
         storage = run_command(
             host, "pvesh get /nodes/$(hostname -s)/storage --output-format json",
         )
@@ -743,7 +768,7 @@ def collect_maintenance_report(
             report.errors.append(f"Could not read storage status: {_failure_detail(storage)}")
         else:
             try:
-                report.storage_states = _parse_storage_status(storage.stdout)
+                report.storage_states, storage_entries = _parse_storage_status(storage.stdout)
             except (TypeError, ValueError) as exc:
                 report.errors.append(f"Could not parse storage status: {exc}")
             else:
@@ -762,7 +787,7 @@ def collect_maintenance_report(
                 if any(
                     entry.get("type") == "lvmthin"
                     and report.storage_states[entry["storage"]] == "active"
-                    for entry in json.loads(storage.stdout)
+                    for entry in storage_entries
                 ):
                     _collect_thin_pool_diagnostics(host, report, run_command)
 
@@ -777,10 +802,14 @@ def collect_maintenance_report(
             report.errors.append(
                 f"Could not check reboot-required state: {_failure_detail(reboot_required)}"
             )
-        _collect_smartd_diagnostics(host, report, run_command)
+        media_devices = _collect_smartd_diagnostics(host, report, run_command)
         _check_ext4_mounts(host, report, run_command, allow_inactive_storage=allow_inactive_storage)
         _collect_kernel_storage_diagnostics(host, report, run_command)
         _collect_memory_diagnostics(host, report, run_command)
+        if backup_max_age_hours is not None and guest_inventory_complete and storage_entries is not None:
+            _collect_backup_diagnostics(
+                host, report, run_command, storage_entries, backup_max_age_hours, media_devices,
+            )
     except (OSError, TimeoutError, subprocess.TimeoutExpired) as exc:
         report.errors.append(f"Maintenance probe failed: {exc}")
 
@@ -812,6 +841,16 @@ def _format_free_inodes(free: Optional[int], total: Optional[int]) -> str:
     return "no fixed limit" if total == 0 else f"{free} free"
 
 
+def _backup_age(seconds: int | None) -> str:
+    if seconds is None:
+        return "unknown"
+    if seconds < 0:
+        return "future"
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours}h{minutes:02d}m{seconds:02d}s"
+
+
 def format_maintenance_report(report: ProxmoxMaintenanceReport) -> str:
     """Return a compact operator-facing maintenance report."""
     cluster = "unknown"
@@ -829,13 +868,15 @@ def format_maintenance_report(report: ProxmoxMaintenanceReport) -> str:
     smartd_text = (
         "unavailable" if report.smartd_warning_count is None else
         f"{report.smartd_warning_count} warning/error records "
-        f"(up to {_SMARTD_JOURNAL_LIMIT} entries, last 24 hours)"
+        f"(up to {SMARTD_JOURNAL_LIMIT} entries, last 24 hours)"
     )
     kernel_storage_text = (
         "unavailable" if report.kernel_storage_warning_count is None else
         f"{report.kernel_storage_warning_count} possible storage fault records "
         f"(current boot, up to {_KERNEL_JOURNAL_LIMIT} entries, last 24 hours)"
     )
+    if report.kernel_storage_last_seen:
+        kernel_storage_text += f", latest at {report.kernel_storage_last_seen}"
     lines = [
         f"Proxmox maintenance audit: {report.host_name} ({report.address})",
         f"  node:           {report.node_name or 'unknown'}",
@@ -874,6 +915,20 @@ def format_maintenance_report(report: ProxmoxMaintenanceReport) -> str:
             else str(report.reboot_required).lower()
         ),
     ]
+    if report.backup_coverage:
+        coverage = report.backup_coverage
+        jobs = coverage.enabled_cluster_jobs
+        lines.append(
+            f"  backups:        {len(coverage.guests)} running guests, max age {coverage.max_age_hours}h, "
+            f"pools: {', '.join(coverage.pools) or 'none'}"
+        )
+        lines.append(f"  enabled cluster backup jobs: {jobs if jobs is not None else 'unknown'}")
+        for guest in coverage.guests:
+            lines.append(
+                f"  backup:         {guest.guest_type} {guest.vmid} "
+                f"pool={guest.storage or '-'} age={_backup_age(guest.age_seconds)} "
+                f"{'FAIL' if guest.issues else 'OK'}"
+            )
     if report.active_tasks:
         lines.append("  tasks:          " + ", ".join(report.active_tasks))
     for pool in report.thin_pools:
