@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 import fcntl
@@ -103,27 +103,51 @@ def recover_reboot_drain(*, cancel: bool = False) -> bool:
         os.close(slot)
 
 
-def _acquire_setup_lock(descriptor: int, wait_seconds: int) -> bool:
-    """Allow restart checks to wait briefly for setup or maintenance."""
-    deadline = time.monotonic() + wait_seconds if wait_seconds else 0
+def _wait_before_retry(deadline: float | None) -> bool:
+    """Share one bounded wait across setup and idle builder polling."""
+    if deadline is None:
+        return False
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return False
+    time.sleep(min(0.2, remaining))
+    return time.monotonic() < deadline
+
+
+def _acquire_setup_lock(descriptor: int, deadline: float | None) -> bool:
     while True:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return True
         except BlockingIOError:
-            if not wait_seconds:
+            if not _wait_before_retry(deadline):
                 return False
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return False
-            time.sleep(min(0.2, remaining))
-            if time.monotonic() >= deadline:
-                return False
+
+
+def _reserve_build_slot(stack: ExitStack, deadline: float | None) -> tuple[int | None, str]:
+    """Retry an idle poll, but always defer to a build or retained drain."""
+    from lib.builds.coordinator import LOCK, CoordinatorBusy, drained, host_slot
+
+    while True:
+        recover_reboot_drain()
+        try:
+            # Maintenance must not leave an interrupted build lease on failure.
+            return stack.enter_context(host_slot(mark_work=False)), ""
+        except CoordinatorBusy:
+            if drained():
+                return None, "build host drained"
+            # An idle worker holds an empty slot while checking its queue.
+            # Size only controls retries. Admission still requires the flock
+            # and all the coordinator's checks, including interrupted leases.
+            if os.stat(LOCK, follow_symlinks=False).st_size or not _wait_before_retry(deadline):
+                return None, "build capacity in use"
 
 
 @contextmanager
-def maintenance_lock(*, build_slot: bool = True, wait_seconds: int = 0) -> Iterator[bool]:
-    """Acquire setup exclusion, optionally waiting; build admission never waits."""
+def maintenance_lock(
+    *, build_slot: bool = True, wait_seconds: int = 0, on_busy: Callable[[str], None] | None = None,
+) -> Iterator[bool]:
+    """Acquire setup exclusion and optionally reserve idle build capacity."""
     if wait_seconds != 0:
         wait_seconds = validate_positive_integer(str(wait_seconds), "Setup lock wait")
     validate_filesystem_path(SETUP_LOCK_FILE, must_exist=False)
@@ -136,22 +160,23 @@ def maintenance_lock(*, build_slot: bool = True, wait_seconds: int = 0) -> Itera
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
             raise ValueError("Unsafe target setup lock file")
-        if not _acquire_setup_lock(descriptor, wait_seconds):
+        deadline = time.monotonic() + wait_seconds if wait_seconds else None
+        if not _acquire_setup_lock(descriptor, deadline):
+            if on_busy:
+                on_busy("setup or maintenance running")
             yield False
         else:
             # Package updates and automatic restarts must also respect jobs
             # accepted outside setup, including Actions workers and webhooks.
-            from lib.builds.coordinator import LOCK, CoordinatorBusy, host_slot
+            from lib.builds.coordinator import LOCK
 
             with ExitStack() as stack:
                 token = None
                 if build_slot and os.path.lexists(LOCK):
-                    recover_reboot_drain()
-                    try:
-                        # Reserve capacity without starting a build. A failed
-                        # maintenance job must not leave an interrupted lease.
-                        slot = stack.enter_context(host_slot(mark_work=False))
-                    except CoordinatorBusy:
+                    slot, reason = _reserve_build_slot(stack, deadline)
+                    if slot is None:
+                        if on_busy:
+                            on_busy(reason)
                         yield False
                         return
                     token = _BUILD_SLOT.set(slot)

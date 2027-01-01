@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from lib.maintenance_lock import maintenance_lock
+from lib.maintenance_lock import maintenance_lock, recover_reboot_drain
 from web.github_runner_steps import update_github_runners
 
 
@@ -28,6 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     # A second flock on the same slot would make an idle runner look busy.
     with maintenance_lock(build_slot=False) as acquired:
         if acquired:
+            # Boot recovery may have raced another setup lock owner.
+            recover_reboot_drain()
             update_github_runners()
         else:
             print("GitHub runner update deferred while setup or maintenance is running")

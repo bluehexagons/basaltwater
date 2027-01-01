@@ -13,6 +13,7 @@ import sys
 import time
 from logging import ERROR
 from typing import Any
+from uuid import UUID
 
 # Add lib directory to path for imports
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../..'))
@@ -24,7 +25,7 @@ from lib.agent.activity import active_agent_workloads
 from lib.config import validate_current_setup_fields
 from lib.kernel_restart import newer_installed_kernel
 from lib.machine_state import can_restart_system, load_setup_config
-from lib.maintenance_lock import maintenance_lock, recover_reboot_drain, retain_reboot_drain
+from lib.maintenance_lock import _local_boot_id, maintenance_lock, recover_reboot_drain, retain_reboot_drain
 from lib.maintenance_results import maintenance_report, note_deferred
 from lib.notifications import load_notification_configs_from_state, send_notification_safe
 from lib.plugin_registry import get_system_type_definition
@@ -215,13 +216,32 @@ def load_restart_state() -> dict[str, Any]:
             raise StateReadError(STATE_FILE, f"invalid {name} timestamp")
     if 'last_reason' in state and not isinstance(state['last_reason'], str):
         raise StateReadError(STATE_FILE, "invalid last deferral reason")
+    # An update can set a new marker before the first check after a reboot.
+    # Its force deadline must never inherit the previous boot's deferrals.
+    if "boot_id" in state:
+        recorded = state.pop("boot_id")
+        try:
+            valid = isinstance(recorded, str) and str(UUID(recorded)) == recorded
+        except ValueError:
+            valid = False
+        if not valid:
+            raise StateReadError(STATE_FILE, "invalid restart history boot ID")
+        if recorded != _local_boot_id():
+            state.pop("first_required", None)
+    elif "first_required" in state:
+        # Older installations recorded only wall-clock times.
+        uptime = get_uptime_seconds()
+        if uptime is None:
+            raise StateReadError(STATE_FILE, "cannot date legacy deferrals without uptime")
+        if state["first_required"] < time.time() - uptime:
+            state.pop("first_required")
     return state
 
 
 def save_restart_state(state: dict[str, Any]) -> None:
     """Save persistent auto-restart deferral state atomically."""
     validate_filesystem_path(STATE_FILE, must_exist=False)
-    write_json_atomic(STATE_FILE, state, mode=0o600, sort_keys=True)
+    write_json_atomic(STATE_FILE, {**state, "boot_id": _local_boot_id()}, mode=0o600, sort_keys=True)
 
 
 def clear_restart_state() -> None:
@@ -447,14 +467,20 @@ def main(argv: list[str] | None = None) -> int:
             return cancel_scheduled_restart()
     log_event(logger, "Starting restart check")
     notification_configs = load_notification_configs_from_state(logger)
+
+    def report_busy(reason: str) -> None:
+        note_deferred("restart-check", reason)
+        log_event(logger, "Restart check deferred", reason=reason)
+
     try:
         # Avoid losing the nightly window to a brief overlap. The unlocked
         # marker only controls waiting. Recheck it and all policy under lock.
         wait = RESTART_LOCK_WAIT_SECONDS if check_restart_required() else 0
-        with maintenance_report("auto-restart-if-needed"), maintenance_lock(wait_seconds=wait) as acquired:
+        with (
+            maintenance_report("auto-restart-if-needed"),
+            maintenance_lock(wait_seconds=wait, on_busy=report_busy) as acquired,
+        ):
             if not acquired:
-                note_deferred("restart-check", "setup, maintenance or build capacity unavailable")
-                log_event(logger, "Restart check deferred while setup, maintenance or build capacity is unavailable")
                 return 0
             return _check_restart(notification_configs)
     except (OSError, ValueError) as exc:

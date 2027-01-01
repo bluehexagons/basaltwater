@@ -510,6 +510,54 @@ class TestRestartPolicy(unittest.TestCase):
 
 
 class TestRestartState(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(auto_restart_if_needed, "_local_boot_id",
+                                      return_value="00000000-0000-0000-0000-000000000002"))
+
+    def test_previous_boot_cannot_force_a_fresh_update_past_a_hold(self):
+        restart = auto_restart_if_needed
+        now = 10 * 86400
+        previous = {"first_required": now - 8 * 86400, "last_notified": now - 10}
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(restart, "STATE_FILE", os.path.join(root, "state.json")),
+            patch.object(restart.time, "time", return_value=now),
+            patch.object(restart, "get_uptime_seconds", return_value=2000),
+            patch.object(restart, "check_restart_required", return_value=True),
+            patch.object(restart, "can_restart_system", return_value=True),
+            patch.object(restart, "load_setup_config", return_value={"system_type": "server_lite", "username": "operator"}),
+            patch.object(restart, "get_active_sessions", return_value=[]),
+            patch.object(restart, "get_active_agent_workloads", return_value=["agent maintenance hold"]),
+            patch.object(restart, "perform_restart", return_value=0) as reboot,
+        ):
+            for state in (previous, previous | {"boot_id": "00000000-0000-0000-0000-000000000001"}):
+                with self.subTest(state=state):
+                    with open(restart.STATE_FILE, "w") as handle:
+                        json.dump(state, handle)
+                    self.assertEqual(restart._check_restart([]), 0)
+                    reboot.assert_not_called()
+                    current = restart.load_restart_state()
+                    self.assertEqual(current["first_required"], now)
+                    self.assertEqual(current["last_notified"], now - 10)
+            with patch.object(restart.time, "time", return_value=now + 7 * 86400):
+                self.assertEqual(restart._check_restart([]), 0)
+                reboot.assert_called_once_with([], 5, forced=True)
+
+    def test_same_boot_legacy_history_preserves_the_deadline(self):
+        restart = auto_restart_if_needed
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(restart, "STATE_FILE", os.path.join(root, "state.json")),
+            patch.object(restart.time, "time", return_value=10 * 86400),
+            patch.object(restart, "get_uptime_seconds", return_value=9 * 86400),
+        ):
+            with open(restart.STATE_FILE, "w") as handle:
+                json.dump({"first_required": 2 * 86400}, handle)
+            with patch.object(restart, "get_uptime_seconds", return_value=None):
+                with self.assertRaises(StateReadError):
+                    restart.load_restart_state()
+            self.assertTrue(restart.force_deadline_reached({"force_days": 7}))
+
     def test_missing_history_is_fresh_and_valid_history_roundtrips(self):
         with tempfile.TemporaryDirectory() as root, patch.object(
             auto_restart_if_needed, 'STATE_FILE', os.path.join(root, 'state.json')
@@ -524,6 +572,7 @@ class TestRestartState(unittest.TestCase):
             {'first_required': True}, {'first_required': -1}, {'first_required': '1'},
             {'first_required': float('nan')}, {'last_notified': float('inf')},
             {'first_required': 10 ** 1000}, {'last_reason': []},
+            {'boot_id': 'invalid'}, {'boot_id': None},
         )]
         with (tempfile.TemporaryDirectory() as root,
               patch.object(auto_restart_if_needed, 'STATE_FILE', os.path.join(root, 'state.json')),

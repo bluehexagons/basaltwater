@@ -168,16 +168,21 @@ Restart checks require a saved setup policy and refuse missing or malformed
 policy instead of coercing strings or booleans
 into restart authorization or deadlines. Deferral history in
 `/var/lib/basaltwater/auto_restart_state.json` is read as a bounded regular JSON
-file. Invalid timestamps, symlinks, special files, unreadable files, and files
+file. Invalid timestamps or boot IDs, symlinks, special files, unreadable files, and files
 over 1 MiB stop the check, report failure, and retain the file without scheduling
 a restart or resetting history. Restore a verified backup or explicitly
 quarantine it after reviewing the force deadline and notification history.
-Only a missing history file starts fresh.
+The force deadline applies to the current boot. A new update just after a
+reboot starts its own deferral period, even if the previous update reached
+its deadline. The check uses the boot ID, or uptime for older history files.
+The daily reminder limit still applies across reboots.
 
 The restart job takes the same local lock as target setup. With a pending
-marker it waits up to 60 seconds for brief maintenance to finish, then checks
-the marker and restart policy again under the lock. A lock still held after
-that wait, a running build or a drained builder defers even a forced restart.
+marker it allows up to 60 seconds in total for brief maintenance and an idle
+builder's queue check to finish. It then checks the marker and restart policy
+again under the lock. A lock still held after that wait, a running build or a
+drained builder defers even a forced restart. The job records which of these
+conditions blocked the check.
 Timers may become due immediately during first setup. Restart authorization
 requires a successfully saved policy.
 
@@ -185,8 +190,8 @@ On builders and GitHub runners, maintenance reserves build capacity without
 writing an interrupted-build marker. A failed check releases its reservation.
 Existing interrupted-build markers still require
 [recovery](../services/build-operations.md#recover-an-interrupted-build-lease).
-The runner updater takes the build lock
-once, when ready to activate a downloaded release.
+The runner updater checks for reboot intent left from a previous boot and
+reserves capacity when ready to activate a downloaded release.
 
 [HomeBox](../services/homebox.md) retains its installed version on ordinary setup reruns.
 Select an immediate reviewed upgrade with `--homebox-version TAG`; the weekly

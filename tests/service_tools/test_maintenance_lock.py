@@ -134,6 +134,71 @@ class BuilderMaintenanceTests(unittest.TestCase):
             self.assertTrue(acquired)
             scheduled.retain_reboot_drain()
 
+    def test_pending_reboot_retries_an_idle_worker_poll(self):
+        from common.service_tools import auto_restart_if_needed as restart
+
+        with (
+            coordinator.host_slot(mark_work=False) as poll,
+            patch.object(scheduled.time, "sleep", side_effect=lambda _: fcntl.flock(poll, fcntl.LOCK_UN)) as wait,
+            patch.object(restart, "load_notification_configs_from_state", return_value=[]),
+            patch.object(restart, "check_restart_required", return_value=True),
+            patch.object(restart, "_check_restart", return_value=0) as check,
+        ):
+            self.assertEqual(restart.main(), 0)
+            wait.assert_called_once()
+            check.assert_called_once_with([])
+
+    def test_poll_that_claims_work_blocks_restart_until_a_later_check(self):
+        with (
+            coordinator.host_slot(mark_work=False) as poll,
+            patch.object(scheduled.time, "sleep", side_effect=lambda _: coordinator.mark_slot(poll)) as wait,
+            maintenance_lock(wait_seconds=60) as acquired,
+        ):
+            self.assertFalse(acquired)
+            wait.assert_called_once()
+            self.assertEqual(self.slot.read_bytes(), coordinator.INTERRUPTED_LEASE)
+
+    def test_setup_and_idle_poll_share_one_deadline(self):
+        elapsed = 0
+        with open(scheduled.SETUP_LOCK_FILE, "a+") as setup, coordinator.host_slot(mark_work=False):
+            fcntl.flock(setup, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            def wait(seconds):
+                nonlocal elapsed
+                elapsed += seconds
+                fcntl.flock(setup, fcntl.LOCK_UN)
+
+            with (
+                patch.object(scheduled.time, "monotonic", side_effect=lambda: elapsed),
+                patch.object(scheduled.time, "sleep", side_effect=wait),
+                maintenance_lock(wait_seconds=1) as acquired,
+            ):
+                self.assertFalse(acquired)
+                self.assertAlmostEqual(elapsed, 1)
+
+    def test_restart_distinguishes_build_drain_and_setup_contention(self):
+        from common.service_tools import auto_restart_if_needed as restart
+
+        with (
+            patch.object(restart, "load_notification_configs_from_state", return_value=[]),
+            patch.object(restart, "check_restart_required", return_value=True) as marker,
+            patch.object(restart, "note_deferred") as deferred,
+            patch.object(restart, "_check_restart") as check,
+            patch.object(scheduled.time, "sleep") as wait,
+        ):
+            with coordinator.host_slot():
+                self.assertEqual(restart.main(), 0)
+                deferred.assert_called_with("restart-check", "build capacity in use")
+            self.schedule()
+            self.assertEqual(restart.main(), 0)
+            deferred.assert_called_with("restart-check", "build host drained")
+            marker.return_value = False
+            with maintenance_lock(build_slot=False):
+                self.assertEqual(restart.main(), 0)
+                deferred.assert_called_with("restart-check", "setup or maintenance running")
+            wait.assert_not_called()
+            check.assert_not_called()
+
     def test_failed_maintenance_does_not_create_an_interrupted_build(self):
         with self.assertRaisesRegex(RuntimeError, "maintenance failed"):
             with maintenance_lock() as acquired:
@@ -209,6 +274,10 @@ class BuilderMaintenanceTests(unittest.TestCase):
             with coordinator.host_slot():
                 self.assertEqual(timer.main(), 0)
                 activate.assert_not_called()
+            self.schedule()
+            self.assertEqual(timer.main(), 0)
+            activate.assert_not_called()
+            self.boot.return_value = "00000000-0000-0000-0000-000000000002"
             with self.assertRaisesRegex(RuntimeError, "stop before extracting"):
                 timer.main()
             activate.assert_called_once()
