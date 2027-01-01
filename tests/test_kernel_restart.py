@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -145,6 +146,42 @@ class KernelRestartTests(unittest.TestCase):
                 subprocess.run(["sh", str(script), "7.0.14-16-pve"], env=env, check=True)
             self.assertTrue(marker.exists())
             self.assertEqual(packages.read_text(), "dbus\nproxmox-kernel-7.0.14-16-pve-signed\n")
+
+    @unittest.skipUnless(shutil.which("dpkg"), "Debian package version comparison requires dpkg")
+    def test_same_release_marks_only_a_verified_image_upgrade(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            release = "6.12.44+deb13-cloud-amd64"
+            package = "linux-image-" + release
+            script = root / "hook"
+            script.write_text(kernel_restart.KERNEL_HOOK_CONTENT.replace("/run/", directory + "/")
+                              .replace('$(uname -r)', release))
+            query = root / "dpkg-query"
+            query.write_text(
+                "#!/bin/sh\n"
+                "[ \"$1\" = -W ] && [ \"$2\" = '-f=${Version}' ] && [ \"$3\" = \"$DPKG_MAINTSCRIPT_PACKAGE\" ] || exit 1\n"
+                "echo 6.12.44-10\n"
+            )
+            query.chmod(0o755)
+            env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"],
+                   "DPKG_MAINTSCRIPT_NAME": "postinst", "DPKG_MAINTSCRIPT_PACKAGE": package,
+                   "DEB_MAINT_PARAMS": "configure 6.12.44-9"}
+            marker = root / "reboot-required"
+            for override in (
+                {"DEB_MAINT_PARAMS": "configure"},
+                {"DEB_MAINT_PARAMS": "configure 6.12.44-10"},
+                {"DEB_MAINT_PARAMS": "configure 6.12.44-11"},
+                {"DEB_MAINT_PARAMS": "configure 6.12.44-9 extra"},
+                {"DEB_MAINT_PARAMS": "triggered 6.12.44-9"},
+                {"DPKG_MAINTSCRIPT_NAME": "postrm"},
+                {"DPKG_MAINTSCRIPT_PACKAGE": "linux-headers-" + release},
+            ):
+                with self.subTest(override=override):
+                    subprocess.run(["sh", str(script), release], env=env | override, check=True)
+                    self.assertFalse(marker.exists())
+            subprocess.run(["sh", str(script), release], env=env, check=True)
+            self.assertTrue(marker.exists())
+            self.assertEqual((root / "reboot-required.pkgs").read_text(), package + "\n")
 
     @patch("lib.kernel_restart.Path.is_file", return_value=True)
     @patch("lib.kernel_restart.os.uname", return_value=SimpleNamespace(release="7.0.14-15-pve"))

@@ -138,8 +138,12 @@ before their first package upgrade. The scheduled APT job checks and repairs
 it before running either upgrade pass. If repair fails, APT continues with
 the updates and reports a failed job so the missing tracking is visible.
 The standalone hook records `/run/reboot-required` and the package name in
-`/run/reboot-required.pkgs` when a different kernel is configured. It does not
-depend on unattended-upgrades and preserves existing package hooks and markers.
+`/run/reboot-required.pkgs` when a different kernel is configured. A package
+upgrade can also replace the running kernel image without changing `uname -r`.
+In that case the hook requires a matching image package and a newer version
+than the previous one reported by dpkg. Reconfiguring or reinstalling the
+same version leaves the marker alone. The hook works without
+unattended-upgrades and preserves existing package hooks and markers.
 Installing or repairing the hook does not itself reboot the machine or
 recreate a marker for an earlier update.
 

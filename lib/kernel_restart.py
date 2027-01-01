@@ -24,11 +24,26 @@ set -eu
 case "${1:-}" in
     ''|*[!a-zA-Z0-9.+_-]*) exit 0 ;;
 esac
-[ "$1" != "$(uname -r)" ] || exit 0
 case "${DPKG_MAINTSCRIPT_PACKAGE:-}" in
     ''|*[!a-zA-Z0-9.+:-]*) package="kernel-$1" ;;
     *) package="$DPKG_MAINTSCRIPT_PACKAGE" ;;
 esac
+if [ "$1" = "$(uname -r)" ]; then
+    # A newer image package can replace the running kernel without changing
+    # its release string. Require a real upgrade, excluding reconfiguration.
+    [ "${DPKG_MAINTSCRIPT_NAME:-}" = postinst ] || exit 0
+    case "$package" in
+        "linux-image-$1"|"linux-image-unsigned-$1"|"proxmox-kernel-$1"|"proxmox-kernel-$1-signed"|"pve-kernel-$1") ;;
+        *) exit 0 ;;
+    esac
+    case "${DEB_MAINT_PARAMS:-}" in
+        "configure "*) previous=${DEB_MAINT_PARAMS#configure } ;;
+        *) exit 0 ;;
+    esac
+    dpkg --validate-version "$previous" 2>/dev/null || exit 0
+    current=$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null) || exit 0
+    dpkg --compare-versions "$current" gt "$previous" || exit 0
+fi
 touch /run/reboot-required
 if ! grep -Fqx -- "$package" /run/reboot-required.pkgs 2>/dev/null; then
     printf '%s\\n' "$package" >> /run/reboot-required.pkgs
