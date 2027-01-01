@@ -174,6 +174,20 @@ Missing pool measurements and disabled `dmeventd` monitoring produce warnings.
 Monitoring alone does not prove automatic extension is configured or that the
 volume group has free space. This check never extends, repairs, or fills a pool.
 
+An active pool can still reject writes. The audit checks ext4 mount options
+for `emergency_ro`, even when `rw` is also present. This fails a normal audit.
+Operations that explicitly tolerate inactive storage report a warning instead,
+except for `/` and `/boot`, where emergency read-only mode always blocks
+maintenance. An intentional read-only mount does not trigger this check.
+
+For the current boot, the audit samples up to 1,000 recent kernel records
+from the last 24 hours. It warns about I/O errors, USB Attached SCSI aborts
+and resets, ext4 errors, journal aborts and read-only remounts. These records
+can remain after recovery. JSON reports the number of matching records in
+`kernel_storage_warning_count` or `null` when the sample is unavailable.
+The count can include several records from one incident. To check when they
+occurred, run `journalctl -k --since '24 hours ago'` on the node.
+
 The audit samples up to 100 of the most recent `smartd` journal entries from
 the last 24 hours. Entries at warning severity or higher add an advisory
 warning even when Proxmox reports the storage as accessible. JSON exposes

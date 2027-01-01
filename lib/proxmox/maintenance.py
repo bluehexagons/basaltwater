@@ -37,6 +37,17 @@ _SMARTD_MEDIA_WARNING = re.compile(
     r"Device: (/dev/[A-Za-z0-9_.+/-]{1,128})(?: \[[A-Za-z0-9_+/,-]{1,64}\])?, "
     r"([1-9][0-9]{0,19}) (Currently unreadable \(pending\)|Offline uncorrectable) sectors?"
 )
+_KERNEL_JOURNAL_LIMIT = 1000
+_KERNEL_JOURNAL_COMMAND = (
+    "timeout 5s journalctl --no-pager --quiet --dmesg --since='24 hours ago' "
+    f"--lines={_KERNEL_JOURNAL_LIMIT} --output=json --output-fields=MESSAGE"
+)
+_STORAGE_FAULT = re.compile(
+    r"\bI/O errors?\b|\buas_eh_(?:abort|device_reset)_handler\b|"
+    r"\bEXT4-fs error\b|\baborting journal on device\b|"
+    r"\bremounting filesystem read-only\b",
+    re.IGNORECASE,
+)
 CORE_SERVICES = (
     "pve-cluster",
     "pvedaemon",
@@ -102,6 +113,7 @@ class ProxmoxMaintenanceReport:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     smartd_warning_count: Optional[int] = None
+    kernel_storage_warning_count: Optional[int] = None
 
     @property
     def healthy(self) -> bool:
@@ -141,6 +153,7 @@ class ProxmoxMaintenanceReport:
             "storage_states": dict(self.storage_states),
             "thin_pools": [asdict(pool) for pool in self.thin_pools],
             "smartd_warning_count": self.smartd_warning_count,
+            "kernel_storage_warning_count": self.kernel_storage_warning_count,
             "root_free_bytes": self.root_free_bytes,
             "boot_free_bytes": self.boot_free_bytes,
             "root_total_inodes": self.root_total_inodes,
@@ -433,6 +446,71 @@ def _collect_smartd_diagnostics(
         )
 
 
+def _collect_kernel_storage_diagnostics(
+    host: ProxmoxHost,
+    report: ProxmoxMaintenanceReport,
+    run_command: CommandRunner,
+) -> None:
+    """Count recent storage faults without copying kernel messages into reports."""
+    try:
+        result = run_command(host, _KERNEL_JOURNAL_COMMAND)
+        entries = result.stdout.splitlines()
+        if result.returncode or not entries or len(entries) > _KERNEL_JOURNAL_LIMIT:
+            return
+        count = 0
+        readable = False
+        for line in entries:
+            record = json.loads(line)
+            message = record.get("MESSAGE") if isinstance(record, dict) else None
+            if not isinstance(message, str) or not message:
+                continue
+            readable = True
+            if _STORAGE_FAULT.search(message):
+                count += 1
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return
+
+    if not readable:
+        return
+    report.kernel_storage_warning_count = count
+    if count:
+        report.warnings.append(
+            f"Current boot kernel journal has {count} possible storage fault "
+            f"{'records' if count != 1 else 'record'} in the recent sample. "
+            "Review journalctl -k on the node."
+        )
+
+
+def _check_ext4_mounts(
+    host: ProxmoxHost,
+    report: ProxmoxMaintenanceReport,
+    run_command: CommandRunner,
+    *,
+    allow_inactive_storage: bool,
+) -> None:
+    """An active pool can still reject writes with rw,emergency_ro."""
+    try:
+        result = run_command(host, """awk '$3 == "ext4" {print $1, $2, $4}' /proc/self/mounts""")
+    except (OSError, subprocess.TimeoutExpired):
+        result = None
+    if result is None or result.returncode:
+        report.warnings.append("Could not inspect ext4 mount options")
+        return
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) != 3:
+            report.warnings.append("Could not parse ext4 mount options")
+            continue
+        source, target, options = fields
+        if "emergency_ro" not in options.split(","):
+            continue
+        device = source if re.fullmatch(r"/dev/[A-Za-z0-9_.+/-]{1,128}", source) else "device"
+        messages = report.errors
+        if allow_inactive_storage and target not in ("/", "/boot"):
+            messages = report.warnings
+        messages.append(f"Ext4 {device} is in emergency read-only mode (emergency_ro)")
+
+
 def _collect_memory_diagnostics(
     host: ProxmoxHost,
     report: ProxmoxMaintenanceReport,
@@ -700,6 +778,8 @@ def collect_maintenance_report(
                 f"Could not check reboot-required state: {_failure_detail(reboot_required)}"
             )
         _collect_smartd_diagnostics(host, report, run_command)
+        _check_ext4_mounts(host, report, run_command, allow_inactive_storage=allow_inactive_storage)
+        _collect_kernel_storage_diagnostics(host, report, run_command)
         _collect_memory_diagnostics(host, report, run_command)
     except (OSError, TimeoutError, subprocess.TimeoutExpired) as exc:
         report.errors.append(f"Maintenance probe failed: {exc}")
@@ -751,6 +831,11 @@ def format_maintenance_report(report: ProxmoxMaintenanceReport) -> str:
         f"{report.smartd_warning_count} warning/error records "
         f"(up to {_SMARTD_JOURNAL_LIMIT} entries, last 24 hours)"
     )
+    kernel_storage_text = (
+        "unavailable" if report.kernel_storage_warning_count is None else
+        f"{report.kernel_storage_warning_count} possible storage fault records "
+        f"(current boot, up to {_KERNEL_JOURNAL_LIMIT} entries, last 24 hours)"
+    )
     lines = [
         f"Proxmox maintenance audit: {report.host_name} ({report.address})",
         f"  node:           {report.node_name or 'unknown'}",
@@ -763,6 +848,7 @@ def format_maintenance_report(report: ProxmoxMaintenanceReport) -> str:
         f"  locked guests:  {len(report.locked_guests)}",
         f"  storage:        {storage_text}",
         f"  smartd journal: {smartd_text}",
+        f"  kernel storage: {kernel_storage_text}",
         f"  root free:      {_format_bytes(report.root_free_bytes)}",
         f"  boot free:      {_format_bytes(report.boot_free_bytes)}",
         f"  root inodes:    {_format_free_inodes(report.root_free_inodes, report.root_total_inodes)}",

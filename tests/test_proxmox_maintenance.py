@@ -44,6 +44,8 @@ def _filesystem_capacity(root: str = "5000000 100000 50000", boot: str | None = 
 def _healthy_host_diagnostics() -> list[subprocess.CompletedProcess[str]]:
     return [
         _result('{"PRIORITY":"6"}\n'),
+        _result("/dev/vda1 / rw,relatime,errors=remount-ro\n"),
+        _result('{"MESSAGE":"Linux version 6.17.0"}\n'),
         _result(
             json.dumps(
                 {
@@ -93,6 +95,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertFalse(report.clustered)
         self.assertEqual(report.storage_states, {"local": "active"})
         self.assertEqual(report.to_dict()["smartd_warning_count"], 0)
+        self.assertEqual(report.to_dict()["kernel_storage_warning_count"], 0)
         self.assertIn("0 warning/error records", format_maintenance_report(report))
         self.assertEqual(report.warnings, [])
         self.assertFalse(report.reboot_required)
@@ -234,6 +237,82 @@ class TestCollectMaintenanceReport(unittest.TestCase):
                 self.assertIn("smartd journal: unavailable", format_maintenance_report(report))
 
     @patch("lib.proxmox.maintenance._run")
+    def test_current_storage_faults_warn_even_without_previous_boot_or_smartd(self, command) -> None:
+        messages = (
+            "sd 0:0:0:0: [sdb] tag#1 uas_eh_abort_handler 0 uas-tag 2",
+            "sd 0:0:0:0: [sdb] uas_eh_device_reset_handler start",
+            "Buffer I/O error on dev sdb1, logical block 10",
+            "EXT4-fs error (device sdb1): private filename",
+            "Aborting journal on device sdb1-8.",
+            "EXT4-fs (sdb1): Remounting filesystem read-only",
+            "usbcore: registered new interface driver uas",
+            "EXT4-fs (sda1): mounted filesystem with ordered data mode",
+        )
+        results = self._inventory_results("[]")
+        results[9] = _result(returncode=1)
+        results[11] = _result("\n".join(json.dumps({"MESSAGE": m}) for m in messages))
+        results[-2:] = [_result("0 boot-current\n")]
+        command.side_effect = results
+        report = collect_maintenance_report(self.host)
+
+        self.assertTrue(report.reboot_safe)
+        self.assertEqual(report.to_dict()["kernel_storage_warning_count"], 6)
+        self.assertTrue(any("6 possible storage fault" in item for item in report.warnings))
+        self.assertNotIn("private filename", json.dumps(report.to_dict()))
+        self.assertNotIn("private filename", format_maintenance_report(report))
+        self.assertIn(
+            "timeout 5s journalctl --no-pager --quiet --dmesg --since='24 hours ago' "
+            "--lines=1000 --output=json --output-fields=MESSAGE",
+            [call.args[1] for call in command.call_args_list],
+        )
+
+    @patch("lib.proxmox.maintenance._run")
+    def test_kernel_storage_sample_unavailable_preserves_other_checks(self, command) -> None:
+        for result in (
+            _result(), _result("not json"), _result('{"MESSAGE":null}'),
+            _result('{"MESSAGE":"ok"}\n' * 1001),
+            _result(returncode=1), OSError(), subprocess.TimeoutExpired("journalctl", 5),
+        ):
+            with self.subTest(result=result):
+                results = self._inventory_results("[]")
+                results[11] = result
+                command.side_effect = results
+                report = collect_maintenance_report(self.host)
+                self.assertTrue(report.reboot_safe)
+                self.assertTrue(report.previous_boot_available)
+                self.assertIsNone(report.to_dict()["kernel_storage_warning_count"])
+                self.assertIn("kernel storage: unavailable", format_maintenance_report(report))
+
+    @patch("lib.proxmox.maintenance._run")
+    def test_emergency_read_only_survives_rw_and_active_storage(self, command) -> None:
+        for mount, tolerate in product(("/", "/boot", "/mnt/pve/local"), (True, False)):
+            with self.subTest(mount=mount, tolerate=tolerate):
+                results = self._inventory_results("[]")
+                results[10] = _result(f"/dev/vdb1 {mount} rw,noatime,emergency_ro\n")
+                command.side_effect = results
+                report = collect_maintenance_report(self.host, allow_inactive_storage=tolerate)
+                self.assertEqual(report.storage_states["local"], "active")
+                self.assertEqual(report.healthy, tolerate and mount == "/mnt/pve/local")
+                messages = report.warnings if report.healthy else report.reboot_blockers()
+                self.assertTrue(any("/dev/vdb1" in m and "emergency_ro" in m for m in messages))
+
+    @patch("lib.proxmox.maintenance._run")
+    def test_ext4_probe_ignores_intentional_read_only_and_reports_unavailable(self, command) -> None:
+        for result, warned in (
+            (_result("/dev/vdb1 /archive ro,nosuid\n"), False), (_result(), False),
+            (_result("invalid"), True), (_result(returncode=1), True), (OSError(), True),
+            (subprocess.TimeoutExpired("awk", 5), True),
+        ):
+            with self.subTest(result=result):
+                results = self._inventory_results("[]")
+                results[10] = result
+                command.side_effect = results
+                report = collect_maintenance_report(self.host)
+                self.assertTrue(report.reboot_safe)
+                self.assertTrue(report.previous_boot_available)
+                self.assertEqual(bool(report.warnings), warned)
+
+    @patch("lib.proxmox.maintenance._run")
     def test_reports_memory_and_previous_boot_risks(self, mock_run) -> None:
         mock_run.side_effect = [
             _result("pve1\n"),
@@ -246,6 +325,8 @@ class TestCollectMaintenanceReport(unittest.TestCase):
             _result(_filesystem_capacity()),
             _result(returncode=1),
             _result('{"PRIORITY":"6"}\n'),
+            _result(),
+            _result('{"MESSAGE":"ok"}\n'),
             _result(
                 json.dumps(
                     {
