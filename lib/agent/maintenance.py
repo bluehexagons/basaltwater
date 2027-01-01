@@ -115,7 +115,7 @@ def inspect_agent_maintenance(
     try:
         descriptor = os.open(
             path,
-            os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0),
+            os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0),
         )
     except FileNotFoundError:
         return _result("inactive")

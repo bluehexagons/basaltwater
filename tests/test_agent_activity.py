@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from lib.agent.activity import _one_shot, _t3_work_active, active_agent_workloads
 from lib.agent.tasks import codex_command
@@ -32,7 +33,7 @@ class AgentActivityTest(unittest.TestCase):
         self.writer.execute("PRAGMA journal_mode=WAL")
         self.writer.executescript("""
             CREATE TABLE orchestration_v2_projection_runs (
-                run_id TEXT, thread_id TEXT, status TEXT, requested_at TEXT);
+                run_id TEXT PRIMARY KEY, thread_id TEXT, status TEXT, requested_at TEXT);
             CREATE TABLE orchestration_v2_projection_provider_turns (
                 provider_turn_id TEXT, thread_id TEXT, node_id TEXT,
                 status TEXT, started_at TEXT);
@@ -178,6 +179,81 @@ class AgentActivityTest(unittest.TestCase):
         self.process(102, "claude", ["claude", "-p", "Check"])
         self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)),
                          ["coding agent task"])
+
+    def test_claude_stream_input_can_stay_connected_between_prompts(self):
+        for index, (args, active) in enumerate((
+            (["-p", "Check"], True),
+            (["--print", "--output-format", "stream-json"], True),
+            (["--input-format=text", "--print"], True),
+            (["--print", "--input-format", "stream-json"], False),
+            (["--input-format=stream-json", "-p"], False),
+            (["--", "--print"], False),
+        )):
+            with self.subTest(args=args):
+                process = self.process(101 + index, "claude", ["claude", *args])
+                self.assertEqual(_one_shot(process, "claude"), active)
+
+    def test_unrelated_private_descriptors_and_truncated_process_names(self):
+        manager = self.process(101, "systemd", ["systemd", "--user"])
+        (manager / "fd/3").symlink_to("/dev/null")
+        other = self.process(102, "other", ["other"])
+        (other / "comm").write_bytes(b"other\xc3\n")
+        (other / "stat").write_bytes(b"102 (other\xc3) S 1" + b" 0" * 18)
+        with patch.object(Path, "readlink", side_effect=PermissionError):
+            self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)), [])
+            cli = self.process(103, "codex", ["codex", "exec", "Check"])
+            (cli / "fd/3").symlink_to("/dev/null")
+            self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)),
+                             ["coding agent task"])
+
+    def test_unreadable_server_descriptors_or_process_list_still_defer(self):
+        issues = []
+        server = self.process(101, "t3", ["t3", "serve"])
+        (server / "fd/3").symlink_to(self.database)
+        with patch.object(Path, "readlink", side_effect=PermissionError("private detail")):
+            self.assertIsNone(active_agent_workloads(
+                os.getuid(), proc_root=str(self.proc), on_error=issues.append))
+        with patch.object(Path, "iterdir", side_effect=PermissionError("private detail")):
+            self.assertIsNone(active_agent_workloads(
+                os.getuid(), proc_root=str(self.proc), on_error=issues.append))
+        self.assertEqual(issues, ["process descriptors unavailable", "process list unavailable"])
+
+    def test_missing_boot_time_is_not_a_disappearing_server(self):
+        server = self.process(101, "t3", ["t3", "serve"])
+        (server / "fd/3").symlink_to(self.database)
+        (self.proc / "stat").unlink()
+        self.assertIsNone(active_agent_workloads(os.getuid(), proc_root=str(self.proc)))
+
+    def test_indexed_history_does_not_exhaust_idle_check_budget(self):
+        # Scale down both the history and the progress limit. A table scan
+        # runs out of steps even though the recovery indexes have few entries.
+        self.writer.executescript("""
+            CREATE INDEX recover_runs ON orchestration_v2_projection_runs(status, thread_id)
+                WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting');
+            CREATE INDEX recover_items ON orchestration_v2_projection_turn_items(run_id)
+                WHERE type IN ('command_execution', 'dynamic_tool', 'subagent')
+                  AND status IN ('pending', 'running', 'waiting');
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5000)
+                INSERT INTO orchestration_v2_projection_runs(run_id, status)
+                SELECT i, 'completed' FROM n;
+            INSERT INTO orchestration_v2_projection_turn_items(run_id, type, status)
+                SELECT run_id, 'command_execution', 'completed' FROM orchestration_v2_projection_runs;
+        """)
+        self.insert("runs", run_id="wait", status="waiting", requested_at=NOW)
+        self.insert("turn_items", type="command_execution", status="pending", updated_at=NOW)
+        with patch("lib.agent.activity._T3_QUERY_BUDGET", 20000):
+            self.assertFalse(self.active())
+            self.insert("turn_items", type="command_execution", status="running",
+                        updated_at=NOW, payload_json="{}")
+            self.assertTrue(self.active())
+            self.writer.execute("DROP INDEX recover_items")
+            self.writer.commit()
+            server = self.process(101, "t3", ["t3", "serve"])
+            (server / "fd/3").symlink_to(self.database)
+            issues = []
+            self.assertIsNone(active_agent_workloads(
+                os.getuid(), proc_root=str(self.proc), on_error=issues.append))
+            self.assertEqual(issues, ["T3 activity query exceeded its limit"])
 
     def test_native_child_outlives_completed_parent_even_with_parent_request(self):
         self.insert("runs", run_id="run", thread_id="thread", status="completed", requested_at=NOW)

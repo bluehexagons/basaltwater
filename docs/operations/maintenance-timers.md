@@ -81,6 +81,27 @@ boot or interval deadlines when a timer has both. The earlier deadline triggers
 the job; interval estimates include systemd's reported randomized delay. Use
 `systemctl list-timers --all` for the exact next-run timestamp.
 
+## Check why a host has not restarted
+
+The restart timer checks for a reboot marker at 02:00 local time and 30 minutes
+after boot, with up to ten minutes of random delay. The daily APT job runs
+later in the morning. A marker created by that update normally waits until the
+next night. A reboot in the meantime clears the marker.
+
+```bash
+basaltw agent doctor --capability host
+systemctl list-timers --all auto-restart-if-needed.timer auto-update-apt.timer
+sudo journalctl -u auto-restart-if-needed.service --since '7 days ago' --no-pager
+```
+
+Compare the update time with the last restart check. A successful check can
+still defer a reboot. Look under `auto-restart-if-needed` in the doctor's
+maintenance results for the last deferral, including the workload category
+or the part of the activity check that failed. The service log at
+`/var/log/basaltwater/common/auto_restart_if_needed.log` also records earlier
+checks, including when no restart was required. Check the
+[workload and hold rules](maintenance-holds.md) before changing the policy.
+
 ## GitHub release checks
 
 During setup, the controller can use its existing GitHub CLI login for Runner,

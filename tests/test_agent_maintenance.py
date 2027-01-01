@@ -75,6 +75,20 @@ class TestAgentMaintenance(unittest.TestCase):
                 "invalid",
             )
 
+    def test_fifo_hold_is_invalid_without_waiting_for_a_writer(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            path = agent_maintenance_path(home)
+            os.makedirs(os.path.dirname(path), mode=0o700)
+            os.mkfifo(path, 0o600)
+            real_open = os.open
+
+            def ensure_nonblocking(filename, flags):
+                self.assertTrue(flags & os.O_NONBLOCK)
+                return real_open(filename, flags)
+
+            with patch("lib.agent.maintenance.os.open", side_effect=ensure_nonblocking):
+                self.assertEqual(inspect_agent_maintenance(home)["status"], "invalid")
+
     def test_state_directory_must_not_be_a_symbolic_link(self) -> None:
         with tempfile.TemporaryDirectory() as home:
             outside = os.path.join(home, "outside")

@@ -308,10 +308,13 @@ usage is separately billed rather than covered by the ChatGPT subscription.
 Keys never enter argv or setup history. Credential pulling is removed; see
 [Agent authentication](../agents/agent-authentication.md#authorize-codex-on-a-target).
 
-The normal restart policy defers for active login sessions, coding agents,
-build and Git processes, terminal multiplexers, maintenance holds, and
-processes running in a Basaltwater-managed agent worktree. It can still force
-a reboot after seven days by default. For a host running long unattended agent
+The normal restart policy protects [live agent work and maintenance holds](../operations/maintenance-holds.md).
+Hosts without managed coding agents also protect non-idle human logins.
+An idle terminal, a multiplexer, a worktree or an independent build or Git
+process alone does not defer a reboot. Check the
+[restart timer and last result](../operations/maintenance-timers.md#check-why-a-host-has-not-restarted)
+to see when the host checked for updates requiring a reboot. Most profiles can
+force a reboot after seven days by default. For a host running long unattended agent
 tasks, use both `--no-auto-restart` and `--auto-restart-force-days 0` only if
 automatic restarts must be fully disabled, then manage pending security
 reboots explicitly.

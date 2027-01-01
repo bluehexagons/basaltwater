@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 import json
 import os
@@ -14,6 +15,8 @@ from lib.validation import validate_filesystem_path
 
 
 _PROVIDERS = frozenset({"codex", "claude", "opencode", "agy"})
+_T3_SERVER_NAMES = frozenset({"t3", "t3code", "node", "nodejs", "bun"})
+_T3_QUERY_BUDGET = 10_000_000
 _ROLLOUT_LIMIT = 1024 * 1024
 _AGY_PRINT_OPTIONS = frozenset({b"p", b"print", b"prompt"})
 _AGY_NON_WORK_SWITCHES = frozenset({b"hub", b"remote-control", b"h", b"help", b"version"})
@@ -93,7 +96,19 @@ def _one_shot(process: Path, name: str) -> bool:
         parts = parts[:-1]  # The last argument may be cut short.
     arguments = iter(parts)
     if name == "claude":
-        return any(argument in {b"-p", b"--print"} for argument in arguments)
+        print_mode = False
+        for argument in arguments:
+            if argument == b"--":
+                break
+            if argument in {b"-p", b"--print"}:
+                print_mode = True
+            option, separator, value = argument.partition(b"=")
+            if option == b"--input-format":
+                if not separator:
+                    value = next(arguments, b"")
+                if value != b"text":
+                    return False  # An SDK stream can stay open between prompts.
+        return print_mode
     if name == "agy":
         return _agy_one_shot(parts)
     if name != "codex":
@@ -151,7 +166,7 @@ def _codex_turn_active(descriptor: Path) -> bool:
     return bool(offset)
 
 
-def _process_started_at(process: Path, proc_root: Path) -> str:
+def _process_started_at(fields: list[bytes], proc_root: Path) -> str:
     """Bind persisted activity to the current server process, including reboot."""
     boot_time = None
     with (proc_root / "stat").open(encoding="ascii") as handle:
@@ -163,7 +178,6 @@ def _process_started_at(process: Path, proc_root: Path) -> str:
         raise ValueError("Process boot time is unavailable")
     # comm may contain spaces and parentheses; fields after its last ')' start
     # at field 3, so starttime (field 22) has index 19 in this suffix.
-    fields = (process / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
     started = boot_time + int(fields[19]) / os.sysconf("SC_CLK_TCK")
     return datetime.fromtimestamp(started, timezone.utc).isoformat()
 
@@ -212,11 +226,11 @@ def _t3_work_active(database: Path, started_at: str, uid: int) -> bool:
         connection.execute("PRAGMA trusted_schema = OFF")
         # Bound reads even if an unexpectedly large or damaged projection is
         # supplied. SQLite busy waits are separately bounded by timeout above.
-        remaining = 10000
+        remaining = _T3_QUERY_BUDGET
 
         def progress() -> int:
             nonlocal remaining
-            remaining -= 1
+            remaining -= 1000
             return int(remaining <= 0)
 
         connection.set_progress_handler(progress, 1000)
@@ -235,7 +249,10 @@ def _t3_work_active(database: Path, started_at: str, uid: int) -> bool:
                 WHERE node.parent_node_id IS NOT NULL
             )
             SELECT 1 FROM orchestration_v2_projection_runs AS run
-            WHERE status IN ('preparing', 'starting', 'running')
+            -- Match T3's partial recovery indexes exactly, then exclude
+            -- non-executing states. SQLite cannot infer the subset itself.
+            WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+              AND status NOT IN ('queued', 'waiting')
               AND julianday(requested_at) >= julianday(?)
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
@@ -261,7 +278,8 @@ def _t3_work_active(database: Path, started_at: str, uid: int) -> bool:
             UNION ALL
             SELECT 1 FROM orchestration_v2_projection_turn_items AS item
             WHERE type IN ('command_execution', 'dynamic_tool', 'subagent')
-              AND status IN ('running', 'waiting') AND julianday(updated_at) >= julianday(?)
+              AND status IN ('pending', 'running', 'waiting') AND status != 'pending'
+              AND julianday(updated_at) >= julianday(?)
               AND NOT (type = 'dynamic_tool' AND
                 COALESCE(json_extract(payload_json, '$.input.persistent'), 0) = 1)
               AND NOT EXISTS (
@@ -315,55 +333,81 @@ def _t3_databases(open_paths: set[Path]) -> set[Path]:
     return databases
 
 
-def active_agent_workloads(uid: int, *, proc_root: str = "/proc") -> list[str] | None:
+def _process_files(process: Path, name: str) -> tuple[set[Path], list[Path]]:
+    """Inspect open files without requiring access to unrelated protected services."""
+    paths: set[Path] = set()
+    rollouts: list[Path] = []
+    denied = False
+    try:
+        for descriptor in (process / "fd").iterdir():
+            try:
+                target = descriptor.readlink()
+            except FileNotFoundError:
+                continue
+            except PermissionError:
+                denied = True
+                continue
+            if target.is_absolute():
+                paths.add(target)
+            if name == "codex" and target.suffix == ".jsonl" and (
+                "sessions" in target.parts and target.name.startswith("rollout-")
+            ):
+                rollouts.append(descriptor)
+    except PermissionError:
+        denied = True
+    # Linux can hide descriptors of non-dumpable processes, including the
+    # login manager. Keep their ancestry and check provider argv separately.
+    # A possible T3 server must still be inspectable.
+    if denied and (name in _T3_SERVER_NAMES or any(path.name == "server-owner.sqlite" for path in paths)):
+        raise PermissionError("Cannot inspect T3 server descriptors")
+    return paths, rollouts
+
+
+def active_agent_workloads(
+    uid: int, *, proc_root: str = "/proc", on_error: Callable[[str], None] | None = None,
+) -> list[str] | None:
     """Return category-only live work, or None when its state cannot be read.
 
     Long-lived servers, terminals, multiplexer sessions, and working directories
     are not activity signals. Discover T3 state through descriptors of processes
     that actually have its database open, rather than scanning saved history.
     """
-    validate_filesystem_path(proc_root, must_exist=True)
     root = Path(proc_root)
     categories: set[str] = set()
     databases: dict[Path, str] = {}
     database_owners: set[int] = set()
     parents: dict[int, int] = {}
     providers: list[tuple[Path, str, list[Path]]] = []
+    issue = "process list unavailable"
     try:
+        validate_filesystem_path(proc_root, must_exist=True)
         processes = list(root.iterdir())
         for process in processes:
             if not process.name.isdigit():
                 continue
             try:
+                issue = "process metadata unavailable"
                 metadata = process.lstat()
                 if metadata.st_uid != uid or not stat.S_ISDIR(metadata.st_mode):
                     continue
-                name = (process / "comm").read_text(encoding="utf-8").strip()
-                fields = (process / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+                # Linux comm is a truncated byte string, including inside stat.
+                name = os.fsdecode((process / "comm").read_bytes()).strip()
+                fields = (process / "stat").read_bytes().rsplit(b")", 1)[1].split()
                 parents[int(process.name)] = int(fields[1])
-                rollouts: list[Path] = []
-                open_paths: set[Path] = set()
-                for descriptor in (process / "fd").iterdir():
-                    try:
-                        target = descriptor.readlink()
-                    except FileNotFoundError:
-                        continue
-                    if target.is_absolute():
-                        open_paths.add(target)
-                    if name == "codex" and target.suffix == ".jsonl" and (
-                        "sessions" in target.parts and target.name.startswith("rollout-")
-                    ):
-                        rollouts.append(descriptor)
-                process_databases = _t3_databases(open_paths)
-                if process_databases:
-                    started_at = _process_started_at(process, root)
-                    for database in process_databases:
-                        databases[database] = min(databases.get(database, started_at), started_at)
-                    database_owners.add(int(process.name))
-                if name in _PROVIDERS:
-                    providers.append((process, name, rollouts))
+                issue = "process descriptors unavailable"
+                open_paths, rollouts = _process_files(process, name)
             except (FileNotFoundError, ProcessLookupError):
                 continue  # Normal /proc race, not a saved activity lease.
+            issue = "T3 database discovery failed"
+            process_databases = _t3_databases(open_paths)
+            if process_databases:
+                started_at = _process_started_at(fields, root)
+                for database in process_databases:
+                    databases[database] = min(databases.get(database, started_at), started_at)
+                database_owners.add(int(process.name))
+            if name in _PROVIDERS:
+                providers.append((process, name, rollouts))
+        issue = "T3 activity database unavailable"
         for database, started_at in databases.items():
             if _t3_work_active(database, started_at, uid):
                 categories.add("T3 agent work")
@@ -382,6 +426,10 @@ def active_agent_workloads(uid: int, *, proc_root: str = "/proc") -> list[str] |
                     categories.add("coding agent turn")
             except (OSError, ValueError):
                 continue  # An unreadable session is not evidence of work.
-    except (OSError, ValueError, IndexError, OverflowError, sqlite3.Error):
+    except (OSError, ValueError, IndexError, OverflowError, sqlite3.Error) as exc:
+        if on_error is not None:
+            if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
+                issue = "T3 activity query exceeded its limit"
+            on_error(issue)
         return None
     return sorted(categories)

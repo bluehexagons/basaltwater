@@ -66,39 +66,49 @@ def get_active_sessions() -> list[str] | None:
     if has_agents:
         return []
     try:
-        result = subprocess.run(
-            ["loginctl", "list-sessions", "--no-legend"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-        )
-        if result.returncode != 0:
-            return None
-        sessions = []
-        for line in result.stdout.splitlines():
-            if not line.strip():
-                continue
-            session_id = line.split()[0]
-            if not session_id.isascii() or not session_id.isalnum():
-                return None
-            details = subprocess.run(
-                ["loginctl", "show-session", session_id,
-                 "--property=Class", "--property=State", "--property=IdleHint"],
-                capture_output=True, text=True, check=False, timeout=10,
-            )
-            if details.returncode != 0:
-                return None
-            properties = dict(row.split("=", 1) for row in details.stdout.splitlines() if "=" in row)
-            if not all(properties.get(key) for key in ("Class", "State", "IdleHint")):
-                return None
-            if properties["Class"] not in {"user", "user-early", "user-light", "user-early-light"}:
-                continue
-            if properties["State"] in {"active", "online"} and properties["IdleHint"] == "no":
-                sessions.append(line)
+        sessions = _login_sessions()
+        if sessions is None:
+            # A session can disappear between list-sessions and show-session.
+            # Recheck the whole list so a new login is protected as well.
+            sessions = _login_sessions()
         return sessions
     except (OSError, subprocess.TimeoutExpired):
         return None
+
+
+def _login_sessions() -> list[str] | None:
+    """Read one logind snapshot. A partial snapshot cannot establish idleness."""
+    result = subprocess.run(
+        ["loginctl", "list-sessions", "--no-legend"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    if result.returncode != 0:
+        return None
+    sessions = []
+    for line in result.stdout.splitlines():
+        if not line.strip():
+            continue
+        session_id = line.split()[0]
+        if not session_id.isascii() or not session_id.isalnum():
+            return None
+        details = subprocess.run(
+            ["loginctl", "show-session", session_id,
+             "--property=Class", "--property=State", "--property=IdleHint"],
+            capture_output=True, text=True, check=False, timeout=10,
+        )
+        if details.returncode != 0:
+            return None
+        properties = dict(row.split("=", 1) for row in details.stdout.splitlines() if "=" in row)
+        if not all(properties.get(key) for key in ("Class", "State", "IdleHint")):
+            return None
+        if properties["Class"] not in {"user", "user-early", "user-light", "user-early-light"}:
+            continue
+        if properties["State"] in {"active", "online"} and properties["IdleHint"] == "no":
+            sessions.append(line)
+    return sessions
 
 
 def _configured_agent_account() -> pwd.struct_passwd | None:
@@ -130,7 +140,11 @@ def get_active_agent_workloads(
     elif hold["status"] == "invalid":
         categories.add("invalid agent maintenance hold")
 
-    workloads = active_agent_workloads(account.pw_uid, proc_root=proc_root)
+    def report_issue(reason: str) -> None:
+        log_event(logger, "Agent activity check incomplete", reason=reason)
+        note_deferred("agent activity", reason)
+
+    workloads = active_agent_workloads(account.pw_uid, proc_root=proc_root, on_error=report_issue)
     if workloads is None:
         return None
     return sorted(categories.union(workloads))
@@ -381,15 +395,17 @@ def _check_restart(notification_configs) -> int:
         return 0
 
     if agent_workloads and not forced:
+        categories = ", ".join(agent_workloads)
         log_event(
             logger,
             "Active agent workloads detected, skipping restart",
-            category_count=len(agent_workloads),
+            categories=categories,
         )
         record_deferral(
             "active agent workloads detected",
             notification_configs,
             "\n".join(agent_workloads),
+            saved_reason=categories,
         )
         return 0
 

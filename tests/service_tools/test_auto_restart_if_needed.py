@@ -163,6 +163,36 @@ class TestAutoRestartIfNeeded(unittest.TestCase):
                 self.assertEqual(auto_restart_if_needed.get_active_sessions(), [])
                 loginctl.assert_not_called()
 
+    def test_session_disappearing_during_inspection_rechecks_current_logins(self):
+        gone = subprocess.CompletedProcess([], 1, "")
+        initial = subprocess.CompletedProcess([], 0, "1 user\n")
+        active = subprocess.CompletedProcess([], 0, "Class=user\nState=active\nIdleHint=no\n")
+        for retry, expected in (
+            ([subprocess.CompletedProcess([], 0, "")], []),
+            ([subprocess.CompletedProcess([], 0, "2 user\n"), active], ["2 user"]),
+            ([initial, gone], None),
+        ):
+            with (
+                self.subTest(expected=expected),
+                patch.object(auto_restart_if_needed.subprocess, "run", side_effect=[initial, gone, *retry]),
+            ):
+                self.assertEqual(auto_restart_if_needed.get_active_sessions(), expected)
+
+    def test_activity_inspection_failure_reports_only_the_category(self):
+        account = SimpleNamespace(pw_uid=os.getuid(), pw_dir="/home/agent")
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(auto_restart_if_needed, "_configured_agent_account", return_value=account),
+            patch.object(auto_restart_if_needed, "inspect_agent_maintenance", return_value={"status": "inactive"}),
+            patch.object(auto_restart_if_needed, "note_deferred") as deferred,
+            patch.object(auto_restart_if_needed, "log_event") as log,
+        ):
+            self.assertIsNone(auto_restart_if_needed.get_active_agent_workloads(
+                proc_root=os.path.join(root, "private-missing-path")))
+        deferred.assert_called_once_with("agent activity", "process list unavailable")
+        log.assert_called_once_with(auto_restart_if_needed.logger, "Agent activity check incomplete",
+                                    reason="process list unavailable")
+
     def test_active_maintenance_hold_is_a_restart_blocker(self):
         account = SimpleNamespace(pw_uid=os.getuid(), pw_dir="/home/agent")
         with (
@@ -214,6 +244,7 @@ class TestAutoRestartIfNeeded(unittest.TestCase):
             "active agent workloads detected",
             ["cfg"],
             "coding agent process",
+            saved_reason="coding agent process",
         )
         mock_restart.assert_not_called()
 

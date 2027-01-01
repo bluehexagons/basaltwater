@@ -32,16 +32,17 @@ hold the host when a schedule must survive the restart window.
 Standalone Codex turns are detected
 from lifecycle events in rollouts held open by the provider. Executing Codex
 `exec`/`review`, including scheduled tasks with global options before the
-subcommand and no saved rollout, Claude `--print`, OpenCode `run`, and
+subcommand and no saved rollout, Claude `--print` with text input, OpenCode `run`, and
 single-prompt Antigravity `-p`/`--print`/`--prompt` commands (with default
 `text` input) also count as work.
 An open Codex Cloud terminal alone is idle for this check. A running local
 `codex exec --cloud` process counts as work while it stays attached.
 [Codex CLI 0.175.0](https://github.com/openai/codex/releases/tag/rust-v0.175.0)
-Standalone interactive Claude, OpenCode, and Antigravity sessions — along with
-persistent Antigravity modes such as `agy acp`, `agy --hub`,
-`agy remote-control`, and `--input-format stream-json` — do not
+Standalone interactive Claude, OpenCode, and Antigravity sessions, Claude
+and Antigravity `--input-format stream-json` connections, and persistent
+Antigravity modes such as `agy acp`, `agy --hub`, and `agy remote-control` do not
 defer a restart, because an open session does not show whether it is working.
+Streaming Claude's output alone still counts as a one-shot command with text input.
 A provider command line that cannot be read or classified, such as a Codex
 option this check does not know, is treated the same way. Create a hold
 only when such work must cross the restart window.
@@ -66,7 +67,11 @@ The job records only workload categories. It reads T3 status/time metadata,
 workflow step kinds and runner heartbeats, background-task kinds and
 persistence flags, bounded provider command arguments, and Codex rollout
 tails locally. Rollout inspection is limited to files held open by a provider.
-An unreadable process list or T3 activity database defers the restart. An invalid hold
+The check can skip protected descriptors of unrelated processes such as the
+login manager. An unreadable process list, inaccessible T3 server descriptors
+or a failed T3 database query still defers the restart. See
+[restart diagnostics](maintenance-timers.md#check-why-a-host-has-not-restarted).
+An invalid hold
 also fails safe and is visible in `basaltw agent doctor --capability host`;
 release and recreate it. The configured forced-restart deadline still overrides
 known sessions, holds, and workloads after its maximum deferral period.
