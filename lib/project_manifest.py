@@ -32,6 +32,7 @@ from lib.publishing.languages import parse_publishing
 
 MANIFEST_FILENAME = "basaltwater.json"
 SUPPORTED_VERSION = 1
+BUILD_REUSE_POLICIES = frozenset({"same-tags", "ignore-tags", "never"})
 MIN_PORT = 1024
 MAX_PORT = 65535
 PUBLIC_UDP_REMEDY = (
@@ -240,6 +241,8 @@ class Manifest:
     # None keeps marker-based detection; an explicit list replaces it.
     build_runtimes: Optional[StrList] = None
     live_checks: dict[str, LiveCheck] = field(default_factory=dict)
+    # When a selected builder's finished build may serve another deployment.
+    build_reuse: str = "same-tags"
 
 
 def load_manifest(repo_path: str) -> Optional[Manifest]:
@@ -378,7 +381,9 @@ def parse_manifest(data: object) -> Manifest:
     if not isinstance(data, dict):
         raise ValueError(f"{MANIFEST_FILENAME} must be a JSON object")
 
-    _reject_unknown_keys(data, {"version", "components", "ci", "publishing", "build_runtimes", "live_checks"}, MANIFEST_FILENAME)
+    _reject_unknown_keys(data, {
+        "version", "components", "ci", "publishing", "build_runtimes", "live_checks", "build_reuse",
+    }, MANIFEST_FILENAME)
 
     version = data.get("version")
     if type(version) is not int or version != SUPPORTED_VERSION:
@@ -390,6 +395,9 @@ def parse_manifest(data: object) -> Manifest:
     publishing = parse_publishing(data["publishing"]) if "publishing" in data else {}
     build_runtimes = _parse_build_runtimes(data["build_runtimes"]) if "build_runtimes" in data else None
     live_checks = _parse_live_checks(data.get("live_checks", {}))
+    build_reuse = data.get("build_reuse", "same-tags")
+    if not isinstance(build_reuse, str) or build_reuse not in BUILD_REUSE_POLICIES:
+        raise ValueError("build_reuse must be same-tags, ignore-tags or never")
     components_raw = data.get("components")
     if not isinstance(components_raw, list) or not (components_raw or ci or publishing or live_checks):
         raise ValueError("'components' must be a non-empty array unless CI, publishing or live checks are declared")
@@ -406,7 +414,7 @@ def parse_manifest(data: object) -> Manifest:
         components.append(component)
 
     return Manifest(version=version, components=components, ci=ci, publishing=publishing,
-                    build_runtimes=build_runtimes, live_checks=live_checks)
+                    build_runtimes=build_runtimes, live_checks=live_checks, build_reuse=build_reuse)
 
 
 def _parse_build_runtimes(value: object) -> StrList:

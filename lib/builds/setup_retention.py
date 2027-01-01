@@ -7,6 +7,7 @@ build module.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import fcntl
 import os
 import re
 import shutil
@@ -23,10 +24,18 @@ ARCHIVE_PREFIX = "archived-"
 MAX_ENTRIES = 100000
 KEPT_ATTEMPTS = 3
 KEPT_SECONDS = 7 * 24 * 60 * 60
+# Finished builds that a later deployment of the same commit can reuse.
+BUILD_CACHE = "build-cache"
+BUILD_CACHE_NAME = re.compile(r"([0-9a-f]{64}-[0-9a-f]{64})\.(json|bundle)")
+BUILD_CACHE_PARTIAL = ".partial-"
+BUILD_CACHE_BYTES = 4 * 1024**3
+# Preparing pinned sources needs 7 GiB free. Cached builds must not cause a refusal.
+BUILD_CACHE_FREE_BYTES = 8 * 1024**3
+_PARTIAL_SECONDS = 24 * 60 * 60
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _DELIVERY_PAYLOAD = re.compile(
     r"artifact-[0-9a-f]{32}\.bundle|verified-[0-9a-f]{32}|\.verify-retry-.+"
-    r"|\.artifact-[0-9a-f]{32}|\.basaltwater-artifact-[0-9a-f]{32}\.part")
+    r"|\.artifact-[0-9a-f]{32}|\.bundle-[0-9a-f]{32}|\.basaltwater-artifact-[0-9a-f]{32}\.part")
 
 
 @dataclass
@@ -204,3 +213,65 @@ def retire_workspace_attempts(workspace: str, *, apply: bool) -> AttemptRetireme
         total.kept_whole += result.kept_whole
         total.failures += result.failures
     return total
+
+
+def prune_build_cache(workspace: str, *, apply: bool, reserve: int = 0, now: float | None = None) -> int:
+    """Drop expired builds, then the oldest until both space limits hold.
+
+    ``reserve`` makes room for one more bundle. Every cached build can be made
+    again, so this never asks for operator action. Return the bytes it frees.
+    """
+    root = os.path.join(workspace, BUILD_CACHE)
+    if not os.path.lexists(root):
+        return 0
+    with directory_fd(root) as directory:
+        info = os.fstat(directory)
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError("The build cache must be a private directory owned by this account")
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        return prune_locked_build_cache(directory, apply=apply, reserve=reserve, now=now)
+
+
+def prune_locked_build_cache(directory: int, *, apply: bool, reserve: int = 0, now: float | None = None) -> int:
+    """Measure and evict while the caller holds the cache directory lock."""
+    now = time.time() if now is None else now
+    builds: dict[str, dict[str, os.stat_result]] = {}
+    stale = []
+    for name in os.listdir(directory):
+        match = BUILD_CACHE_NAME.fullmatch(name)
+        try:
+            found = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            # Another setup gave up on its partial copy, which needs no lock.
+            continue
+        if match is not None:
+            builds.setdefault(match[1], {})[name] = found
+        elif name.startswith(BUILD_CACHE_PARTIAL) and now - found.st_mtime >= _PARTIAL_SECONDS:
+            stale.append({name: found})
+    kept = []
+    for key, files in builds.items():
+        # Publication holds this lock, so half an entry is left from a crash.
+        if len(files) == 2 and 0 <= now - files[key + ".bundle"].st_mtime < KEPT_SECONDS:
+            kept.append((files[key + ".bundle"].st_mtime, _allocated(files), files))
+        else:
+            stale.append(files)
+    freed = sum(_allocated(files) for files in stale)
+    space = os.fstatvfs(directory)
+    free = space.f_bavail * space.f_frsize + freed - reserve
+    total = sum(size for _, size, _ in kept) + reserve
+    for _, size, files in sorted(kept, key=lambda build: build[0]):
+        if total <= BUILD_CACHE_BYTES and free >= BUILD_CACHE_FREE_BYTES:
+            break
+        stale.append(files)
+        total, free, freed = total - size, free + size, freed + size
+    if apply and stale:
+        for files in stale:
+            # The record goes first: a bundle without one is never used.
+            for name in sorted(files, reverse=True):
+                os.unlink(name, dir_fd=directory)
+        os.fsync(directory)
+    return freed
+
+
+def _allocated(files: dict[str, os.stat_result]) -> int:
+    return sum(info.st_blocks * 512 for info in files.values())

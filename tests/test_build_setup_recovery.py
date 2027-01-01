@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib.builds import setup_recovery as recovery
+from lib.builds import reuse, setup_recovery as recovery, setup_retention
 from lib.builds.admission import DeploymentAdmissionStore
 from lib.builds.artifacts import unpack_artifact
 from lib.builds.client import ArtifactPublicationUncertain
@@ -227,6 +227,88 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
         self.assertEqual(self.builder.download_artifact.call_count, 2)
         self.assertEqual(self.target.reserve.call_count, 2)
         self.target.cancel.assert_not_called()
+
+    def save_prepared(self, prepared: dict) -> None:
+        """Replace the prepared inputs that the setup marker names by digest."""
+        self.write(self.attempt / "prepared.json", prepared)
+        self.context["prepared_sha256"] = hashlib.sha256(encode_document(prepared)).hexdigest()
+        marker = json.loads(self.journal.read_bytes())
+        marker["context"]["prepared_sha256"] = self.context["prepared_sha256"]
+        self.write(self.journal, marker)
+
+    def cache_build(self) -> None:
+        """Let the first application reuse a build that an earlier setup finished."""
+        for module in (reuse, setup_retention):
+            space = patch.object(module, "BUILD_CACHE_FREE_BYTES", 0)
+            space.start()
+            self.addCleanup(space.stop)
+        key = "1" * 64 + "-" + "2" * 64
+        self.plans[0] = plan = replace(self.plans[0], reuse_key=key)
+        self.prepared["plans"][0]["reuse_key"] = key
+        self.save_prepared(self.prepared)
+        body, identity = self.artifacts[plan.request["request_id"]]
+        finished = self.root / "finished.bundle"
+        finished.write_bytes(body)
+        finished.chmod(0o600)
+        self.controller.cache = reuse.BuildCache(str(self.root))
+        self.assertTrue(self.controller.cache.keep(key, reuse.FinishedBuild(
+            str(finished), identity["sha256"], len(body), "b" * 32, "stage.example.com")))
+
+    def resume_delivery(self):
+        self.transition("recovery_required", status="recovery_required")
+        with self.assertRaisesRegex(BuildSetupRecoveryRequired, "--retry-build-setup"):
+            require_no_pending_build_setup("target.example", workspace=str(self.root))
+        with OperationStateStore(str(self.journal)).ownership() as store:
+            plans, marker = recovery.load_delivery_attempt(
+                str(self.journal), store.load(), builder="builder.example",
+                profile_sha256=self.context["profile_sha256"],
+            )
+        self.transition("delivering")
+        return self.controller.deliver(plans, resume=marker)
+
+    def test_interrupted_reuse_resumes_before_and_after_the_copy_is_verified(self) -> None:
+        self.cache_build()
+        self.start_delivery()
+        with patch("lib.builds.delivery.unpack_artifact", side_effect=KeyboardInterrupt), \
+             self.assertRaises(DeliveryRecoveryRequired):
+            self.controller.deliver(self.plans)
+        self.assertEqual([item["local_status"] for item in self.inspect()["applications"]], ["reserved", "reserved"])
+        self.target.stage.side_effect = KeyboardInterrupt
+        with self.assertRaises(DeliveryRecoveryRequired):
+            self.resume_delivery()
+        report = self.inspect()["applications"]
+        self.assertEqual([(item["local_status"], item["reused_from"]) for item in report],
+                         [("staging", "b" * 32), ("reserved", None)])
+        self.target.stage.side_effect = self.stage
+        receipt = self.resume_delivery()
+        self.assertEqual([item.reused_from for item in receipt.applications], ["b" * 32, None])
+        self.assertEqual(receipt.applications[0].artifact_sha256, report[0]["artifact_sha256"])
+        # Only the second application, which has no finished build, used the builder.
+        self.assertEqual([call.args[0]["request_id"] for call in self.builder.submit.call_args_list],
+                         [self.plans[1].request["request_id"]])
+
+    def test_reuse_evidence_is_checked_and_older_attempts_have_none(self) -> None:
+        for value in (..., None, "private", "1" * 64):
+            changed = copy.deepcopy(self.prepared)
+            changed["plans"][0].pop("reuse_key")
+            if value is not ...:
+                changed["plans"][0]["reuse_key"] = value
+            self.save_prepared(changed)
+            with self.subTest(reuse_key=value):
+                if value in (..., None):
+                    self.assertEqual(len(self.inspect()["applications"]), 2)
+                else:
+                    self.assert_refused()
+        self.save_prepared(self.prepared)
+        self.failed_delivery("submit")
+        path = self.workspace / "delivery.json"
+        saved = json.loads(path.read_bytes())
+        for index, value in ((0, "private"), (1, "b" * 32)):
+            changed = copy.deepcopy(saved)
+            changed["context"]["applications"][index]["reused_from"] = value
+            self.write(path, changed)
+            with self.subTest(application=index):
+                self.assert_refused()
 
     def assert_artifact_checkpoint_resumes(self, interruption: str) -> None:
         self.start_delivery()

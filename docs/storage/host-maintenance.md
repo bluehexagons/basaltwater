@@ -236,7 +236,8 @@ artifact history records count against their own limits.
 Controller workspaces are owned by their controller account and are not swept
 by a root host timer. That account's daily cache maintenance and each new
 `--build-on` setup [archive older attempts](../agents/contributing/build-setup-history.md#automatic-retention)
-and remove their sources and bundles.
+and remove their sources and bundles. Both also limit the
+[builds kept for reuse](../services/deployments-selected-builder.md#reuse-one-build-on-several-servers).
 
 ## Exclusion and headroom
 

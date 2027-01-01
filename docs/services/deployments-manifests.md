@@ -45,6 +45,28 @@ repository's `go.mod` files. Other tools must be provisioned separately.
 Update the controller's Basaltwater installation before using this field;
 older versions reject unknown manifest fields during preflight.
 
+### Reuse of finished builds
+
+With `--build-on`, the controller can
+[reuse one build on several servers](deployments-selected-builder.md#reuse-one-build-on-several-servers).
+The optional top-level `build_reuse` field says when that is right for a project:
+
+| Value | A later deployment of the same commit |
+| --- | --- |
+| `"same-tags"` (default) | Reuses the build unless the commit's reachable Git tags changed |
+| `"ignore-tags"` | Reuses the build even if tags changed |
+| `"never"` | Always builds, for builds that fetch changing content |
+
+Choose `"ignore-tags"` only if the build does not read Git tags. Go 1.24 and
+later stamp the module version from tags into binaries built in a Git checkout,
+so a reused Go binary reports the version from before the new tag. Ordinary
+deployments that build on the target ignore this field.
+
+Update Basaltwater on the builder and the controller before using the field.
+Older versions reject unknown manifest fields.
+
+## Discontinued Ruby support
+
 Ruby/Rails deployment support has been discontinued. `v2.0.0` detects common
 project markers and refuses deployment during controller preflight, before
 setup files are uploaded or the target is changed. Basaltwater no longer builds,

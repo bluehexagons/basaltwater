@@ -30,7 +30,7 @@ from lib.agent.storage import (
     cleanup_codex_update_backups as reconcile_codex_update_backups,
     cleanup_t3_rotated_logs as reconcile_t3_rotated_logs,
 )
-from lib.builds.setup_retention import retire_workspace_attempts
+from lib.builds.setup_retention import prune_build_cache, retire_workspace_attempts
 from lib.cleanup_paths import process_uses_path, remove_checked_path
 from lib.cleanup_process_observer import CacheName, observed_cache_in_use, use_process_observer
 from lib.developer_cache import developer_caches, npx_cache
@@ -1306,16 +1306,23 @@ def cleanup_lifespans(context: UserContext, *, dry_run: bool) -> list[str]:
 
 
 def cleanup_build_setups(context: UserContext, *, dry_run: bool) -> list[str]:
-    """Retire old --build-on attempts from this account's controller workspace."""
+    """Retire old --build-on attempts and cached builds from this account's controller workspace."""
     workspace = os.path.join(context.home, DEFAULT_WORKSPACE_DIR.removeprefix("~/"))
     result = retire_workspace_attempts(workspace, apply=not dry_run)
     log_event(logger, "Build setup attempt retention", dry_run=dry_run, retired=result.retired,
               freed_bytes=result.freed_bytes, kept_whole=result.kept_whole, deferred=result.deferred)
     if result.deferred:
         note_deferred("build-setups", "active")
+    failures = [f"Build setup attempts: {failure}" for failure in result.failures]
+    cached = 0
+    try:
+        cached = prune_build_cache(workspace, apply=not dry_run)
+        log_event(logger, "Build cache retention", dry_run=dry_run, freed_bytes=cached)
+    except (OSError, ValueError) as error:
+        failures.append(f"Build cache: {error}")
     if not dry_run:
-        note_reclaimed(result.freed_bytes)
-    return [f"Build setup attempts: {failure}" for failure in result.failures]
+        note_reclaimed(result.freed_bytes + cached)
+    return failures
 
 
 def cleanup_podman_images(context: UserContext, *, dry_run: bool) -> list[str]:

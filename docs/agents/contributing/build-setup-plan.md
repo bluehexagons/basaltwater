@@ -8,8 +8,10 @@ authenticated clients, durable delivery and recovery.
 
 The keyword arguments are `destination`, `source`, `source_path`, `request_id`,
 `idempotency_key`, `target_enrollment`, `target_principal`, and
-`builder_capabilities`, with optional `build_tools` and `minimum_go` from
-pinned-source preparation. IDs are caller-selected 32-character lowercase hex
+`builder_capabilities`, with optional `build_tools`, `minimum_go` and `tags_sha256`
+from pinned-source preparation and the selected `builder_host`. The last two
+produce the plan's [reuse key](build-reuse.md#reuse-key); without them the plan
+always needs its own build. IDs are caller-selected 32-character lowercase hex
 values. `source` is the protocol's pinned revision/snapshot/manifest hash record;
 `source_path` is a canonical absolute text path. Planning performs no file,
 network, process or system operations, creates no IDs, and never checks snapshot

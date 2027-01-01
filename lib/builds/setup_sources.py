@@ -23,7 +23,7 @@ from lib.atomic_io import parse_json
 from lib.builds.go import root_go_minimum
 from lib.builds.source import (
     CommandRunner, DEFAULT_SOURCE_LIMITS, MAX_MANIFEST_BYTES, SourceLimits,
-    create_source_snapshot,
+    create_source_snapshot_with_tags,
 )
 from lib.builds.commands import command_timeout
 from lib.nginx_validation import validate_nginx_path
@@ -68,6 +68,7 @@ class PreparedSource:
     source_path: str
     build_tools: tuple[str, ...] | None = None
     minimum_go: str | None = None
+    tags_sha256: str | None = None
 
 
 class SourceCleanupUncertain(RuntimeError):
@@ -561,7 +562,7 @@ def prepare_setup_sources(
 
     repositories: dict[str, str] = {}
     selections: dict[tuple[str, str | None], str] = {}
-    snapshots: dict[tuple[str, str], tuple[Manifest, dict[str, str], str, tuple[str, ...], str | None]] = {}
+    snapshots: dict[tuple[str, str], tuple[Manifest, dict[str, str], str, tuple[str, ...], str | None, str]] = {}
     prepared = []
     with storage.monitor():
         for target, url, ref, public_udp in plans:
@@ -596,14 +597,16 @@ def prepare_setup_sources(
                     tools = tuple(required_tools(manifest, source_path=repository))
                     storage.check(limits.max_snapshot_bytes + limits.max_history_bytes)
                     path = os.path.join(root, f"source-{len(snapshots)}.snapshot")
-                    source = create_source_snapshot(repository, path, limits=limits, runner=bounded_runner)
+                    source, tags = create_source_snapshot_with_tags(
+                        repository, path, limits=limits, runner=bounded_runner,
+                    )
                     if (source["revision"] != revision
                             or source["manifest_sha256"] != manifest_digest):
                         raise ValueError("Pinned snapshot and parsed manifest identity differ")
                     minimum_go = root_go_minimum(repository) if "go" in tools else None
-                    snapshots[key] = manifest, source, path, tools, minimum_go
-                manifest, source, path, tools, minimum_go = snapshots[key]
+                    snapshots[key] = manifest, source, path, tools, minimum_go, tags
+                manifest, source, path, tools, minimum_go, tags = snapshots[key]
                 # Consumers can render a manifest without mutating another destination's input.
                 selected = resolve_public_udp(deepcopy(manifest), public_udp)
-            prepared.append(PreparedSource(target, selected, dict(source), path, tools, minimum_go))
+            prepared.append(PreparedSource(target, selected, dict(source), path, tools, minimum_go, tags))
     return prepared

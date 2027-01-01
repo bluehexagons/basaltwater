@@ -140,7 +140,9 @@ bounded policies:
   evicted only under disk pressure. Archives named by a project's lockfile stay;
 - older `--build-on` attempts in the account's controller workspace are
   [archived](../agents/contributing/build-setup-history.md#automatic-retention)
-  without their sources and bundles;
+  without their sources and bundles. Builds kept for
+  [reuse on another server](../services/deployments-selected-builder.md#reuse-one-build-on-several-servers)
+  are removed after seven days, or sooner when space is short;
 - pip purges above 2 GiB or under disk pressure. uv runs its supported prune
   operation. Go cleans build and module caches above 2 GiB and 5 GiB
   respectively, or under disk pressure;

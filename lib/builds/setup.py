@@ -24,9 +24,10 @@ from lib.atomic_io import write_json_atomic
 from lib.builds.client import BuildHostClient, BuildHostConnectionError, _open_private_directory
 from lib.builds.delivery import (
     BuildDeliveryController, DeliveryRecoveryRequired, DeliveryStepError, MAX_CONTEXT_BYTES, MAX_PLANS, PROGRESS_INTERVAL,
-    StagingRecoveryConflict, _check_workspace_capacity,
+    DeliveryPlan, DeliveryReceipt, StagingRecoveryConflict, TAGS_CHANGED, _check_workspace_capacity,
 )
 from lib.builds.protocol import encode_document
+from lib.builds.reuse import BuildCache, FinishedBuild, site_name
 from lib.builds.selection import SSHEndpoint, resolve_saved_builder, resolve_target_endpoint
 from lib.builds.setup_plan import prepare_delivery_plan
 from lib.builds.setup_routes import preflight_conversion_routes
@@ -34,7 +35,7 @@ from lib.builds.setup_history import count_retained_attempts, record_setup_succe
 from lib.builds.setup_recovery import (
     REPLACEABLE_BUILD_FAILURES, load_bootstrap_attempt, load_delivery_attempt, load_retryable_delivery,
 )
-from lib.builds.setup_retention import retire_attempts
+from lib.builds.setup_retention import prune_build_cache, retire_attempts
 from lib.builds.setup_state import BuildSetupRecoveryRequired, build_setup_journal_path, require_no_pending_build_setup
 from lib.builds.storage_preflight import (
     _TARGET_RUNTIME, observe_builder_queue, preflight_delivery_storage, recover_stage_storage,
@@ -364,7 +365,7 @@ print(json.dumps({
 
 
 def _plans(config: SetupConfig, destination: str, capabilities: object,
-           principal: str) -> list[Any]:
+           principal: str, builder_host: str) -> list[Any]:
     sources = _prepare_sources(config.deploy_specs, destination)
     if not 1 <= len(sources) <= MAX_PLANS:
         raise ValueError(f"Build-on setup requires 1 to {MAX_PLANS} application destinations")
@@ -374,6 +375,7 @@ def _plans(config: SetupConfig, destination: str, capabilities: object,
         idempotency_key=uuid.uuid4().hex, target_enrollment=config.build_target_enrollment,
         target_principal=principal, builder_capabilities=capabilities,
         build_tools=item.build_tools, minimum_go=item.minimum_go,
+        builder_host=builder_host, tags_sha256=item.tags_sha256,
     ) for item in sources]
     if len({item.deployment["application"] for item in plans}) != len(plans):
         raise ValueError("Build-on setup selects the same target application more than once")
@@ -452,7 +454,7 @@ def _prepared_attempt(config: SetupConfig, attempt: str, capabilities: object,
     try:
         source_root = os.path.join(attempt, "sources")
         _private_directory(source_root)
-        plans = _plans(config, source_root, capabilities, endpoint.principal)
+        plans = _plans(config, source_root, capabilities, endpoint.principal, selected.config.host)
         preflight_conversion_routes(endpoint, plans)
         inventory = _conversion_inventory(config, plans)
         descriptor = _open_private_directory(attempt)
@@ -484,6 +486,49 @@ def _prepared_attempt(config: SetupConfig, attempt: str, capabilities: object,
         except (OSError, ValueError):
             print("  Unsubmitted controller preparation retained; local cleanup could not be verified")
         raise
+
+
+def _preview_builds(plans: list[DeliveryPlan], builder: str, host: str, cache: BuildCache | None) -> None:
+    """Say which applications need a build, without checking a cached bundle's bytes."""
+    building: dict[str, str] = {}
+    for plan in plans:
+        key, site = plan.reuse_key, site_name(plan.deployment)
+        cached = cache.find(key) if cache is not None and key not in building else None
+        revision, application = plan.request["source"]["revision"], plan.deployment["application"]
+        if key in building:
+            action = f"Reuse the build of {revision} for {building[key]}"
+        elif cached is not None:
+            action = f"Reuse the build of {revision} from {cached.describe()}"
+        else:
+            action = f"Build {revision} on {builder}"
+            if key is not None:
+                building[key] = site
+                if cache is not None and cache.differs_only_in_tags(key):
+                    print(f"  [DRY-RUN] {site} · {TAGS_CHANGED}")
+        print(f"  [DRY-RUN] {action} and deliver {application} to {host}")
+
+
+def _prune_cache(workspace: str) -> None:
+    try:
+        prune_build_cache(workspace, apply=True)
+    except (OSError, ValueError) as error:
+        print(f"  Could not clean up the build cache: {error}")
+
+
+def _keep_builds(cache: BuildCache, plans: list[DeliveryPlan], delivery: DeliveryReceipt, delivery_root: str) -> None:
+    """Cache new builds after the whole setup succeeded. Problems here never fail it."""
+    by_request = {plan.request["request_id"]: plan for plan in plans}
+    for item in delivery.applications:
+        plan = by_request[item.request_id]
+        if plan.reuse_key is None or item.reused_from is not None:
+            continue
+        build = FinishedBuild(os.path.join(delivery_root, f"artifact-{item.request_id}.bundle"),
+                              item.artifact_sha256, item.artifact_size, item.request_id, site_name(plan.deployment))
+        try:
+            if not cache.keep(plan.reuse_key, build):
+                print(f"  The build for {build.site} was not kept for reuse: too little free space")
+        except (OSError, ValueError) as error:
+            print(f"  The build for {build.site} was not kept for reuse: {error}")
 
 
 def _cancel_interrupted_delivery(applications: list[dict[str, Any]], builder: BuildHostClient,
@@ -562,15 +607,17 @@ def _setup_progress() -> Iterator[Callable[[str], None]]:
 
 def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     publish_profile: Callable[[], None] | None = None, resume_bootstrap: bool = False,
-                    retry_delivery: bool = False) -> int:
+                    retry_delivery: bool = False, rebuild: bool = False) -> int:
     """Run under the caller's setup-target lock; selected builders never fall back.
 
     Preparation and capacity checks precede bootstrap. Possible target storage
     cleanup is independent of the guarded enrollment and delivery operations.
     Uncertain enrollment or delivery retains a durable guard and its exact inputs.
+    ``rebuild`` ignores cached builds and replaces them once this setup succeeds.
     """
     validate_build_setup_selection(config)
     workspace = get_workspace_dir()
+    cache = BuildCache(workspace)
     if resume_bootstrap and retry_delivery:
         raise ValueError("Choose bootstrap resume or retry after a failed build.")
     if resume_bootstrap or retry_delivery:
@@ -608,7 +655,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
         if config.dry_run:
             report("[DRY-RUN] Preparing pinned build sources and checking storage")
             with tempfile.TemporaryDirectory(prefix="basaltwater-build-preflight-", dir=workspace) as temporary:
-                plans = _plans(config, temporary, capabilities, endpoint.principal)
+                plans = _plans(config, temporary, capabilities, endpoint.principal, selected.config.host)
                 preflight_conversion_routes(endpoint, plans)
                 _conversion_inventory(config, plans)
                 descriptor = _open_private_directory(temporary)
@@ -617,9 +664,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                 finally:
                     os.close(descriptor)
                 preflight_delivery_storage(config, selected, endpoint, plans)
-                for plan in plans:
-                    print(f"  [DRY-RUN] Build {plan.request['source']['revision']} on {selected.config.host} "
-                          f"and deliver {plan.deployment['application']} to {config.host}")
+                _preview_builds(plans, selected.config.host, config.host, None if rebuild else cache)
                 print("  [DRY-RUN] Would bootstrap enrollment, reserve all, build/stage all, then apply saved profile")
             return 0
 
@@ -628,6 +673,10 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
         _private_directory(host_root)
         with OperationStateStore(journal).ownership() as store:
             operation = store.load()
+            # Recovery must not turn an interrupted forced build into a cache hit.
+            # This choice belongs to the attempt, never the saved host profile.
+            if operation is not None and operation.context.get("rebuild") is True:
+                rebuild = True
             profile_sha256 = hashlib.sha256(json.dumps(
                 config.to_remote_args(), separators=(",", ":"), ensure_ascii=True,
             ).encode()).hexdigest()
@@ -667,15 +716,21 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     os.close(descriptor)
                 preflight_delivery_storage(config, selected, endpoint, plans)
                 context = dict(operation.context)
+                if rebuild:
+                    context["rebuild"] = True
                 if operation.phase == "recovery_required":
-                    operation = store.transition(operation.operation_id, "bootstrapping", expected_record=operation)
+                    operation = store.transition(operation.operation_id, "bootstrapping", context=context,
+                                                 expected_record=operation)
                 print(f"  Resuming build setup {operation.operation_id} with its original pinned inputs")
             elif delivery_attempt is not None:
                 plans, resume_delivery = delivery_attempt
                 context = dict(operation.context)
+                if rebuild:
+                    context["rebuild"] = True
                 attempt = context["attempt"]
                 if operation.phase == "recovery_required":
-                    operation = store.transition(operation.operation_id, "delivering", expected_record=operation)
+                    operation = store.transition(operation.operation_id, "delivering", context=context,
+                                                 expected_record=operation)
                 report("Resuming delivery with the original pinned inputs and reservation IDs")
             else:
                 if operation is not None and not retry_delivery:
@@ -687,6 +742,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                         journal, operation, builder=selected.config.host, profile_sha256=profile_sha256,
                     )
                 _make_room_for_attempt(host_root, operation)
+                _prune_cache(workspace)
                 attempt = os.path.join(host_root, uuid.uuid4().hex)
                 _private_directory(attempt)
                 report("Preparing pinned build sources and checking storage")
@@ -696,6 +752,8 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                         "builder": selected.config.host, "profile_sha256": profile_sha256,
                         "prepared_sha256": prepared_sha256,
                     }
+                    if rebuild:
+                        context["rebuild"] = True
                     if retry_delivery:
                         # The old attempt stays authoritative until the replacement
                         # passes preflight and cancellation has been confirmed.
@@ -718,7 +776,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                         bootstrap_result = apply_setup(_bootstrap_config(config))
                     if bootstrap_result != 0:
                         raise RuntimeError("Target enrollment bootstrap did not finish")
-                    store.transition(operation.operation_id, "delivering")
+                    store.transition(operation.operation_id, "delivering", context=context)
                     phase = "delivering"
                 delivery_root = os.path.join(attempt, "delivery")
                 _private_directory(delivery_root)
@@ -727,6 +785,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     observe_queue=lambda timeout: observe_builder_queue(selected.endpoint, timeout),
                     recover_stage=lambda plan, size: recover_stage_storage(config, endpoint, plan.request, size),
                     renew_stage=lambda entries: _renew_staging_reservations(endpoint, entries),
+                    cache=None if rebuild else cache,
                 )
                 delivery = controller.deliver(plans, **({"resume": resume_delivery} if resume_delivery else {}))
                 expected = [{key: getattr(item, key) for key in (
@@ -751,7 +810,6 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     publish_profile()
                 store.complete(operation.operation_id)
                 print(f"  Remote-build setup complete; retained evidence: {attempt}")
-                return 0
             except BaseException as error:
                 # Never copy exception text: it can include credentials, source
                 # commands or remote output. Preserve a bounded diagnostic code.
@@ -800,3 +858,5 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                               "Basaltwater on the builder can refuse a manifest this controller accepts; "
                               "update it, then retry.")
                 raise BuildSetupRecoveryRequired(journal, phase=phase, failure=failure) from None
+            _keep_builds(cache, plans, delivery, delivery_root)
+            return 0

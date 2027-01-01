@@ -512,6 +512,11 @@ def _parse_batch(raw: bytes, entries: Sequence[_TreeEntry]) -> list[bytes]:
     return result
 
 
+def _tags_digest(tags: Sequence[tuple[str, str]]) -> str:
+    """Identify the tags that a build of this commit can read."""
+    return hashlib.sha256("".join(f"{object_id} {ref}\n" for ref, object_id in tags).encode("utf-8")).hexdigest()
+
+
 def _git_tags(
     invoke: Callable[..., bytes], revision: str, limits: SourceLimits,
 ) -> list[tuple[str, str]]:
@@ -1043,6 +1048,16 @@ def create_source_snapshot(
     manifest digest covers the exact committed ``basaltwater.json`` bytes.
     Neither digest is embedded in the bytes it hashes.
     """
+    source, _ = create_source_snapshot_with_tags(repository, destination, limits=limits, runner=runner)
+    return source
+
+
+def create_source_snapshot_with_tags(
+    repository: str, destination: str, *,
+    limits: SourceLimits = DEFAULT_SOURCE_LIMITS,
+    runner: CommandRunner | None = None,
+) -> tuple[dict[str, str], str]:
+    """Return the source record and a separate digest of the tags verified in its bundle."""
     validate_filesystem_path(repository, must_exist=True)
     if not isinstance(limits, SourceLimits):
         raise ValueError("Source limits must use SourceLimits")
@@ -1232,7 +1247,7 @@ def create_source_snapshot(
             "revision": revision,
             "snapshot_sha256": snapshot_digest,
             "manifest_sha256": manifest_digest,
-        }
+        }, _tags_digest(tags)
 
 
 class _SnapshotReader:

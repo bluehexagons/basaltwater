@@ -114,11 +114,11 @@ class BuildSetupTests(unittest.TestCase):
             return SimpleNamespace(deployment={"application": destination, "components": [runtime]})
 
         items = [SimpleNamespace(destination=name, manifest=None, source={}, source_path="", build_tools=(),
-                                 minimum_go=None) for name in ("owner.example", "old.example", "site.example")]
+                                 minimum_go=None, tags_sha256=None) for name in ("owner.example", "old.example", "site.example")]
         self.source.side_effect = None
         self.source.return_value = items
         with patch.object(build_setup, "prepare_delivery_plan", side_effect=plan):
-            plans = build_setup._plans(self.config, "/unused", {}, "deploy")
+            plans = build_setup._plans(self.config, "/unused", {}, "deploy", "builder.example")
         self.assertEqual([item.deployment["application"] for item in plans],
                          ["old.example", "site.example", "owner.example"])
 

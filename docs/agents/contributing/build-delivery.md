@@ -54,6 +54,7 @@ receipt = controller.deliver([plan])
 | `idempotency_key` | `str`; explicit stable 32 lowercase hexadecimal digits for this application/attempt |
 | `required_tools` | `tuple[str, ...]`; explicit distinct names from `go`, `node`, `python` |
 | `ttl_seconds` | `int`, default `3600`; existing target reservation TTL bounds apply |
+| `reuse_key` | `str` or `None` (default); identifies [equivalent builds](build-reuse.md#reuse-key), where `None` always builds |
 
 Pass ordinary JSON mappings/lists for the wire documents. The projection has
 exactly `schema`, `application`, `project`, `platform`, `components`. Static
@@ -82,7 +83,8 @@ format and manifest/request consistency during source admission.
 `DeliveryReceipt` has `applications: tuple[ApplicationDeliveryReceipt, ...]`
 and `receipt_path: str`. Each application receipt has `application`, `request_id`,
 `operation_id`, `generation`, `artifact_sha256`, `artifact_size`, and
-`status="completed"`, in the caller's activation order. `DeliveryRecoveryRequired`
+`status="completed"`, in the caller's activation order. `reused_from` is the
+build request that made a reused artifact, or `None` after an own build. `DeliveryRecoveryRequired`
 exposes `journal_path` and concrete same-identity inspection guidance. When
 delivery stops on a validated unsuccessful builder status, `build_failure`
 identifies the application, request, state and fixed reason. Setup reports that
@@ -96,7 +98,8 @@ identity and retains the reason in its private failure summary.
    capability. No target reservation or builder submission precedes these checks.
 3. Persist all recovery identities, then reserve **all** target intents before
    the first builder submission. Replayed non-current reservations fail closed.
-4. Submit each build once. Poll fresh status until a terminal outcome. Download
+4. Use a verified copy of an [equivalent finished build](build-reuse.md) where
+   one exists, and go straight to staging. Otherwise submit each build once. Poll fresh status until a terminal outcome. Download
    with the existing client's verified no-replace publication, independently
    check size/digest, unpack with request/descriptor/inventory verification, and
    stage the verified artifact. Finish all builds and stages before activation.
@@ -181,14 +184,16 @@ internal operation-marker UUID is unrelated to all caller-selected remote IDs.
 No credential, full build environment, command or full deployment input enters
 the journal or receipt. Files use private modes. `artifact-REQUEST_ID.bundle`
 and `verified-REQUEST_ID` name immutable new publications. The compositor never
-replaces an existing publication and never performs housekeeping deletion.
+replaces an existing publication and never performs housekeeping deletion. The
+only files it removes are its own copy of a reused build that failed verification
+or was interrupted before its request reached the builder or the target.
 Uncertain publication retains the exact expected filename, digest and size.
 
 An unrecovered exception or keyboard interruption after intent persistence
 leaves the unfinished guard and raises `DeliveryRecoveryRequired`. An ordinary
 second `deliver()` in that workspace stops before remote probes or mutations.
-The setup retry path passes an inspected build-wait or pre-activation stage
-checkpoint to `deliver(plans, resume=checkpoint)`. Delivery matches it under
+The setup retry path passes an inspected reservation, build-wait or pre-activation
+stage checkpoint to `deliver(plans, resume=checkpoint)`. Delivery matches it under
 the lock and checks the original reservations before continuing. A build wait
 resumes by querying the original request. A stage resume rehashes the retained
 artifact before sending it again. If saving the recovery

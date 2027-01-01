@@ -99,7 +99,8 @@ def _inspect(evidence: _Evidence, journal_path: object, attempt_id: object) -> t
     context = _fields(operation.context, {
         "schema", "attempt", "host", "builder", "profile_sha256", "prepared_sha256",
         "delivery_receipt", "expected_releases",
-    })
+    }, {"rebuild"})
+    _require(context.get("rebuild", True) is True)
     _require(type(context["schema"]) is int and context["schema"] == 1
              and isinstance(context["host"], str) and len(context["host"]) <= 253 and validate_host(context["host"])
              and isinstance(context["builder"], str) and len(context["builder"]) <= 253 and validate_host(context["builder"])

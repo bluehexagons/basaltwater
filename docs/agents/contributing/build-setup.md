@@ -159,7 +159,8 @@ application. Delivery uses its own separate empty directory and receipt.
 The separate completed-payload collector can reclaim sources, bundles and
 extraction trees of one attempt sooner while preserving this metadata. Root host
 timers do not sweep controller workspaces; the owner's daily cache maintenance
-does. Preflight observations live in private `storage.json`;
+does. After the host guard clears, setup copies new bundles to the
+[build cache](build-reuse.md). A problem there is printed and never fails the setup. Preflight observations live in private `storage.json`;
 handled failures add phase/category-only `failure.json` without exception text.
 For an SSH connection failure, the CLI also displays the fixed connection
 diagnostic alongside the reconciliation message.
@@ -209,7 +210,8 @@ application cannot resume bootstrap.
 ## Resume delivery before activation
 
 Use the Basaltwater release or source revision that started the setup.
-`setup --retry-build-setup` can resume delivery that stopped while waiting for an
+`setup --retry-build-setup` can resume delivery that stopped after reserving every
+application and before submitting one, or while waiting for an
 acknowledged build, downloading or verifying an artifact, or staging it.
 It matches the profile, builder and prepared plan digests and reopens the same
 delivery checkpoint under ownership. For a download or verification checkpoint,
@@ -308,7 +310,8 @@ It contains `setup`, `delivery` and ordered `applications`: local phases/status,
 internal controller operation IDs, prepared/profile digests, application/project,
 exact request/source/deployment digests, original request IDs/idempotency keys,
 known admission operation/generation/bindings, artifact identities, locally saved
-stage/activation acknowledgements and unresolved intents. Unknown IDs are JSON
+stage/activation acknowledgements and unresolved intents. `reused_from` names the
+build request that made a [reused artifact](build-reuse.md). Unknown IDs are JSON
 `null`, including a lost reserve reply; there are no generated replacement IDs.
 No arbitrary paths, raw contexts, commands, environment values, credentials or
 executable recovery instructions enter the report. `remote_state` is always

@@ -25,6 +25,7 @@ from lib.builds.protocol import (
 )
 from lib.builds.target_policy import parse_target_deployment
 from lib.builds.target_service import RELEASE_REJECTED
+from lib.builds.values import REUSE_KEY_PATTERN
 from lib.operation_state import OperationRecord, _record_from_dict
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_host
@@ -208,7 +209,9 @@ def _plans(prepared: object) -> list[dict[str, Any]]:
              and isinstance(document["plans"], list) and 1 <= len(document["plans"]) <= MAX_APPLICATIONS)
     plans = []
     for raw in document["plans"]:
-        plan = _fields(raw, {"request", "source_path", "deployment", "idempotency_key", "required_tools", "ttl_seconds"})
+        # Attempts prepared before builds could be reused have no key.
+        plan = _fields(raw, {"request", "source_path", "deployment", "idempotency_key", "required_tools", "ttl_seconds"},
+                       {"reuse_key"})
         request = parse_build_request(plan["request"])
         deployment = parse_target_deployment(plan["deployment"], request=request)
         _require(request == plan["request"] and deployment == plan["deployment"])
@@ -219,6 +222,8 @@ def _plans(prepared: object) -> list[dict[str, Any]]:
                  and all(isinstance(tool, str) and tool in {"go", "node", "python"} for tool in tools)
                  and len(set(tools)) == len(tools)
                  and type(plan["ttl_seconds"]) is int and 1 <= plan["ttl_seconds"] <= MAX_TTL_SECONDS)
+        key = plan.get("reuse_key")
+        _require(key is None or isinstance(key, str) and REUSE_KEY_PATTERN.fullmatch(key) is not None)
         plans.append({"application": deployment["application"], "project": request["project"],
                       "request_id": request["request_id"], "idempotency_key": plan["idempotency_key"],
                       "request_sha256": request_digest(request), "source": request["source"],
@@ -240,7 +245,9 @@ def load_bootstrap_attempt(journal: str, operation: OperationRecord, *, host: st
         _require(current == operation)
         if setup_history(current) not in {("bootstrapping",), ("bootstrapping", "recovery_required")}:
             raise ValueError("Only a setup that stopped before delivery can resume bootstrap.")
-        context = _fields(current.context, {"schema", "attempt", "host", "builder", "profile_sha256", "prepared_sha256"})
+        context = _fields(current.context, {"schema", "attempt", "host", "builder", "profile_sha256", "prepared_sha256"},
+                          {"rebuild"})
+        _require(context.get("rebuild", True) is True)
         _require(type(context["schema"]) is int and context["schema"] == 1 and context["host"] == host)
         if context["builder"] != builder or context["profile_sha256"] != profile_sha256:
             raise ValueError("Bootstrap resume requires the original setup configuration and saved builder.")
@@ -276,7 +283,8 @@ def _applications(value: object, plans: list[dict[str, Any]]) -> list[dict[str, 
     _require(isinstance(entries, list) and len(entries) == len(plans))
     operations = set()
     for entry, plan in zip(entries, plans):
-        _fields(entry, _BASE_ENTRY, _ADMISSION | _ARTIFACT | {"build_state", "stage_receipt", "activation_receipt", "rejected"})
+        _fields(entry, _BASE_ENTRY, _ADMISSION | _ARTIFACT | {
+            "build_state", "stage_receipt", "activation_receipt", "rejected", "reused_from"})
         _require(all(entry[key] == plan[key] for key in _BASE_ENTRY - {"status"}))
         phase = entry["status"]
         _require(isinstance(phase, str) and phase in _APP_PHASES)
@@ -301,6 +309,10 @@ def _applications(value: object, plans: list[dict[str, Any]]) -> list[dict[str, 
         if index >= 5:
             _hex(entry["artifact_sha256"])
             _require(type(entry["artifact_size"]) is int and 1 <= entry["artifact_size"] <= plan["artifact_limit"])
+        if "reused_from" in entry:
+            # A reused build is verified before its first durable phase.
+            _require(index >= 7)
+            _hex(entry["reused_from"], 32)
         for key, threshold, status, extra in (
             ("stage_receipt", 8, "staged", "artifact_size"),
             ("activation_receipt", 10, "completed", "application"),
@@ -338,7 +350,8 @@ def _inspect(
     _require(history in {("bootstrapping",), ("bootstrapping", "delivering"),
                          ("bootstrapping", "delivering", "profile_applying")})
     context = _fields(setup.context, {"schema", "attempt", "host", "builder", "profile_sha256", "prepared_sha256"},
-                      {"delivery_receipt", "expected_releases"})
+                      {"delivery_receipt", "expected_releases", "rebuild"})
+    _require(context.get("rebuild", True) is True)
     _require(type(context["schema"]) is int and context["schema"] == 1
              and isinstance(context["host"], str) and len(context["host"]) <= 253 and validate_host(context["host"])
              and isinstance(context["builder"], str) and len(context["builder"]) <= 253 and validate_host(context["builder"])
@@ -414,6 +427,7 @@ def _inspect(
                      "operation_id": entry.get("operation_id"), "generation": entry.get("generation"),
                      "bindings_sha256": entry.get("bindings_sha256"), "build_state": entry.get("build_state"),
                      "artifact_sha256": entry.get("artifact_sha256"), "artifact_size": entry.get("artifact_size"),
+                     "reused_from": entry.get("reused_from"),
                      "stage_acknowledgement": entry.get("stage_receipt"),
                      "activation_acknowledgement": entry.get("activation_receipt"),
                      "activation_rejected": entry.get("rejected", False),
@@ -437,11 +451,11 @@ def _staging_checkpoint(report: dict[str, Any], operation: OperationRecord) -> b
         return False
     delivery = report["delivery"]
     phases = [item["local_status"] for item in report["applications"]]
-    checkpoints = {"downloading", "verifying", "staging", "staged"}
+    # Nothing reaches the builder before "submitting", so reservations alone can resume.
+    checkpoints = {"reserved", "downloading", "verifying", "staging", "staged"}
     return (delivery["unfinished_guard"] and not delivery["completed_receipt"]
             and delivery["phase"] in checkpoints | {"recovery_required"}
-            and set(phases) <= checkpoints | {"reserved"}
-            and not checkpoints.isdisjoint(phases))
+            and set(phases) <= checkpoints)
 
 
 def _checkpoint_build_state(report: dict[str, Any], operation: OperationRecord) -> str | None:

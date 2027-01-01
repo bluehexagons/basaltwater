@@ -362,6 +362,23 @@ class TestUserCacheHelpers(unittest.TestCase):
             self.assertTrue(os.path.exists(rotation))
             self.assertTrue(os.path.islink(linked_rotation))
 
+    def test_build_setup_cleanup_also_drops_expired_cached_builds(self):
+        with tempfile.TemporaryDirectory() as home:
+            cache = Path(home, ".config/basaltwater/build-cache")
+            cache.mkdir(parents=True, mode=0o700)
+            key = "1" * 64 + "-" + "2" * 64
+            for suffix in (".bundle", ".json"):
+                (cache / (key + suffix)).write_bytes(b"old build")
+                os.utime(cache / (key + suffix), (1, 1))
+            self.assertEqual(user_cache_maintenance.cleanup_build_setups(self._context(home), dry_run=True), [])
+            self.assertEqual(len(list(cache.iterdir())), 2)
+            self.assertEqual(user_cache_maintenance.cleanup_build_setups(self._context(home), dry_run=False), [])
+            self.assertEqual(list(cache.iterdir()), [])
+            cache.chmod(0o755)
+            failures = user_cache_maintenance.cleanup_build_setups(self._context(home), dry_run=False)
+            self.assertEqual(len(failures), 1)
+            self.assertTrue(failures[0].startswith("Build cache: "))
+
     def test_backup_policy_reports_dry_run_and_propagates_failures(self):
         context = self._context("/fixture-home")
         for result, expected_event in (

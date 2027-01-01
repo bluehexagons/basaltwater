@@ -202,7 +202,18 @@ class TestValidParse(unittest.TestCase):
         self.assertEqual(comp.runtime_env["APP_DATABASE"], "{{data_dir}}/app.sqlite3")
 
 
+    def test_build_reuse_defaults_to_builds_with_the_same_tags(self):
+        self.assertEqual(parse_manifest(_manifest(_static())).build_reuse, "same-tags")
+        for policy in ("same-tags", "ignore-tags", "never"):
+            self.assertEqual(parse_manifest({**_manifest(_static()), "build_reuse": policy}).build_reuse, policy)
+
+
 class TestRejects(unittest.TestCase):
+    def test_build_reuse_rejects_unknown_policies(self):
+        for policy in (None, True, "", "always", ["never"], {}):
+            with self.subTest(policy=policy):
+                self._assert_rejected({**_manifest(_static()), "build_reuse": policy}, "build_reuse")
+
     def test_build_runtimes_reject_invalid_or_duplicate_entries(self):
         for runtimes in (None, "go", {}, True, [True], [[]], ["Go"], ["ruby"],
                          ["go", "go"], ["node"] * 4):

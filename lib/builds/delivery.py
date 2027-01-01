@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 import hashlib
 import math
 import os
+import shutil
 import stat
 import tempfile
 import time
 from typing import Any
 
-from lib.builds.artifacts import unpack_artifact
+from lib.builds.artifacts import readdress_artifact, unpack_artifact
 from lib.builds.client import (
     BuildClientError,
     BuildHostClient,
@@ -29,13 +30,14 @@ from lib.builds.client import (
 )
 from lib.builds.manifest import DEBIAN_PLATFORM
 from lib.builds.protocol import MAX_DESCRIPTOR_BYTES, encode_document, request_digest
+from lib.builds.reuse import BuildCache, FinishedBuild, site_name
 from lib.builds.source import MAX_SNAPSHOT_BYTES
 from lib.builds.target_client import (
     BuildTargetClient, TargetConnectionError, TargetOperationUnconfirmed, TargetProtocolError,
     TargetRemoteError, TargetTransportError, _acknowledgement, _admission,
 )
 from lib.builds.target_service import MAX_HEADER_LINE_BYTES, RELEASE_REJECTED, _parse_header, target_error_codes
-from lib.builds.values import file_identity
+from lib.builds.values import REUSE_KEY_PATTERN, file_identity
 from lib.operation_state import OperationRecord, OperationStateError, OperationStateStore
 
 
@@ -47,6 +49,8 @@ PROGRESS_INTERVAL = 15
 _STAGE_STORAGE_ERRORS = {"artifact_byte_limit", "artifact_record_limit", "storage_exhausted"}
 _DELIVERABLE_BUILD_STATES = {"queued", "running", "succeeded"}
 _ARTIFACT_RETRY_PHASES = {"downloading", "verifying", "staging"}
+TAGS_CHANGED = ('This commit was built before its Git tags changed, so it will be built again. If the build '
+                'does not read tags, set "build_reuse": "ignore-tags" in basaltwater.json')
 
 
 @dataclass(frozen=True)
@@ -59,6 +63,8 @@ class DeliveryPlan:
     idempotency_key: str
     required_tools: tuple[str, ...]
     ttl_seconds: int = 3600
+    # Plans with equal keys can share one finished build. None always builds.
+    reuse_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -72,6 +78,8 @@ class ApplicationDeliveryReceipt:
     artifact_sha256: str
     artifact_size: int
     status: str = "completed"
+    # The request that made this bundle, when an earlier build was reused.
+    reused_from: str | None = None
 
 
 @dataclass(frozen=True)
@@ -207,6 +215,9 @@ def _validated(plan: DeliveryPlan, tick: Callable[[], None]) -> DeliveryPlan:
             or any(not isinstance(tool, str) or tool not in {"go", "node", "python"} for tool in tools)
             or len(set(tools)) != len(tools)):
         raise ValueError("Required tools must be distinct explicit supported tool names")
+    if plan.reuse_key is not None and (not isinstance(plan.reuse_key, str)
+                                       or REUSE_KEY_PATTERN.fullmatch(plan.reuse_key) is None):
+        raise ValueError("Invalid build reuse key")
     # Ensure later stage headers fit too, before any target reservation.
     _parse_header(encode_document({
         "schema": 1, "action": "stage", "operation_id": "0" * 32,
@@ -218,7 +229,8 @@ def _validated(plan: DeliveryPlan, tick: Callable[[], None]) -> DeliveryPlan:
     digest, _ = _hash_private(source_path, MAX_SNAPSHOT_BYTES, tick)
     if digest != request["source"]["snapshot_sha256"]:
         raise ValueError("Pinned snapshot does not match the request")
-    return DeliveryPlan(request, source_path, deployment, plan.idempotency_key, tools, plan.ttl_seconds)
+    return DeliveryPlan(request, source_path, deployment, plan.idempotency_key, tools, plan.ttl_seconds,
+                        plan.reuse_key)
 
 
 def _check_workspace_capacity(root: int, plans: Sequence[DeliveryPlan]) -> None:
@@ -269,7 +281,8 @@ class BuildDeliveryController:
                  progress: Callable[[str], None] | None = None,
                  observe_queue: Callable[[float], tuple[str, bool]] | None = None,
                  recover_stage: Callable[[DeliveryPlan, int], None] | None = None,
-                 renew_stage: Callable[[list[dict[str, Any]]], None] | None = None) -> None:
+                 renew_stage: Callable[[list[dict[str, Any]]], None] | None = None,
+                 cache: BuildCache | None = None) -> None:
         self.builder = builder
         self.target = target
         self.workspace = _absolute_path(workspace, "Delivery workspace")
@@ -280,6 +293,7 @@ class BuildDeliveryController:
         self.observe_queue = observe_queue
         self.recover_stage = recover_stage
         self.renew_stage = renew_stage
+        self.cache = cache
         self.journal_path = os.path.join(self.workspace, "delivery.json")
 
     def deliver(self, plans: Sequence[DeliveryPlan], *, resume: OperationRecord | None = None) -> DeliveryReceipt:
@@ -378,8 +392,8 @@ class BuildDeliveryController:
                     active = statuses[staged:staged + 1]
                     checkpoint = active if active and active[0] in _ARTIFACT_RETRY_PHASES | {"building"} else []
                     retained = ["staged"] * staged + checkpoint
-                    if (resume.phase not in _ARTIFACT_RETRY_PHASES | {"building", "staged", "recovery_required"}
-                            or not retained or statuses != retained + ["reserved"] * (len(entries) - len(retained))
+                    if (resume.phase not in _ARTIFACT_RETRY_PHASES | {"reserved", "building", "staged", "recovery_required"}
+                            or statuses != retained + ["reserved"] * (len(entries) - len(retained))
                             or (checkpoint == ["building"]
                                 and entries[staged].get("build_state") not in _DELIVERABLE_BUILD_STATES)
                             or (checkpoint and checkpoint[0] in _ARTIFACT_RETRY_PHASES
@@ -473,6 +487,21 @@ class BuildDeliveryController:
                             report(f"{label} · Resuming the original artifact stage")
                             stage(plan, entry, path, resuming=True)
                             continue
+                        if entry["status"] == "reserved":
+                            if resume is not None:
+                                # Only an interrupted copy of a finished build can be here.
+                                self._discard_copy(path, entry["request_id"])
+                            earlier = zip(selected[:index - 1], context["applications"][:index - 1], strict=True)
+                            copied = self._copy_finished_build(
+                                plan, path, label, earlier, capabilities["tool_versions"], report,
+                            )
+                            tick()
+                            if copied is not None:
+                                entry.update(build_state="succeeded", **copied)
+                                save(entry, "staging")
+                                report(f"{label} · Staging artifact on target")
+                                stage(plan, entry, path)
+                                continue
                         resuming_artifact = entry["status"] in {"downloading", "verifying"}
                         resuming_build = entry["status"] == "building" or resuming_artifact
                         if resuming_build:
@@ -601,7 +630,7 @@ class BuildDeliveryController:
                             "application", "request_id", "operation_id", "generation",
                             "artifact_sha256", "artifact_size",
                         )
-                    }) for entry in context["applications"]), os.path.join(self.workspace, receipt_name))
+                    }, reused_from=entry.get("reused_from")) for entry in context["applications"]), os.path.join(self.workspace, receipt_name))
                 except (Exception, KeyboardInterrupt) as error:
                     # Never mask uncertainty with a second remote mutation. If
                     # even this update fails, the preceding durable phase guards it.
@@ -615,13 +644,61 @@ class BuildDeliveryController:
                     )) else None
                     statuses = {entry["status"] for entry in context["applications"]}
                     build_retryable = "building" in statuses and statuses <= {"reserved", "staged", "building"}
-                    staging_retryable = (statuses <= _ARTIFACT_RETRY_PHASES | {"reserved", "staged"}
-                                         and not statuses.isdisjoint(_ARTIFACT_RETRY_PHASES | {"staged"}))
+                    staging_retryable = statuses <= _ARTIFACT_RETRY_PHASES | {"reserved", "staged"}
                     raise DeliveryRecoveryRequired(self.journal_path, build_failure=build_failure,
                                                    build_retryable=build_retryable,
                                                    staging_retryable=staging_retryable) from cause
         finally:
             os.close(root)
+
+    def _copy_finished_build(self, plan: DeliveryPlan, path: str, label: str,
+                             earlier: Iterable[tuple[DeliveryPlan, dict[str, Any]]],
+                             versions: Mapping[str, str],
+                             report: Callable[[str], None]) -> dict[str, Any] | None:
+        """Verify an equivalent build under this request's identity, or return None to build."""
+        if plan.reuse_key is None:
+            return None
+        build = next((FinishedBuild(
+            os.path.join(self.workspace, "artifact-" + entry["request_id"] + ".bundle"),
+            entry["artifact_sha256"], entry["artifact_size"],
+            entry.get("reused_from", entry["request_id"]), site_name(other.deployment),
+        ) for other, entry in earlier if other.reuse_key == plan.reuse_key), None)
+        cached = build is None and self.cache is not None
+        if cached:
+            build = self.cache.find(plan.reuse_key)
+            if build is None and self.cache.differs_only_in_tags(plan.reuse_key):
+                report(f"{label} · {TAGS_CHANGED}")
+        if build is None:
+            return None
+        request_id = plan.request["request_id"]
+        report(f"{label} · Reusing the build from {build.describe()}")
+        try:
+            copy = readdress_artifact(build.path, plan.request, path, expected_sha256=build.sha256)
+            # Planning, worker execution and a later retry can observe different versions.
+            if copy["descriptor"]["toolchains"] != {name: versions[name] for name in plan.required_tools}:
+                raise ValueError("Builder tool versions changed")
+            unpack_artifact(path, plan.request, os.path.join(self.workspace, "verified-" + request_id),
+                            expected_sha256=copy["sha256"])
+        except (OSError, ValueError):
+            report(f"{label} · That build could not be verified, so a new one is needed")
+            self._discard_copy(path, request_id)
+            if cached:
+                try:
+                    self.cache.discard(plan.reuse_key, expected=build)
+                except (OSError, ValueError):
+                    report(f"{label} · Could not remove the unusable cached build")
+            return None
+        return {"artifact_sha256": copy["sha256"], "artifact_size": copy["size"], "reused_from": build.request_id}
+
+    def _discard_copy(self, path: str, request_id: str) -> None:
+        """Remove a copy made before its request was submitted or staged anywhere."""
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        verified = os.path.join(self.workspace, "verified-" + request_id)
+        if os.path.lexists(verified):
+            shutil.rmtree(verified)
 
     def _check_state_files(self) -> None:
         for suffix in ("", ".lock", ".last.json"):

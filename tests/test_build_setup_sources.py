@@ -48,6 +48,7 @@ class SetupGit:
         self.manifest = MANIFEST
         self.filter_value = b"unspecified"
         self.go_files = {}
+        self.tags = b""
 
     def __call__(self, command, **kwargs):
         self.calls.append((list(command), dict(kwargs)))
@@ -81,7 +82,7 @@ class SetupGit:
                 target = repository / path
                 target.parent.mkdir(exist_ok=True, parents=True, mode=0o700)
                 target.write_bytes(content)
-            git = FakeGit(repository, entries=entries, filter_value=self.filter_value)
+            git = FakeGit(repository, entries=entries, filter_value=self.filter_value, tags=self.tags)
             git.revision = git.head_revision = revision
             self.repositories[str(repository)] = git
             return b""
@@ -160,6 +161,21 @@ class BuildSetupSourcesTests(unittest.TestCase):
             self.assertIn("--detach", command)
             self.assertIn("--no-recurse-submodules", command)
             self.assertRegex(command[-1], r"^[a-f0-9]{40}$")
+
+    def test_reachable_tags_are_identified_apart_from_the_snapshot(self):
+        digests = []
+        for index, tags in enumerate((b"", b"", b"a" * 40 + b" refs/tags/v1\n", b"a" * 40 + b" refs/tags/v2\n")):
+            self.destination = self.root / f"prepared-{index}"
+            self.destination.mkdir(mode=0o700)
+            self.git = SetupGit()
+            self.git.tags = tags
+            prepared = self.prepare([["one.example", URL], ["two.example", URL]])
+            self.assertEqual(prepared[0].tags_sha256, hashlib.sha256(tags).hexdigest())
+            self.assertEqual(sum("for-each-ref" in command for command, _ in self.git.calls), 2)
+            self.assertEqual(prepared[0].tags_sha256, prepared[1].tags_sha256)
+            digests.append(prepared[0].tags_sha256)
+        self.assertEqual(digests[0], digests[1])
+        self.assertEqual(len(set(digests)), 3)
 
     def test_one_branch_serves_two_destinations_with_one_udp_owner(self):
         def manifest(port, listeners):
@@ -497,8 +513,7 @@ class BuildSetupSourcesTests(unittest.TestCase):
                 self.destination.mkdir(mode=0o700)
                 self.git = SetupGit()
                 self.git.refs[shadow] = "e" * 40
-                with patch.object(sources, "create_source_snapshot",
-                                  wraps=sources.create_source_snapshot) as snapshot:
+                with patch.object(sources, "create_source_snapshot_with_tags") as snapshot:
                     with self.assertRaisesRegex(ValueError, f"example.com: {kind} 'release' was not found"):
                         self.prepare([["example.com", URL + f"#{kind}=release"]])
                     snapshot.assert_not_called()
@@ -683,10 +698,10 @@ class BuildSetupSourcesTests(unittest.TestCase):
                 self.prepare()
 
     def test_snapshot_revision_must_match_the_pinned_checkout(self):
-        with patch.object(sources, "create_source_snapshot", return_value={
+        with patch.object(sources, "create_source_snapshot_with_tags", return_value=({
             "revision": "b" * 40, "manifest_sha256": hashlib.sha256(MANIFEST).hexdigest(),
             "snapshot_sha256": "c" * 64,
-        }):
+        }, "d" * 64)):
             with self.assertRaisesRegex(ValueError, "identity differ"):
                 self.prepare()
 
@@ -711,7 +726,7 @@ class BuildSetupSourcesTests(unittest.TestCase):
                 sources.shutil.disk_usage.return_value.free = 2 * 1024**3
             return result
 
-        with patch.object(sources, "create_source_snapshot") as snapshot:
+        with patch.object(sources, "create_source_snapshot_with_tags") as snapshot:
             with self.assertRaisesRegex(ValueError, "disk headroom"):
                 self.prepare(runner=runner)
             snapshot.assert_not_called()

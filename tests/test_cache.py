@@ -23,6 +23,7 @@ from lib.cache import (
 )
 from lib.config import SetupConfig
 from lib.state_read import StateReadError
+from tests.test_build_setup_plan import enrollment
 
 
 class TestGetCachePathForHost(unittest.TestCase):
@@ -439,6 +440,20 @@ class TestScopedSetupLookup(unittest.TestCase):
         execute.assert_called_once()
         self.assertEqual(execute.call_args.args[0].host, "first.example")
         self.assertEqual(execute.call_args.kwargs, {"retry_build_setup": True})
+
+    def test_rebuild_reaches_only_saved_setups_with_a_builder(self):
+        import basaltwater
+
+        self._save_current(host="first.example", system_type="server_web", build_on="builder",
+                           build_target_enrollment=enrollment(),
+                           deploy_specs=[["example.com", "https://example.com/site.git"]])
+        self._save_current(host="second.example")
+        with patch("basaltwater._execute_patch_config", return_value=0) as execute:
+            args = basaltwater.parse_deploy_command_args(["example", "--yes", "--rebuild"])
+            self.assertEqual(basaltwater.run_deploy_command(args), 0)
+        self.assertEqual({call.args[0].host: call.kwargs for call in execute.call_args_list},
+                         {"first.example": {"rebuild": True}, "second.example": {}})
+        self.assertNotIn("rebuild", json.dumps(load_setup_command("first.example").to_dict()))
 
     def test_duplicate_host_in_batch_blocks_all_changes(self):
         import basaltwater

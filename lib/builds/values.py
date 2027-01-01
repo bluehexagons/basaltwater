@@ -16,6 +16,7 @@ from lib.validation import validate_no_control_characters
 
 ID_PATTERN = re.compile(r"[0-9a-f]{32}")
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
+REUSE_KEY_PATTERN = re.compile(r"[0-9a-f]{64}-[0-9a-f]{64}")
 REVISION_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 OWNER_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}")
 SLUG_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")

@@ -17,6 +17,7 @@ from lib.builds.protocol import DEFAULT_LIMITS, MAX_DESCRIPTOR_BYTES, encode_doc
 from lib.manifest_serving import (
     _normalize_binary_path, _exec_binary_path, _reject_interpreter, runtime_from_component,
 )
+from lib.builds.reuse import reuse_key
 from lib.builds.target_policy import RuntimeNotApprovedError, authorize_target_deployment
 from lib.builds.target_service import MAX_HEADER_LINE_BYTES, _parse_header
 from lib.nginx_validation import validate_nginx_path
@@ -92,7 +93,8 @@ def prepare_delivery_plan(
     request_id: str, idempotency_key: str, target_enrollment: object,
     target_principal: str, builder_capabilities: object,
     build_tools: tuple[str, ...] | None = None,
-    minimum_go: str | None = None,
+    minimum_go: str | None = None, builder_host: str | None = None,
+    tags_sha256: str | None = None,
 ) -> DeliveryPlan:
     """Plan one application from caller-pinned inputs, without I/O or ID creation.
 
@@ -100,12 +102,14 @@ def prepare_delivery_plan(
     and capabilities are the authenticated builder response. This checks their
     shape and compatibility; live authorization is repeated during delivery.
     Snapshot existence, permissions and identity remain delivery checks.
+    Without ``builder_host`` and ``tags_sha256`` the plan always needs its own build.
     """
     if (not isinstance(manifest, Manifest) or type(manifest.version) is not int
             or manifest.version != 1 or not isinstance(manifest.components, list)
             or not 1 <= len(manifest.components) <= 100):
         raise ValueError("Delivery planning requires a version-1 deployment manifest")
-    if set(vars(manifest)) != {"version", "components", "ci", "publishing", "build_runtimes", "live_checks"}:
+    if set(vars(manifest)) != {"version", "components", "ci", "publishing", "build_runtimes", "live_checks",
+                               "build_reuse"}:
         raise ValueError("Manifest has unsupported fields")
     if manifest.publishing:
         raise ValueError("Publishing workflows are outside delivery planning")
@@ -187,7 +191,9 @@ def prepare_delivery_plan(
     # small serving projection; deployment_root never becomes controller input.
     deployment = {key: authorized["bindings"][key]
                   for key in ("schema", "application", "project", "platform", "components")}
-    plan = DeliveryPlan(request, snapshot, deployment, idempotency_key, tuple(tools))
+    plan = DeliveryPlan(request, snapshot, deployment, idempotency_key, tuple(tools), reuse_key=reuse_key(
+        request, policy=manifest.build_reuse, tags_sha256=tags_sha256, builder=builder_host, tools=ready,
+    ))
     # Reuse wire parsers for keys, exact exports and both bounded headers,
     # without calling delivery's file-inspecting validation.
     _parse_header(encode_document({

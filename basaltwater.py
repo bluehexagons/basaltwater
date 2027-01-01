@@ -520,6 +520,7 @@ def _populate_setup_parser(setup_parser: argparse.ArgumentParser) -> None:
         help=("Resume a retained --build-on build, download, verification, or stage, or retry after a verified terminal failure, "
               "unadmitted submission before activation, or release that the target rejected"),
     )
+    _add_rebuild(setup_parser)
     _attach_tailscale_completer(setup_parser)
 
 
@@ -541,6 +542,7 @@ def _populate_patch_parser(patch_parser: argparse.ArgumentParser) -> None:
     )
     _attach_tailscale_completer(patch_parser)
     _add_retry_build_setup(patch_parser)
+    _add_rebuild(patch_parser)
 
 
 def _add_shares_parser(subparsers) -> None:
@@ -1375,7 +1377,7 @@ def remove_configurations(pattern: str, force: bool, retired: bool = False) -> i
     return 0 if count == len(configs) else 1
 
 
-def _execute_patch_config(config: SetupConfig, *, retry_build_setup: bool = False) -> int:
+def _execute_patch_config(config: SetupConfig, *, retry_build_setup: bool = False, rebuild: bool = False) -> int:
     _ensure_imports(
         "REMOTE_SCRIPT_PATH", "ResourceBusyError", "ResourceLockSafetyError",
         "adopt_verified_network_host", "get_last_remote_access_details",
@@ -1423,6 +1425,8 @@ def _execute_patch_config(config: SetupConfig, *, retry_build_setup: bool = Fals
     start_time = time.time()
     returncode = 1
     build_options = {"retry_build_setup": True} if retry_build_setup else {}
+    if rebuild:
+        build_options["rebuild"] = True
     if config.build_on and not config.dry_run:
         build_options["publish_build_profile"] = lambda: save_setup_command(
             config, start_time=start_time, success=True, operation="patch",
@@ -2278,6 +2282,13 @@ def _add_retry_build_setup(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_rebuild(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--rebuild", action="store_true",
+        help="With --build-on, build again even if a recent build of the same commit could be reused",
+    )
+
+
 def add_deploy_command_arguments(
     parser: argparse.ArgumentParser,
     *,
@@ -2292,6 +2303,7 @@ def add_deploy_command_arguments(
         help="Deploy the latest versions of packages and releases, bypassing the release age policy",
     )
     _add_retry_build_setup(parser)
+    _add_rebuild(parser)
     if include_workspace:
         parser.add_argument(
             "--workspace",
@@ -2318,12 +2330,17 @@ def run_deploy_command(args: argparse.Namespace) -> int:
         args.pattern,
         args.yes,
         getattr(args, "deploy_latest", False),
-        **({"retry_build_setup": True} if getattr(args, "retry_build_setup", False) else {}),
+        **_selected_build_options(args),
     )
 
 
+def _selected_build_options(args: argparse.Namespace) -> dict[str, bool]:
+    """One-time choices for a saved builder, which are never saved."""
+    return {name: True for name in ("retry_build_setup", "rebuild") if getattr(args, name, False) is True}
+
+
 def deploy_configurations(pattern: str, force: bool, deploy_latest: bool = False,
-                          *, retry_build_setup: bool = False) -> int:
+                          *, retry_build_setup: bool = False, rebuild: bool = False) -> int:
     configs = _batch_configs(pattern)
     if not configs:
         return 1
@@ -2360,7 +2377,11 @@ def deploy_configurations(pattern: str, force: bool, deploy_latest: bool = False
             _ensure_imports("SetupConfig")
             config = SetupConfig.from_dict(host, system_type, cast("JSONDict", args_dict))
             config.deploy_latest = deploy_latest
-            if _execute_patch_config(config, **({"retry_build_setup": True} if retry_build_setup else {})) != 0:
+            options = {"retry_build_setup": True} if retry_build_setup else {}
+            # Hosts that build on the target already build on every deployment.
+            if rebuild and config.build_on:
+                options["rebuild"] = True
+            if _execute_patch_config(config, **options) != 0:
                 failures += 1
         except Exception as exc:
             print(f"Error creating config for {host}: {exc}")
@@ -2783,6 +2804,8 @@ def run_setup_command(args: argparse.Namespace) -> int:
     start_time = time.time()
     returncode = 1
     build_options = dict(recovery_options)
+    if getattr(args, "rebuild", False) is True:
+        build_options["rebuild"] = True
     if config.build_on and not config.dry_run:
         build_options["publish_build_profile"] = lambda: save_setup_command(
             config, start_time=start_time, success=True, operation="setup",
@@ -3009,7 +3032,7 @@ def run_patch_command(args: argparse.Namespace) -> int:
         print(f"Error: {exc}")
         return 1
     return _execute_patch_config(
-        merged_config, **({"retry_build_setup": True} if getattr(args, "retry_build_setup", False) else {}),
+        merged_config, **_selected_build_options(args),
     )
 
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from lib.builds import artifacts as build_artifacts
-from lib.builds.artifacts import MAGIC, create_artifact, unpack_artifact
+from lib.builds.artifacts import MAGIC, create_artifact, readdress_artifact, unpack_artifact
 from lib.builds.protocol import encode_document
 from tests.test_build_protocol import build_request
 
@@ -50,6 +50,56 @@ class BuildArtifactsTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE((self.destination / "bin/api").stat().st_mode), 0o755)
         self.assertEqual(stat.S_IMODE(self.destination.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(self.bundle.stat().st_mode), 0o600)
+
+    def test_finished_bundle_serves_another_request_for_the_same_commit(self):
+        info = self.package()
+        original = self.bundle.read_bytes()
+        other = copy.deepcopy(self.request)
+        other.update(request_id="9" * 32, project="production")
+        # Another clone packs the same history differently.
+        other["source"]["snapshot_sha256"] = "9" * 64
+        copied = readdress_artifact(str(self.bundle), other, str(self.root / "copy.bwa"), expected_sha256=info["sha256"])
+        self.assertEqual(self.bundle.read_bytes(), original)
+        self.assertNotEqual(copied["sha256"], info["sha256"])
+        with self.assertRaises(ValueError):
+            unpack_artifact(str(self.root / "copy.bwa"), self.request, str(self.destination),
+                            expected_sha256=copied["sha256"])
+        descriptor = unpack_artifact(str(self.root / "copy.bwa"), other, str(self.destination),
+                                     expected_sha256=copied["sha256"])
+        self.assertEqual(descriptor["entries"], info["descriptor"]["entries"])
+        self.assertEqual(descriptor["toolchains"], info["descriptor"]["toolchains"])
+        self.assertEqual((self.destination / "bin/api").read_bytes(), b"binary-content")
+
+    def test_readdressing_refuses_other_inputs_and_changed_bytes(self):
+        info = self.package()
+        destination = self.root / "copy.bwa"
+        for name, change in (
+            ("revision", lambda request: request["source"].update(revision="9" * 40)),
+            ("manifest", lambda request: request["source"].update(manifest_sha256="9" * 64)),
+            ("exports", lambda request: request["components"][0].update(artifacts=["other"])),
+            ("component", lambda request: request["components"][0].update(name="renamed")),
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                other = copy.deepcopy(self.request)
+                change(other)
+                readdress_artifact(str(self.bundle), other, str(destination), expected_sha256=info["sha256"])
+        content = self.bundle.read_bytes()
+        for name, damaged in (("payload", content[:-1] + bytes([content[-1] ^ 1])), ("truncated", content[:-1]),
+                              ("trailing", content + b"x"), ("format", b"x" + content[1:]), ("empty", b"")):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.bundle.write_bytes(damaged)
+                readdress_artifact(str(self.bundle), self.request, str(destination), expected_sha256=info["sha256"])
+        self.assertEqual({path.name for path in self.root.iterdir()}, {"workspace", "release.bwa"})
+
+    def test_copy_enforces_inventory_length_even_with_a_matching_bundle_digest(self):
+        self.package()
+        content = self.bundle.read_bytes()
+        for damaged in (content[:-1], content + b"extra"):
+            self.bundle.write_bytes(damaged)
+            with self.assertRaises(ValueError):
+                readdress_artifact(str(self.bundle), self.request, str(self.destination),
+                                   expected_sha256=hashlib.sha256(damaged).hexdigest())
+            self.assertFalse(self.destination.exists())
 
     def test_multiple_components_deduplicate_overlapping_exports(self):
         (self.workspace / "site/assets").mkdir(parents=True)

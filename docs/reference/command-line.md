@@ -83,7 +83,7 @@ basaltw info [pattern] [--compact]
 basaltw cmd [pattern] [--last-success] [--multiline]
 basaltw rm <pattern> [--retired] [--yes]
 basaltw cleanup [host] [options]
-basaltw deploy <pattern> [--yes] [--retry-build-setup]
+basaltw deploy <pattern> [--yes] [--retry-build-setup] [--rebuild]
 basaltw credentials set <username> [password] --service SERVICE --destination DESTINATION
 basaltw credentials cloudflare <domain>
 basaltw credentials list

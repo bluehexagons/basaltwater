@@ -341,22 +341,90 @@ conversion snapshot. It skips guest provisioning and uses the retained sources,
 request IDs and idempotency keys for delivery. If any check refuses, retain the
 journal and inspect the reported state before continuing.
 
+### Reuse one build on several servers
+
+When a `--build-on` setup succeeds, the controller keeps its bundles. A later
+deployment of the same commit, such as production after stage, delivers a copy
+of that bundle. It skips the source upload, the builder queue and the build, so
+production gets the files that ran on stage. Destinations of one deployment that
+need the same build also share it. Setup names the deployment that made a reused
+build, and `--dry-run` says whether each application would reuse a build or need
+a new one.
+
+No setup is needed. A build is reused when all of these match:
+
+- the commit, its `basaltwater.json` and the Git tags it can reach
+- the builder and its reported versions of the tools this build needs
+- the build commands, environment, exported files and platform
+
+Everything else about a deployment stays separate. Each target checks the bundle
+against its own grant, runs its own health and release checks, and can roll back
+by itself. Builds cannot read their destination, so a build that needs different
+content for stage and production must get it at run time.
+
+**Tag after testing on stage.** A new tag changes what a build can read, for
+example through `git describe`, so by default the tagged commit is built again.
+Setup says when only the tags differ. If the site's build does not use tags, set
+this at the top level of its `basaltwater.json`:
+
+```json
+"build_reuse": "ignore-tags"
+```
+
+Then deploy a branch to stage, tag the commit you confirmed, and deploy the tag
+to production:
+
+```bash
+basaltw patch stage.example.com --deploy stage.example.com 'https://github.com/example/site.git#branch=main'
+git tag v2 && git push origin v2
+basaltw patch www.example.com --deploy www.example.com 'https://github.com/example/site.git#tag=v2'
+```
+
+Tag the commit that stage runs. If the branch moved on after the stage
+deployment, `git tag v2` on its newest commit selects a different build.
+
+**Tag before stage.** Deploy the same tag to both servers. The tags match, so
+production reuses the stage build without a setting.
+
+To build again anyway, add `--rebuild` to `setup`, `patch` or `deploy`. The new
+build replaces the kept one after the deployment succeeds. Use it when a build
+fetches something that changed, such as content from an API. Sites that always
+fetch content while building can set `"build_reuse": "never"`. See the
+[manifest field](deployments-manifests.md#reuse-of-finished-builds).
+
+The builder reports one Node version. If you update a different installed
+version that this project selects, use `--rebuild` to pick up the change.
+The builder must still be reachable and have room for the build, because a kept
+build that fails verification is built again. If a server rejects a reused
+release, `--retry-build-setup` sends the same build unless you add `--rebuild`.
+
+Kept builds stay in `<workspace>/build-cache` for up to seven days from the
+deployment that built them. The oldest go first when they exceed 4 GiB together
+or leave less than 8 GiB free. Only deployments from the same controller workspace
+can reuse them, and deleting the directory only costs a new build. A kept build
+that is missing, changed or unreadable is built again.
+
 ### Retry a build or stage on the same target
 
 Add `--retry-build-setup` to the original `setup --build-on` command in the same
 controller workspace. Use the Basaltwater release or source revision that
 started the setup and keep the original target, builder and setup options.
+Recovery remembers an original `--rebuild` request. Adding it on retry skips
+the cache for applications still awaiting a build. An upload already in
+progress always resumes with its original bundle.
 
 For an interrupted wait, setup checks the original build ID and picks up the
-queued, running, or completed build. If the wait stops because the worker is
-down or an interrupted lease requires recovery, address the builder condition
-first. For an interrupted stage, setup verifies the retained bundle. Both
-paths preserve the original request IDs, operation IDs and generations, and
-reuse any acknowledged stages. Setup can renew expired reservations after
-confirming that all are still desired and unactivated. A superseding admission,
-an unfinished activation, or incomplete or conflicting artifact evidence
-requires inspection. A remaining storage shortage is reported with the guard
-still in place so the command can be rerun after capacity is available.
+queued, running, or completed build. A delivery that stopped after its
+reservations, before it used the builder, continues from there. If the wait
+stops because the worker is down or an interrupted lease requires recovery,
+address the builder condition first. For an interrupted stage, setup verifies
+the retained bundle. Both paths preserve the original request IDs, operation
+IDs and generations, and reuse any acknowledged stages. Setup can renew expired
+reservations after confirming that all are still desired and unactivated. A
+superseding admission, an unfinished activation, or incomplete or conflicting
+artifact evidence requires inspection. A remaining storage shortage is reported
+with the guard still in place so the command can be rerun after capacity is
+available.
 
 For a failed, expired, or cancelled build, setup verifies the terminal job and
 the target's recorded admissions before switching to a replacement. If delivery

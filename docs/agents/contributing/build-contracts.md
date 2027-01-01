@@ -93,6 +93,11 @@ files are rejected. Whole-root static exports omit Git and other control
 metadata. Packaging preserves repository-relative layout and does not silently
 remove explicitly exported dependency directories.
 
+`readdress_artifact()` copies a finished bundle for another request with the same
+commit, manifest, platform and exports. It changes only the descriptor's request
+identity, and publishes nothing unless the original matches its expected digest.
+See [build reuse](build-reuse.md).
+
 `unpack_artifact()` checks the descriptor against the admitted request, verifies
 every file checksum and the expected whole-bundle digest, and only then
 publishes a new private tree. Both APIs require a private parent owned by their
