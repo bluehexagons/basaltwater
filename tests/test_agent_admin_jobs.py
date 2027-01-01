@@ -95,6 +95,7 @@ class AdminJobTests(unittest.TestCase):
         self.path = self.directory.name + "/job.json"
         self.source_validator = admin_job.trusted_refresh_source
         self.availability_checker = admin_job.availability
+        self.which = self.enterContext(patch("lib.refresh.shutil.which", return_value="/usr/bin/git"))
         for name, replacement in (("ADMIN_STATE", self.path), ("protected_path", Mock()),
                                   ("STATE_DIR", self.directory.name),
                                   ("availability", Mock(return_value={})), ("trusted_refresh_source", Mock())):
@@ -484,8 +485,14 @@ class AdminJobTests(unittest.TestCase):
                 patch.object(admin_job.os.path, "isfile", side_effect=lambda path: not path.endswith("channel.json")), \
                 patch.object(admin_job, "read_installation_metadata", return_value={"installation_type": "setup-snapshot"}):
             self.assertEqual(self.availability_checker(), {})
+            self.which.assert_called_once_with("git", path=admin_job.ENVIRONMENT["PATH"])
+            self.which.return_value = None
+            blocked = self.availability_checker()
+            self.assertEqual(set(blocked), {"refresh", "refresh-preview"})
+            self.assertEqual(blocked["refresh-preview"], blocked["refresh"])
+            self.assertIn("apt-get install", blocked["refresh"])
             with patch.object(admin_job, "read_installation_metadata", return_value=None):
-                self.assertIn("refresh", self.availability_checker())
+                self.assertIn("missing or unsafe", self.availability_checker()["refresh"])
 
     def test_availability_blocks_hard_killed_setup_but_allows_recovery_required_setup(self):
         marker = Path(self.directory.name) / "setup-operation.json"

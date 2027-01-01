@@ -120,6 +120,16 @@ def _assert_setup_operation_ready(config: SetupConfig) -> None:
     )
 
 
+def refresh_git_block_reason(*, path: str | None = None) -> str | None:
+    """Check the executable search path used by the Debian refresh job."""
+    if shutil.which("git", path=path) is None:
+        return (
+            "Debian refresh requires Git on this target, including for setup snapshots. "
+            "Run `sudo apt-get install --no-install-recommends git` and retry the dry run."
+        )
+    return None
+
+
 def _refresh_channel(info: dict[str, object]) -> str:
     """Use the snapshot's branch, defaulting detached snapshots to main."""
     if info.get("installation_type") == "setup-snapshot":
@@ -448,12 +458,20 @@ def run_refresh_command(args: argparse.Namespace) -> int:
 
         parser = create_setup_argument_parser("Saved Debian setup", for_remote=True, allow_steps=True)
         config = config_from_remote_args(parser.parse_args(arguments), preserve_samba_accounts=True)
+        # Refuse known blockers before accepting a detached job. The worker
+        # still rechecks setup state under ownership before changing source.
+        _assert_setup_operation_ready(config)
+        git_block = refresh_git_block_reason()
+        if git_block:
+            raise ValueError(git_block)
         repository = managed_repository_path()
         _assert_no_source_activation(repository)
         info = get_channel_info(repository)
         channel = _refresh_channel(info)
         if args.dry_run:
-            _assert_setup_operation_ready(config)
+            if info.get("installation_type") == "setup-snapshot":
+                print("[DRY-RUN] Would replace the setup snapshot with a managed Git checkout "
+                      "and retain the previous source in a private backup.")
             print(f"[DRY-RUN] Would upgrade Basaltwater on channel {channel}; no fetch or checkout")
             print(f"Saved local setup: {config.system_type} for {config.username}")
             from plugins.post_setup import build_post_setup_steps

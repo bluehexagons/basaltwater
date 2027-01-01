@@ -352,8 +352,15 @@ retry. A foreground refresh returns that nonzero result; an independent Debian
 worker records it in the service result and log above. Finish active work before
 applying a full setup.
 
-Debian refresh also accepts controller-installed source snapshots. It downloads
-the official repository and automatically creates a managed checkout, preserving
+Debian refresh requires Git on the target, including for controller-installed
+source snapshots. On a minimal installation, run
+`sudo apt-get install --no-install-recommends git` before the dry run.
+Both the preview and the live command check for Git and unresolved setup
+operations before dispatch. The administration panel disables both actions
+when its worker cannot find Git. The preview identifies when refresh would
+replace a snapshot with a managed Git checkout.
+
+Refresh downloads the official repository for the new checkout and preserves
 durable setup state and staged application data. Snapshots follow their recorded
 branch; `main` and snapshots without a branch use `dev`. The previous source is
 retained in a private sibling backup. Download or activation failure leaves the

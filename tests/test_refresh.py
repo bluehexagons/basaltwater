@@ -299,10 +299,32 @@ class DebianRefreshTests(unittest.TestCase):
     def test_setup_snapshot_dry_run_requires_no_channel_setup_or_download(self):
         with patch.object(refresh, "get_channel_info", return_value={
             "channel": "setup-snapshot", "installation_type": "setup-snapshot",
-        }):
+        }), patch.object(refresh.shutil, "which", return_value="/usr/bin/git"), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
             self.assertEqual(self.invoke(dry_run=True), 0)
+        self.assertIn("managed Git checkout", output.getvalue())
+        self.assertIn("private backup", output.getvalue())
         self.run.assert_not_called()
         self.upgrade.assert_not_called()
+
+    def test_missing_git_blocks_preview_dispatch_and_worker_before_download(self):
+        with patch.object(refresh.shutil, "which", return_value=None), \
+                patch.object(refresh, "_upgrade_snapshot") as download, \
+                patch.object(refresh, "get_channel_info", return_value={"installation_type": "setup-snapshot"}), \
+                patch("lib.refresh_job.queue_refresh") as queue:
+            for dry_run, environment in ((True, {}), (False, {}), (False, {"BASALTWATER_REFRESH_WORKER": "1"})):
+                with self.subTest(dry_run=dry_run, environment=environment), \
+                        patch.dict(os.environ, environment, clear=True), \
+                        patch("sys.stdout", new_callable=io.StringIO) as output:
+                    self.assertEqual(self.invoke(dry_run=dry_run), 1)
+                    self.assertIn("apt-get install", output.getvalue())
+                    self.assertIn("git", output.getvalue())
+                    self.assertNotIn("Would upgrade", output.getvalue())
+        queue.assert_not_called()
+        download.assert_not_called()
+        self.upgrade.assert_not_called()
+        self.run.assert_not_called()
+        self.receipt.assert_not_called()
 
     def test_unresolved_source_activation_blocks_preview_and_dispatch(self):
         marker = self.root / refresh.SOURCE_ACTIVATION_MARKER_FILENAME
@@ -366,6 +388,20 @@ class DebianRefreshTests(unittest.TestCase):
         self.receipt.assert_not_called()
         self.run.assert_not_called()
 
+    def test_setup_interrupted_after_preflight_still_blocks_activation(self):
+        @contextmanager
+        def acquire(**kwargs):
+            with OperationStateStore(str(self.setup_marker)).ownership() as store:
+                store.begin("target_setup", "server_lite", "applying")
+            yield True
+
+        with patch.object(refresh, "maintenance_lock", side_effect=acquire):
+            self.assertEqual(self.invoke(), 1)
+        self.assertTrue(self.setup_marker.exists())
+        self.upgrade.assert_not_called()
+        self.receipt.assert_not_called()
+        self.run.assert_not_called()
+
     def test_in_progress_setup_marker_blocks_source_upgrade_and_preserves_job_evidence(self):
         store = OperationStateStore(str(self.setup_marker))
         record = store.begin("target_setup", "server_lite", "applying", context={
@@ -374,6 +410,10 @@ class DebianRefreshTests(unittest.TestCase):
         })
         store.close()
         before = self.setup_marker.read_bytes()
+
+        with patch.dict(os.environ, {}, clear=True), patch("lib.refresh_job.queue_refresh") as queue:
+            self.assertEqual(self.invoke(), 1)
+            queue.assert_not_called()
 
         for dry_run in (True, False):
             with self.subTest(dry_run=dry_run), patch("sys.stdout", new_callable=io.StringIO) as output:

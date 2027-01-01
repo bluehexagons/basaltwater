@@ -25,7 +25,7 @@ from lib.maintenance_defaults import APT_UPDATE_OPTIONS
 from lib.operation_state import OperationStateStore
 from lib.installation_info import INSTALLATION_METADATA_FILENAME, read_installation_metadata
 from lib.privilege_policy import protected_path
-from lib.refresh import SOURCE_ACTIVATION_MARKER_FILENAME
+from lib.refresh import SOURCE_ACTIVATION_MARKER_FILENAME, refresh_git_block_reason
 from lib.remote_utils import read_os_release
 from lib.security_activity import managed_maintenance_activity
 from lib.validation import validate_channel
@@ -126,6 +126,10 @@ def availability() -> dict[str, str]:
     except (OSError, ValueError, RuntimeError, TypeError):
         reason = "The installed Basaltwater source or saved Debian setup is missing or unsafe."
         blocked.update({"refresh-preview": reason, "refresh": reason})
+    else:
+        git_block = refresh_git_block_reason(path=ENVIRONMENT["PATH"])
+        if git_block:
+            blocked.update({"refresh-preview": git_block, "refresh": git_block})
     recovery_reason = _refresh_recovery_block_reason() if debian else None
     if recovery_reason:
         blocked.update({"refresh-preview": recovery_reason, "refresh": recovery_reason})
