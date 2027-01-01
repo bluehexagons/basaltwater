@@ -24,7 +24,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     if argv is not None:
         parse_args(argv)
-    with maintenance_lock() as acquired:
+    # The updater acquires the build slot at activation, after downloading.
+    # A second flock on the same slot would make an idle runner look busy.
+    with maintenance_lock(build_slot=False) as acquired:
         if acquired:
             update_github_runners()
         else:

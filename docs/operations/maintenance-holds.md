@@ -60,7 +60,10 @@ Lingering login managers, background sessions, idle logins, idle provider
 servers, open terminals, tmux/screen, build/Git processes, and processes merely
 sitting in worktrees do not count as agent work. SSH/desktop logins alone do not
 defer restarts on hosts configured with coding agents; hosts without coding
-agents still protect non-idle human logins. Use a bounded hold for independent
+agents still protect non-idle human logins. A headless `cron`, `crond`, `atd`
+or `systemd-user` session with no terminal and an unspecified session type
+does not count as a human login, even if logind reports it as active.
+SSH sessions retain the usual idle check. Use a bounded hold for independent
 work that needs protection, such as an unattended build.
 
 The job records only workload categories. It reads T3 status/time metadata,

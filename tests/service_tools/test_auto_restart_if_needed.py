@@ -20,7 +20,7 @@ from lib.state_read import StateReadError
 
 
 def setUpModule():
-    lock = patch.object(auto_restart_if_needed, "maintenance_lock", side_effect=lambda: nullcontext(True))
+    lock = patch.object(auto_restart_if_needed, "maintenance_lock", side_effect=lambda **_: nullcontext(True))
     lock.start()
     unittest.addModuleCleanup(lock.stop)
     host = patch.object(auto_restart_if_needed, "is_proxmox_host", return_value=False)
@@ -177,6 +177,32 @@ class TestAutoRestartIfNeeded(unittest.TestCase):
                 patch.object(auto_restart_if_needed.subprocess, "run", side_effect=[initial, gone, *retry]),
             ):
                 self.assertEqual(auto_restart_if_needed.get_active_sessions(), expected)
+
+    def test_headless_schedulers_do_not_hide_interactive_or_unknown_logins(self):
+        for service, kind, tty, expected in (
+            ("cron", "unspecified", "", []),
+            ("crond", "unspecified", "", []),
+            ("atd", "unspecified", "", []),
+            ("systemd-user", "unspecified", "", []),
+            ("cron", "tty", "pts/3", ["1 user"]),
+            ("cron", "unspecified", "pts/3", ["1 user"]),
+            ("sshd", "unspecified", "", ["1 user"]),
+            ("login", "tty", "tty1", ["1 user"]),
+            ("desktop", "wayland", "", ["1 user"]),
+        ):
+            details = ("Class=user\nState=online\nIdleHint=no\n"
+                       f"Service={service}\nType={kind}\nTTY={tty}\n")
+            with (
+                self.subTest(service=service, kind=kind, tty=tty),
+                patch.object(auto_restart_if_needed.subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], 0, "1 user\n"),
+                    subprocess.CompletedProcess([], 0, details),
+                ]) as loginctl,
+            ):
+                self.assertEqual(auto_restart_if_needed.get_active_sessions(), expected)
+                self.assertIn("--all", loginctl.call_args.args[0])
+                for field in ("Type", "Service", "TTY"):
+                    self.assertIn(f"--property={field}", loginctl.call_args.args[0])
 
     def test_activity_inspection_failure_reports_only_the_category(self):
         account = SimpleNamespace(pw_uid=os.getuid(), pw_dir="/home/agent")

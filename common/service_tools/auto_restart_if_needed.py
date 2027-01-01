@@ -35,12 +35,14 @@ from lib.validation import validate_filesystem_path
 logger = get_service_logger('auto_restart_if_needed', 'common', use_syslog=True)
 
 STATE_FILE = "/var/lib/basaltwater/auto_restart_state.json"
+REBOOT_MARKER = "/run/reboot-required"
 MIN_UPTIME_SECONDS = 30 * 60
+RESTART_LOCK_WAIT_SECONDS = 60
 
 
 def check_restart_required() -> bool:
     """Check if system restart is required."""
-    return os.path.exists("/var/run/reboot-required")
+    return os.path.exists(REBOOT_MARKER) or os.path.exists("/var/run/reboot-required")
 
 
 def get_uptime_seconds() -> float | None:
@@ -95,8 +97,9 @@ def _login_sessions() -> list[str] | None:
         if not session_id.isascii() or not session_id.isalnum():
             return None
         details = subprocess.run(
-            ["loginctl", "show-session", session_id,
-             "--property=Class", "--property=State", "--property=IdleHint"],
+            ["loginctl", "show-session", session_id, "--all",
+             "--property=Class", "--property=State", "--property=IdleHint",
+             "--property=Service", "--property=Type", "--property=TTY"],
             capture_output=True, text=True, check=False, timeout=10,
         )
         if details.returncode != 0:
@@ -105,6 +108,11 @@ def _login_sessions() -> list[str] | None:
         if not all(properties.get(key) for key in ("Class", "State", "IdleHint")):
             return None
         if properties["Class"] not in {"user", "user-early", "user-light", "user-early-light"}:
+            continue
+        # Some PAM stacks register scheduled jobs as user sessions. Without
+        # a terminal their IdleHint can remain "no" for the whole job.
+        if (properties.get("Service") in {"cron", "crond", "atd", "systemd-user"}
+                and properties.get("Type") == "unspecified" and properties.get("TTY") == ""):
             continue
         if properties["State"] in {"active", "online"} and properties["IdleHint"] == "no":
             sessions.append(line)
@@ -440,10 +448,13 @@ def main(argv: list[str] | None = None) -> int:
     log_event(logger, "Starting restart check")
     notification_configs = load_notification_configs_from_state(logger)
     try:
-        with maintenance_report("auto-restart-if-needed"), maintenance_lock() as acquired:
+        # Avoid losing the nightly window to a brief overlap. The unlocked
+        # marker only controls waiting. Recheck it and all policy under lock.
+        wait = RESTART_LOCK_WAIT_SECONDS if check_restart_required() else 0
+        with maintenance_report("auto-restart-if-needed"), maintenance_lock(wait_seconds=wait) as acquired:
             if not acquired:
-                note_deferred("restart-check", "maintenance_running")
-                log_event(logger, "Restart check deferred while setup or maintenance is running")
+                note_deferred("restart-check", "setup, maintenance or build capacity unavailable")
+                log_event(logger, "Restart check deferred while setup, maintenance or build capacity is unavailable")
                 return 0
             return _check_restart(notification_configs)
     except (OSError, ValueError) as exc:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import fcntl
 import os
 from pathlib import Path
@@ -17,6 +18,29 @@ from lib.setup_directories import directory_fd
 
 
 class TestMaintenanceLock(unittest.TestCase):
+    def test_pending_restart_rechecks_marker_under_lock_after_short_maintenance(self):
+        from common.service_tools import auto_restart_if_needed as restart
+
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "setup.lock")
+            with (
+                open(path, "a+") as setup,
+                patch.object(scheduled, "SETUP_LOCK_FILE", path),
+                patch.object(coordinator, "LOCK", os.path.join(root, "absent")),
+                patch.object(scheduled.time, "monotonic", return_value=0),
+                patch.object(scheduled.time, "sleep", side_effect=lambda _: fcntl.flock(setup, fcntl.LOCK_UN)) as wait,
+                patch.object(restart, "STATE_FILE", os.path.join(root, "state.json")),
+                patch.object(restart, "load_notification_configs_from_state", return_value=[]),
+                patch.object(restart, "check_restart_required", side_effect=[True, False]),
+                patch.object(restart, "newer_installed_kernel", return_value=None) as probe,
+                patch.object(restart, "perform_restart") as reboot,
+            ):
+                fcntl.flock(setup, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertEqual(restart.main(), 0)
+                wait.assert_called_once()
+                probe.assert_called_once()
+                reboot.assert_not_called()
+
     def test_bounded_wait_acquires_released_setup_lock_without_replacing_inode(self):
         with tempfile.TemporaryDirectory() as root:
             path = os.path.join(root, "setup.lock")
@@ -109,6 +133,86 @@ class BuilderMaintenanceTests(unittest.TestCase):
         with maintenance_lock() as acquired:
             self.assertTrue(acquired)
             scheduled.retain_reboot_drain()
+
+    def test_failed_maintenance_does_not_create_an_interrupted_build(self):
+        with self.assertRaisesRegex(RuntimeError, "maintenance failed"):
+            with maintenance_lock() as acquired:
+                self.assertTrue(acquired)
+                with self.assertRaises(coordinator.CoordinatorBusy), coordinator.host_slot():
+                    self.fail("build admitted during maintenance")
+                raise RuntimeError("maintenance failed")
+        self.assertEqual(self.slot.read_bytes(), b"")
+        self.schedule()
+        self.assertTrue(self.drain.exists())
+
+    def test_maintenance_still_refuses_an_interrupted_build(self):
+        with self.assertRaisesRegex(RuntimeError, "worker failed"):
+            with coordinator.host_slot():
+                raise RuntimeError("worker failed")
+        with self.assertRaisesRegex(ValueError, "administrator recovery"):
+            self.schedule()
+        self.assertEqual(self.slot.read_bytes(), coordinator.INTERRUPTED_LEASE)
+        self.assertFalse(self.drain.exists())
+
+    def test_idle_runner_can_schedule_reboot_after_failed_maintenance(self):
+        from common.service_tools import auto_restart_if_needed as restart
+        import subprocess
+
+        marker = self.root / "reboot-required"
+        marker.touch()
+        config = {"system_type": "server_github_runner", "username": "operator"}
+        with (
+            patch.object(restart, "REBOOT_MARKER", str(marker)),
+            patch.object(restart, "STATE_FILE", str(self.root / "state.json")),
+            patch.object(restart, "load_notification_configs_from_state", return_value=[]),
+            patch.object(restart, "load_setup_config", return_value=config),
+            patch.object(restart, "can_restart_system", return_value=True),
+            patch.object(restart, "get_uptime_seconds", return_value=3600),
+            patch.object(restart, "get_active_agent_workloads", return_value=[]),
+            patch.object(restart, "is_proxmox_host", return_value=False),
+            patch.object(restart, "send_notification_safe"),
+            patch.object(restart.shutil, "which", return_value="/sbin/shutdown"),
+            patch.object(restart.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "")) as run,
+        ):
+            with coordinator.host_slot():
+                self.assertEqual(restart.main(), 0)
+                run.assert_not_called()
+            with patch.object(restart, "load_restart_policy", side_effect=ValueError("invalid policy")):
+                self.assertEqual(restart.main(), 1)
+                run.assert_not_called()
+            self.assertEqual(restart.main(), 0)
+            self.assertEqual(run.call_args.args[0][:3], ["/sbin/shutdown", "-r", "+5"])
+            self.assertTrue(self.drain.exists())
+            self.assertEqual(self.slot.read_bytes(), b"")
+
+    def test_runner_timer_reaches_activation_only_when_idle_and_holds_setup_lock(self):
+        from common.service_tools import auto_update_github_runner as timer
+        from web import github_runner_steps as runner
+
+        def check_activation(**_kwargs):
+            with maintenance_lock(build_slot=False) as acquired:
+                self.assertFalse(acquired)
+            with self.assertRaises(coordinator.CoordinatorBusy), coordinator.host_slot():
+                self.fail("build admitted during activation")
+            raise RuntimeError("stop before extracting the release")
+
+        with (
+            patch.object(runner, "runner_lock", return_value=nullcontext()),
+            patch.object(runner, "installed_instances", return_value=[]),
+            patch.object(runner, "_installed_policy", return_value={"runner_version": "2.339.1"}),
+            patch.object(runner, "_release_marker", return_value=None),
+            patch.object(runner, "_latest_runner_release", return_value=("2.339.5", "url", "digest")),
+            patch.object(runner.tempfile, "TemporaryDirectory", return_value=nullcontext(self.root)),
+            patch.object(runner, "_download_release"),
+            patch("lib.github_runner_gate.check_installation", side_effect=check_activation) as activate,
+        ):
+            with coordinator.host_slot():
+                self.assertEqual(timer.main(), 0)
+                activate.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "stop before extracting"):
+                timer.main()
+            activate.assert_called_once()
+        self.schedule()
 
     def test_grace_blocks_new_builds_and_next_boot_recovers_idle_capacity(self):
         self.schedule()

@@ -104,7 +104,7 @@ def recover_reboot_drain(*, cancel: bool = False) -> bool:
 
 
 def _acquire_setup_lock(descriptor: int, wait_seconds: int) -> bool:
-    """Allow an explicit caller to wait briefly for setup finalization."""
+    """Allow restart checks to wait briefly for setup or maintenance."""
     deadline = time.monotonic() + wait_seconds if wait_seconds else 0
     while True:
         try:
@@ -148,7 +148,9 @@ def maintenance_lock(*, build_slot: bool = True, wait_seconds: int = 0) -> Itera
                 if build_slot and os.path.lexists(LOCK):
                     recover_reboot_drain()
                     try:
-                        slot = stack.enter_context(host_slot())
+                        # Reserve capacity without starting a build. A failed
+                        # maintenance job must not leave an interrupted lease.
+                        slot = stack.enter_context(host_slot(mark_work=False))
                     except CoordinatorBusy:
                         yield False
                         return

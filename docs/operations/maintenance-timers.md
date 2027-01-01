@@ -174,11 +174,19 @@ a restart or resetting history. Restore a verified backup or explicitly
 quarantine it after reviewing the force deadline and notification history.
 Only a missing history file starts fresh.
 
-The restart job takes the same local lock as target setup. If setup or another
-protected maintenance job is running, it defers without scheduling a restart,
-even when a forced deadline has passed. This also protects first setup: timers
-may become due immediately when activated, but restart authorization is not
-available until successful setup has saved its policy.
+The restart job takes the same local lock as target setup. With a pending
+marker it waits up to 60 seconds for brief maintenance to finish, then checks
+the marker and restart policy again under the lock. A lock still held after
+that wait, a running build or a drained builder defers even a forced restart.
+Timers may become due immediately during first setup. Restart authorization
+requires a successfully saved policy.
+
+On builders and GitHub runners, maintenance reserves build capacity without
+writing an interrupted-build marker. A failed check releases its reservation.
+Existing interrupted-build markers still require
+[recovery](../services/build-operations.md#recover-an-interrupted-build-lease).
+The runner updater takes the build lock
+once, when ready to activate a downloaded release.
 
 [HomeBox](../services/homebox.md) retains its installed version on ordinary setup reruns.
 Select an immediate reviewed upgrade with `--homebox-version TAG`; the weekly
