@@ -95,9 +95,15 @@ sudo journalctl -u auto-restart-if-needed.service --since '7 days ago' --no-page
 ```
 
 Compare the update time with the last restart check. A successful check can
-still defer a reboot. Look under `auto-restart-if-needed` in the doctor's
-maintenance results for the last deferral, including the workload category
-or the part of the activity check that failed. The service log at
+still defer a reboot. Under `auto-restart-if-needed`, the doctor shows the
+last decision separately from service success and the current reboot marker.
+For example, a pending reboot after “no reboot required” can mean the update
+arrived after the check. A scheduled reboot means the shutdown command
+succeeded. Cancellation or a later failure can still prevent the reboot.
+For a deferral, the report includes the workload category or the part of
+the activity check that failed. If build capacity needs administrator
+recovery, inspect the [retained build lease](../services/build-operations.md#recover-an-interrupted-build-lease)
+even if the runner looks idle. The service log at
 `/var/log/basaltwater/common/auto_restart_if_needed.log` also records earlier
 checks, including when no restart was required. Check the
 [workload and hold rules](maintenance-holds.md) before changing the policy.

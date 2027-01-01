@@ -183,12 +183,14 @@ class BuilderMaintenanceTests(unittest.TestCase):
             patch.object(restart, "load_notification_configs_from_state", return_value=[]),
             patch.object(restart, "check_restart_required", return_value=True) as marker,
             patch.object(restart, "note_deferred") as deferred,
+            patch.object(restart, "note_restart_decision") as decision,
             patch.object(restart, "_check_restart") as check,
             patch.object(scheduled.time, "sleep") as wait,
         ):
             with coordinator.host_slot():
                 self.assertEqual(restart.main(), 0)
                 deferred.assert_called_with("restart-check", "build capacity in use")
+                decision.assert_called_with("deferred")
             self.schedule()
             self.assertEqual(restart.main(), 0)
             deferred.assert_called_with("restart-check", "build host drained")
@@ -211,11 +213,22 @@ class BuilderMaintenanceTests(unittest.TestCase):
         self.assertTrue(self.drain.exists())
 
     def test_maintenance_still_refuses_an_interrupted_build(self):
+        from common.service_tools import auto_restart_if_needed as restart
+
         with self.assertRaisesRegex(RuntimeError, "worker failed"):
             with coordinator.host_slot():
                 raise RuntimeError("worker failed")
         with self.assertRaisesRegex(ValueError, "administrator recovery"):
             self.schedule()
+        with (
+            patch.object(restart, "load_notification_configs_from_state", return_value=[]),
+            patch.object(restart, "check_restart_required", return_value=True),
+            patch.object(restart, "note_restart_decision") as decision,
+            patch.object(restart, "_check_restart") as check,
+        ):
+            self.assertEqual(restart.main(), 1)
+            decision.assert_called_once_with("build_recovery_required")
+            check.assert_not_called()
         self.assertEqual(self.slot.read_bytes(), coordinator.INTERRUPTED_LEASE)
         self.assertFalse(self.drain.exists())
 

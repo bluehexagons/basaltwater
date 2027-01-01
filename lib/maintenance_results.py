@@ -25,6 +25,18 @@ RESULTS_DIRECTORY = "/var/lib/basaltwater-maintenance-results"
 RECORDER = "/opt/basaltwater/common/service_tools/record_maintenance_result.py"
 USER_RESULTS_DIRECTORY = ".local/state/basaltwater/maintenance"
 UNIT_VARIABLE = "BASALTWATER_MAINTENANCE_UNIT"
+RESTART_UNIT = "auto-restart-if-needed"
+RESTART_DECISIONS = {
+    "not_required": "no reboot required",
+    "kernel_review": "newer kernel without a reboot marker, review boot selection",
+    "deferred": "restart check or reboot deferred",
+    "scheduled": "reboot scheduled",
+    "forced": "reboot scheduled after the force deadline",
+    "schedule_failed": "reboot scheduling failed",
+    "build_recovery_required": "build capacity needs administrator recovery",
+    "state_unavailable": "saved state could not be read safely",
+    "check_failed": "reboot check failed",
+}
 _MAX_BYTES = 16384
 _MAX_DEFERRED = 24
 _UNIT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -120,6 +132,13 @@ def note_deferred(item: str, reason: str) -> None:
         report["deferred"].append(entry)
 
 
+def note_restart_decision(decision: str) -> None:
+    """Save only fixed restart outcomes in the public service report."""
+    report = _report.get()
+    if report is not None and decision in RESTART_DECISIONS:
+        report["restart_decision"] = decision
+
+
 def _report_path(unit: str, home: str | None) -> str:
     directory = RESULTS_DIRECTORY if home is None else os.path.join(home, USER_RESULTS_DIRECTORY)
     return os.path.join(directory, f"{unit}.report.json")
@@ -145,7 +164,8 @@ def _read(path: str) -> dict | None:
         record = read_json_file(path, max_bytes=_MAX_BYTES)
     except (OSError, ValueError):
         return None
-    if not isinstance(record, dict) or not _RUN_ID.fullmatch(str(record.get("run_id"))):
+    if (not isinstance(record, dict) or not isinstance(record.get("run_id"), str)
+            or not _RUN_ID.fullmatch(record["run_id"])):
         return None
     return record
 
@@ -159,7 +179,11 @@ def _read_report(path: str) -> dict | None:
         return None
     rows = [{"item": row["item"][:80], "reason": row["reason"][:200]} for row in deferred[:_MAX_DEFERRED]
             if isinstance(row, dict) and isinstance(row.get("item"), str) and isinstance(row.get("reason"), str)]
-    return {"run_id": record["run_id"], "reclaimed_bytes": size, "deferred": rows}
+    report = {"run_id": record["run_id"], "reclaimed_bytes": size, "deferred": rows}
+    decision = record.get("restart_decision")
+    if isinstance(decision, str) and decision in RESTART_DECISIONS:
+        report["restart_decision"] = decision
+    return report
 
 
 def saved_result(unit: str, home: str) -> dict | None:
@@ -169,17 +193,20 @@ def saved_result(unit: str, home: str) -> dict | None:
     except (OSError, ValueError):
         return None
     record = _read(path)
-    if record is None or not _WORD.fullmatch(str(record.get("result"))) or not _COMPLETED.fullmatch(
-            str(record.get("completed_at"))):
+    if (record is None or not isinstance(record.get("result"), str) or not _WORD.fullmatch(record["result"])
+            or not isinstance(record.get("completed_at"), str) or not _COMPLETED.fullmatch(record["completed_at"])):
         return None
     status = record.get("exit_status")
+    signal = record.get("signal")
     saved = {
         "run_id": record["run_id"], "completed_at": record["completed_at"], "result": record["result"],
         "exit_status": status if type(status) is int else None,
-        "signal": record["signal"] if _WORD.fullmatch(str(record.get("signal"))) and record["signal"] else None,
+        "signal": signal if isinstance(signal, str) and _WORD.fullmatch(signal) else None,
         "reclaimed_bytes": None, "deferred": [],
     }
-    for location in (None, home):
+    # Only the root service can report a host reboot decision.
+    locations = (None,) if unit == RESTART_UNIT else (None, home)
+    for location in locations:
         report = _read_report(_report_path(unit, location))
         if report is not None and report["run_id"] == saved["run_id"]:
             return {**saved, **report}

@@ -295,7 +295,23 @@ ended by `SIGTERM`, usually the reboot itself, warns instead of failing.
 Root jobs save to `/var/lib/basaltwater-maintenance-results`. Jobs that run as
 the setup user keep their details in `~/.local/state/basaltwater/maintenance`,
 which doctor reads for its own user only.
-It also reports the current process's affinity, inherited visible cgroup CPU
+
+For `maintenance.auto-restart-if-needed`, `restart_decision` reports the last
+check independently of the current `reboot_pending` flag. Older or unmatched
+reports leave the decision null.
+
+| Decision | Meaning |
+| --- | --- |
+| `not_required` | The check found no reboot marker or newer kernel to review. |
+| `kernel_review` | A newer kernel without a reboot marker needs review. |
+| `deferred` | See `deferred` for the reason the check or reboot was postponed. |
+| `scheduled`, `forced` | The shutdown command succeeded under normal policy or after the force deadline. |
+| `schedule_failed` | The service could not confirm scheduling. |
+| `build_recovery_required` | An unlocked build slot still has a durable lease. |
+| `state_unavailable` | The service could not safely read saved state. |
+| `check_failed` | Another check failed. Inspect the [restart service log](../operations/maintenance-timers.md#check-why-a-host-has-not-restarted). |
+
+The host check also reports the current process's affinity, inherited visible cgroup CPU
 quota and memory high/max, and timestamped pressure in `workload_limits`.
 T3 counters include descendants. `agent resources --json` returns these resource
 observations independently on Debian or CachyOS. Missing interfaces stay

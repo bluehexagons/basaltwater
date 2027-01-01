@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -78,6 +80,79 @@ class MaintenanceResultsTests(unittest.TestCase):
         self.finish(OTHER_RUN)
         self.assertEqual((self.saved()["reclaimed_bytes"], self.saved()["deferred"]), (0, []))
 
+    def test_restart_service_decision_survives_in_host_diagnostics(self) -> None:
+        from common.service_tools import auto_restart_if_needed as restart
+        from lib.agent import cli
+
+        self.uid.return_value = 0
+        unit = results.RESTART_UNIT
+        with (
+            patch.object(restart, "STATE_FILE", str(self.shared / "history.json")),
+            patch.object(restart, "maintenance_lock", return_value=nullcontext(True)),
+            patch.object(restart, "load_notification_configs_from_state", return_value=[]),
+            patch.object(restart, "send_notification_safe"),
+            patch.object(restart, "get_uptime_seconds", return_value=3600),
+            patch.object(restart, "can_restart_system", return_value=True),
+            patch.object(restart, "get_active_sessions") as sessions,
+            patch.object(restart, "get_active_agent_workloads", return_value=[]),
+            patch.object(restart, "is_proxmox_host", return_value=False),
+            patch.object(restart, "load_restart_policy", return_value={"auto_restart": True, "grace": 5}),
+            patch.object(restart, "force_deadline_reached") as forced,
+            patch.object(restart, "check_restart_required") as pending,
+            patch.object(restart, "newer_installed_kernel") as kernel,
+            patch.object(restart.shutil, "which", return_value="/sbin/shutdown"),
+            patch.object(restart.subprocess, "run") as shutdown,
+            patch.object(cli, "_systemd_properties", return_value={}) as systemd,
+        ):
+            decisions = ("not_required", "kernel_review", "deferred", "scheduled", "forced",
+                         "schedule_failed", "check_failed", "state_unavailable")
+            for index, decision in enumerate(decisions):
+                with self.subTest(decision=decision):
+                    run = f"{index:032x}"
+                    pending.return_value = decision not in {"not_required", "kernel_review", "check_failed"}
+                    kernel.return_value = "fixture-kernel" if decision == "kernel_review" else None
+                    kernel.side_effect = OSError("private failure details") if decision == "check_failed" else None
+                    sessions.return_value = ["private login"] if decision == "deferred" else []
+                    forced.return_value = decision == "forced"
+                    if decision == "state_unavailable":
+                        Path(restart.STATE_FILE).write_text("{broken")
+                    failed = decision in {"schedule_failed", "check_failed", "state_unavailable"}
+                    shutdown.reset_mock()
+                    shutdown.side_effect = OSError("private failure details") if decision == "schedule_failed" else None
+                    with self.service(run, unit):
+                        self.assertEqual(restart.main(), int(failed))
+                    self.assertEqual(shutdown.called, decision in {"scheduled", "forced", "schedule_failed"})
+                    results.record_outcome(unit, {
+                        "INVOCATION_ID": run, "SERVICE_RESULT": "exit-code" if failed else "success",
+                        "EXIT_CODE": "exited", "EXIT_STATUS": str(int(failed)),
+                    })
+                    status = cli._maintenance_status(str(self.home))["units"][unit]
+                    self.assertEqual(status["restart_decision"], decision)
+                    self.assertEqual(status["last_result_source"], "saved")
+                    reasons = [{"item": "restart", "reason": "active sessions detected"}]
+                    self.assertEqual(status["deferred"], reasons if decision == "deferred" else [])
+                    self.assertNotIn("fixture-kernel", str(status))
+                    self.assertNotIn("private", str(status))
+                    with redirect_stdout(io.StringIO()) as output:
+                        cli._print_maintenance_results({unit: status})
+                    self.assertIn(results.RESTART_DECISIONS[decision], output.getvalue())
+            systemd.return_value = {unit + ".service": {"Result": "success", "ExecMainExitTimestampMonotonic": "1",
+                                                       "InvocationID": OTHER_RUN}}
+            self.assertIsNone(cli._maintenance_status(str(self.home))["units"][unit]["restart_decision"])
+
+    def test_restart_decision_requires_a_recognized_root_report_for_this_invocation(self) -> None:
+        unit = results.RESTART_UNIT
+        results.record_outcome(unit, {"INVOCATION_ID": RUN, "SERVICE_RESULT": "success"})
+        with self.service(unit=unit), results.maintenance_report(unit):
+            results.note_restart_decision("scheduled")
+        self.assertNotIn("restart_decision", results.saved_result(unit, str(self.home)))
+        report = self.shared / f"{unit}.report.json"
+        for fields in ({}, {"restart_decision": ["scheduled"]}, {"restart_decision": "private text"},
+                       {"restart_decision": "scheduled", "run_id": OTHER_RUN}):
+            with self.subTest(fields=fields):
+                report.write_text(json.dumps({"run_id": RUN, "deferred": [], **fields}))
+                self.assertNotIn("restart_decision", results.saved_result(unit, str(self.home)))
+
     def test_only_the_units_own_service_saves_details(self) -> None:
         for environment in ({}, {results.UNIT_VARIABLE: UNIT}, {results.UNIT_VARIABLE: UNIT, "INVOCATION_ID": "../run"},
                             {results.UNIT_VARIABLE: "other", "INVOCATION_ID": RUN}, {"INVOCATION_ID": RUN}):
@@ -117,12 +192,15 @@ class MaintenanceResultsTests(unittest.TestCase):
         record, report = self.shared / f"{UNIT}.json", self.shared / f"{UNIT}.report.json"
         self.finish()
         good = json.loads(record.read_text())
-        for damaged in ("{", "[]", json.dumps({**good, "run_id": 5}), json.dumps({**good, "result": ["success"]}),
+        for damaged in ("{", "[]", json.dumps({**good, "run_id": 10**31}), json.dumps({**good, "result": ["success"]}),
+                        json.dumps({**good, "result": None}),
                         json.dumps({**good, "completed_at": "yesterday"})):
             with self.subTest(damaged=damaged):
                 record.write_text(damaged)
                 self.assertIsNone(self.saved())
+        del good["signal"]
         record.write_text(json.dumps(good))
+        self.assertIsNone(self.saved()["signal"])
         for damaged in ({"reclaimed_bytes": -1, "deferred": []}, {"reclaimed_bytes": 1, "deferred": "npm"}):
             report.write_text(json.dumps({"run_id": RUN, **damaged}))
             self.assertIsNone(self.saved()["reclaimed_bytes"])

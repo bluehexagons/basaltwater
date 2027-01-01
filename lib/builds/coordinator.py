@@ -46,6 +46,10 @@ class CoordinatorBusy(RuntimeError):
     """Capacity is held or explicitly drained; queued work must remain queued."""
 
 
+class BuildRecoveryRequired(ValueError):
+    """The slot is unlocked but still holds a durable build lease."""
+
+
 def _installed_worker_coordinator_module(root: Path) -> str | None:
     """Return the coordinator module imported by the installed worker, if coordinated."""
     try:
@@ -530,7 +534,7 @@ def host_slot(*, blocking: bool = False, mark_work: bool = True):
             raise
     try:
         if os.fstat(descriptor).st_size:
-            raise ValueError("Build capacity requires administrator recovery")
+            raise BuildRecoveryRequired("Build capacity requires administrator recovery")
         if mark_work:
             mark_slot(descriptor)
         yield descriptor

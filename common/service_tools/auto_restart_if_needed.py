@@ -22,11 +22,12 @@ from lib.logging_utils import get_service_logger, log_event
 from lib.atomic_io import write_json_atomic
 from lib.agent.maintenance import inspect_agent_maintenance
 from lib.agent.activity import active_agent_workloads
+from lib.builds.coordinator import BuildRecoveryRequired
 from lib.config import validate_current_setup_fields
 from lib.kernel_restart import newer_installed_kernel
 from lib.machine_state import can_restart_system, load_setup_config
 from lib.maintenance_lock import _local_boot_id, maintenance_lock, recover_reboot_drain, retain_reboot_drain
-from lib.maintenance_results import maintenance_report, note_deferred
+from lib.maintenance_results import RESTART_UNIT, maintenance_report, note_deferred, note_restart_decision
 from lib.notifications import load_notification_configs_from_state, send_notification_safe
 from lib.plugin_registry import get_system_type_definition
 from lib.proxmox.preflight import check_proxmox_update_safety, is_proxmox_host
@@ -305,6 +306,7 @@ def record_deferral(
             log_event(logger, "Restart notification failed; next check will retry", level=ERROR)
     state["last_reason"] = reason
     save_restart_state(state)
+    note_restart_decision("kernel_review" if advisory else "deferred")
 
 
 def force_deadline_reached(policy: dict[str, Any]) -> bool:
@@ -328,7 +330,7 @@ def perform_restart(notification_configs, grace_minutes: int, forced: bool = Fal
         subject="Restart required: restarting soon",
         job="auto_restart_if_needed",
         status="warning",
-        message=f"A restart is required. Automatic restart is scheduled in {grace_minutes} minute(s).",
+        message=f"A restart is required. Requesting a reboot with {grace_minutes} minute(s) of notice.",
         logger=logger,
     )
 
@@ -341,8 +343,11 @@ def perform_restart(notification_configs, grace_minutes: int, forced: bool = Fal
             [shutdown_cmd, "-r", f"+{max(0, grace_minutes)}", "Automatic restart for system updates"],
             check=True,
         )
+        note_restart_decision("forced" if forced else "scheduled")
+        log_event(logger, "Restart scheduled", forced=forced, grace_minutes=grace_minutes)
         return 0
     except (subprocess.SubprocessError, OSError, ValueError) as exc:
+        note_restart_decision("schedule_failed")
         log_event(logger, "Failed to initiate restart", level=ERROR, error=str(exc))
         send_notification_safe(
             notification_configs,
@@ -375,6 +380,7 @@ def _check_restart(notification_configs) -> int:
         try:
             pending_kernel = newer_installed_kernel()
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            note_restart_decision("check_failed")
             log_event(logger, "Could not inspect installed kernels", level=ERROR, error=str(exc))
             return 1
         if pending_kernel:
@@ -388,6 +394,7 @@ def _check_restart(notification_configs) -> int:
             )
             return 0
         clear_restart_state()
+        note_restart_decision("not_required")
         log_event(logger, "No restart required")
         return 0
 
@@ -469,27 +476,32 @@ def main(argv: list[str] | None = None) -> int:
     notification_configs = load_notification_configs_from_state(logger)
 
     def report_busy(reason: str) -> None:
+        note_restart_decision("deferred")
         note_deferred("restart-check", reason)
         log_event(logger, "Restart check deferred", reason=reason)
 
-    try:
-        # Avoid losing the nightly window to a brief overlap. The unlocked
-        # marker only controls waiting. Recheck it and all policy under lock.
-        wait = RESTART_LOCK_WAIT_SECONDS if check_restart_required() else 0
-        with (
-            maintenance_report("auto-restart-if-needed"),
-            maintenance_lock(wait_seconds=wait, on_busy=report_busy) as acquired,
-        ):
-            if not acquired:
-                return 0
-            return _check_restart(notification_configs)
-    except (OSError, ValueError) as exc:
-        log_event(logger, "Restart check stopped", level=ERROR, error=str(exc))
-        send_notification_safe(
-            notification_configs, subject="Error: restart check stopped",
-            job="auto_restart_if_needed", status="error", message=str(exc), logger=logger,
-        )
-        return 1
+    with maintenance_report(RESTART_UNIT):
+        try:
+            # Avoid losing the nightly window to a brief overlap. The unlocked
+            # marker only controls waiting. Recheck it and all policy under lock.
+            wait = RESTART_LOCK_WAIT_SECONDS if check_restart_required() else 0
+            with maintenance_lock(wait_seconds=wait, on_busy=report_busy) as acquired:
+                if not acquired:
+                    return 0
+                return _check_restart(notification_configs)
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, BuildRecoveryRequired):
+                note_restart_decision("build_recovery_required")
+            elif isinstance(exc, StateReadError):
+                note_restart_decision("state_unavailable")
+            else:
+                note_restart_decision("check_failed")
+            log_event(logger, "Restart check stopped", level=ERROR, error=str(exc))
+            send_notification_safe(
+                notification_configs, subject="Error: restart check stopped",
+                job="auto_restart_if_needed", status="error", message=str(exc), logger=logger,
+            )
+            return 1
 
 
 if __name__ == "__main__":

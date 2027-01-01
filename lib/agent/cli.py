@@ -1765,7 +1765,7 @@ def _optional_systemd_integer(value: Optional[str]) -> Optional[int]:
 
 
 def _maintenance_status(home: Optional[str] = None) -> JSONDict:
-    from lib.maintenance_results import saved_result
+    from lib.maintenance_results import RESTART_UNIT, saved_result
 
     _ensure_imports("format_timer_next_trigger")
     home = home or pwd.getpwuid(os.getuid()).pw_dir
@@ -1820,6 +1820,8 @@ def _maintenance_status(home: Optional[str] = None) -> JSONDict:
             "deferred": saved["deferred"] if saved else [],
             "next_run": format_timer_next_trigger(timer) if loaded else None,
         }
+        if service_name == RESTART_UNIT:
+            units[service_name]["restart_decision"] = saved.get("restart_decision") if saved else None
         if None in (loaded, enabled, active) or not service.get("LoadState"):
             warnings.append(f"{service_name} maintenance state could not be inspected; service-manager access may be unavailable")
         if loaded and timer.get("Unit") != service_unit:
@@ -2050,7 +2052,7 @@ def inspect_host_readiness(
     github_status, github_warning = github_credential_readiness()
     if github_warning:
         warnings.append(github_warning)
-    reboot_pending = os.path.exists("/var/run/reboot-required")
+    reboot_pending = os.path.exists("/run/reboot-required") or os.path.exists("/var/run/reboot-required")
     if reboot_pending:
         warnings.append("a host reboot is pending")
 
@@ -3048,6 +3050,8 @@ def _print_host_check(result: JSONDict) -> None:
 
 def _print_maintenance_results(units: JSONDict) -> None:
     """List each job's last result, and what it freed or left for a later run."""
+    from lib.maintenance_results import RESTART_DECISIONS
+
     finished = {name: unit for name, unit in units.items() if unit["last_result"] is not None}
     if not finished:
         return
@@ -3055,6 +3059,8 @@ def _print_maintenance_results(units: JSONDict) -> None:
     for name, unit in finished.items():
         completed = (unit["last_completed"] or "").replace("T", " ").replace("Z", " UTC")
         details = [completed or "time not recorded", unit["last_result"]]
+        if decision := unit.get("restart_decision"):
+            details.append(RESTART_DECISIONS[decision])
         if unit["reclaimed_bytes"] is not None:
             details.append(f"freed {unit['reclaimed_bytes'] / BYTES_PER_MB:,.0f} MiB")
         print(f"        {name}  {', '.join(details)}")
