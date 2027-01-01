@@ -1,4 +1,4 @@
-"""Run configured maintenance once at the end of an explicit setup run."""
+"""Prepare update tracking and run maintenance during explicit setup."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import shlex
 from typing import Final
 
 from lib.config import SetupConfig
+from lib.kernel_restart import install_kernel_restart_hook
+from lib.machine_state import can_modify_kernel, can_restart_system
 from lib.remote_utils import CommandTimeoutError, get_user_home, is_dry_run, run
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
@@ -30,6 +32,12 @@ _USER_CACHE_LAUNCHER: Final[str] = os.path.join(
 )
 _MAINTENANCE_TIMEOUT_SECONDS: Final[int] = 60 * 60
 _MAX_FAILURE_DETAIL: Final[int] = 2000
+
+
+def prepare_kernel_restart_hook(config: SetupConfig) -> None:
+    """Track kernel changes starting with the first package upgrade."""
+    if not config.dry_run and not is_dry_run() and can_modify_kernel() and can_restart_system():
+        install_kernel_restart_hook()
 
 
 def _validated_script(path: str, label: str) -> str:

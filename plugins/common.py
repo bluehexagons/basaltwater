@@ -93,6 +93,7 @@ def get_common_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
         update_and_upgrade_packages,
     )
     from security.steps import create_remoteusers_group
+    from common.setup_maintenance import prepare_kernel_restart_hook
     from common.storage_steps import setup_vm_storage
     from common.agent_security_steps import configure_agent_user_security
     from lib.vm_storage import has_home_mount
@@ -129,6 +130,8 @@ def get_common_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
         from common.lxc_steps import configure_lxc_mount_compatibility
 
         steps.insert(1, ("Configuring LXC mount compatibility", configure_lxc_mount_compatibility))
+    else:
+        steps.insert(0, ("Preparing kernel restart tracking", prepare_kernel_restart_hook))
     return steps
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
@@ -14,12 +15,14 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..'))
 
 from common.service_tools import auto_update_apt
+from lib import kernel_restart
 from lib.proxmox.preflight import check_proxmox_upgrade_candidate
 
 
 def setUpModule() -> None:
     for target, kwargs in (
         ("maintenance_lock", {"side_effect": lambda: nullcontext(True)}),
+        ("can_modify_kernel", {"return_value": False}),
         ("is_proxmox_host", {"return_value": False}),
         ("debian_security_source", {"return_value": None}),
         ("refresh_cloudflared_service", {"return_value": False}),
@@ -30,6 +33,48 @@ def setUpModule() -> None:
 
 
 class TestAutoUpdateApt(unittest.TestCase):
+    def test_repairs_hook_before_the_first_upgrade_only_on_kernel_hosts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hook = Path(directory) / "basaltwater-reboot-required"
+
+            def security_update():
+                self.assertEqual(hook.read_text(), kernel_restart.KERNEL_HOOK_CONTENT)
+                self.assertEqual(hook.stat().st_mode & 0o777, 0o755)
+                return True, ""
+
+            with (
+                patch.object(kernel_restart, "KERNEL_HOOK", str(hook)),
+                patch.object(auto_update_apt, "can_modify_kernel", return_value=True) as capable,
+                patch.object(auto_update_apt, "upgrade_debian_security_packages", side_effect=security_update) as security,
+                patch.object(auto_update_apt, "update_package_lists", return_value=True),
+                patch.object(auto_update_apt, "upgrade_packages", return_value=(True, "")),
+            ):
+                self.assertEqual(auto_update_apt._update_packages([]), 0)
+                hook.chmod(0o644)
+                self.assertEqual(auto_update_apt._update_packages([]), 0)
+                hook.write_text("# obsolete hook")
+                self.assertEqual(auto_update_apt._update_packages([]), 0)
+                hook.unlink()
+                capable.return_value = False
+                security.side_effect = None
+                security.return_value = (True, "")
+                self.assertEqual(auto_update_apt._update_packages([]), 0)
+                self.assertFalse(hook.exists())
+
+    def test_hook_failure_is_reported_without_skipping_security_updates(self):
+        with (
+            patch.object(auto_update_apt, "can_modify_kernel", return_value=True),
+            patch.object(auto_update_apt, "install_kernel_restart_hook", side_effect=OSError("read-only")),
+            patch.object(auto_update_apt, "upgrade_debian_security_packages", return_value=(True, "")) as security,
+            patch.object(auto_update_apt, "update_package_lists", return_value=True),
+            patch.object(auto_update_apt, "upgrade_packages", return_value=(True, "")) as upgrade,
+            patch.object(auto_update_apt, "send_notification_safe") as notify,
+        ):
+            self.assertEqual(auto_update_apt._update_packages([]), 1)
+            security.assert_called_once()
+            upgrade.assert_called_once()
+            self.assertIn("hook", notify.call_args.kwargs["subject"])
+
     @patch.object(auto_update_apt, "load_notification_configs_from_state", return_value=["cfg"])
     @patch.object(auto_update_apt, "send_notification_safe")
     @patch.object(auto_update_apt, "ensure_debian_package_sources")

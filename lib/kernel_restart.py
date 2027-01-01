@@ -5,9 +5,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 
-from lib.atomic_io import write_text_atomic
+from lib.atomic_io import read_regular_file, write_text_atomic
 from lib.validation import validate_filesystem_path
 
 KERNEL_HOOK = "/etc/kernel/postinst.d/basaltwater-reboot-required"
@@ -36,8 +37,17 @@ fi
 
 
 def install_kernel_restart_hook() -> None:
-    """Install the executable marker hook, preserving other packages' hooks."""
+    """Repair the executable marker hook without rewriting a healthy copy."""
     validate_filesystem_path(KERNEL_HOOK, must_exist=False)
+    expected = KERNEL_HOOK_CONTENT.encode("utf-8")
+    try:
+        info = os.lstat(KERNEL_HOOK)
+        if (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                and stat.S_IMODE(info.st_mode) == 0o755 and info.st_size == len(expected)
+                and read_regular_file(KERNEL_HOOK, max_bytes=len(expected)) == expected):
+            return
+    except FileNotFoundError:
+        pass
     write_text_atomic(KERNEL_HOOK, KERNEL_HOOK_CONTENT, mode=0o755)
 
 

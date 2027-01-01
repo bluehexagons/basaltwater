@@ -24,6 +24,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../
 from lib.logging_utils import get_service_logger
 from lib.logging_utils import log_event
 from lib.apt_sources import debian_security_source, ensure_debian_package_sources
+from lib.kernel_restart import install_kernel_restart_hook
+from lib.machine_state import can_modify_kernel
 from lib.maintenance_defaults import (
     APT_DPKG_OPTIONS,
     APT_LOCK_OPTIONS,
@@ -192,7 +194,22 @@ def _update_packages(notification_configs) -> int:
         report = check_proxmox_update_safety(allow_inactive_storage=True)
         for warning in report.warnings:
             log_event(logger, "Proxmox maintenance warning", level=WARNING, warning=warning)
-    else:
+    # Even the isolated security pass can configure a new kernel. Repair
+    # tracking first, but keep applying security fixes if repair fails.
+    hook_success = True
+    try:
+        if can_modify_kernel():
+            install_kernel_restart_hook()
+    except (OSError, ValueError) as exc:
+        hook_success = False
+        log_event(logger, "Kernel restart hook repair failed", level=ERROR, error=str(exc))
+        send_notification_safe(
+            notification_configs, subject="Error: kernel restart hook repair failed",
+            job="auto_update_apt", status="error",
+            message="Kernel updates may need a manual restart", details=str(exc), logger=logger,
+        )
+
+    if not proxmox:
         security_success, details = upgrade_debian_security_packages()
         if not security_success:
             log_event(logger, "Debian security upgrade failed", level=ERROR, error=details)
@@ -239,7 +256,7 @@ def _update_packages(notification_configs) -> int:
         check_proxmox_update_safety(allow_inactive_storage=True)
     if refresh_cloudflared_service():
         log_event(logger, "Restarted cloudflared to load the updated package")
-    if not security_success:
+    if not security_success or not hook_success:
         return 1
     log_event(logger, "APT package update completed successfully")
     return 0

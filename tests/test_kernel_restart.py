@@ -13,13 +13,63 @@ from unittest.mock import ANY, patch
 from lib import kernel_restart
 from lib import setup_reboot
 from lib.config import SetupConfig
+from common import common_steps, setup_maintenance
 from common.common_steps import check_restart_required
 from common.proxmox_steps import upgrade_proxmox_packages
 from lib.proxmox.maintenance import ProxmoxMaintenanceReport
+from lib.system_types import get_steps_for_system_type
 from security.security_steps import configure_auto_restart
 
 
 class KernelRestartTests(unittest.TestCase):
+    def test_debian_setup_records_first_kernel_upgrade_before_timer_installation(self):
+        for profile, options in (
+            ("server_lite", {"publishing_tools": ["butler"]}),
+            ("server_web", {"gogs": ["git.example.test"], "enable_samba": True}),
+            ("agent_vm", {"agent_tools": ["codex"]}),
+        ):
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as directory:
+                config = SetupConfig(username="operator", host="localhost", machine_type="vm",
+                                     system_type=profile, **options)
+                steps = [step for _, step in get_steps_for_system_type(config)]
+                self.assertLess(steps.index(setup_maintenance.prepare_kernel_restart_hook),
+                                steps.index(common_steps.update_and_upgrade_packages))
+                hook = Path(directory) / "basaltwater-reboot-required"
+                content = kernel_restart.KERNEL_HOOK_CONTENT.replace("/run/", directory + "/")
+                marker = Path(directory) / "reboot-required"
+
+                def apt(command, **kwargs):
+                    if " upgrade " in command:
+                        self.assertTrue(hook.is_file())
+                        subprocess.run(["sh", str(hook), "6.12.44+deb13-amd64"], check=True)
+                    return subprocess.CompletedProcess(command, 0)
+
+                with (
+                    patch.object(kernel_restart, "KERNEL_HOOK", str(hook)),
+                    patch.object(kernel_restart, "KERNEL_HOOK_CONTENT", content.replace('$(uname -r)', "6.12.43+deb13-amd64")),
+                    patch.object(common_steps, "PACKAGE_UPDATE_MARKER", str(Path(directory) / "apt")),
+                    patch.object(common_steps, "check_debian_package_sources"),
+                    patch.object(common_steps, "run", side_effect=apt),
+                    patch.dict(os.environ),
+                    patch("lib.machine_state.get_machine_type", return_value="vm"),
+                    patch.object(setup_maintenance, "is_dry_run", return_value=False),
+                ):
+                    setup_maintenance.prepare_kernel_restart_hook(config)
+                    common_steps.update_and_upgrade_packages(config)
+                self.assertTrue(marker.is_file())
+
+    def test_early_hook_skips_dry_runs_and_guests_without_kernel_control(self):
+        for machine, dry in (("vm", True), ("unprivileged", False), ("oci", False), ("wsl", False)):
+            with (
+                self.subTest(machine=machine),
+                patch("lib.machine_state.get_machine_type", return_value=machine),
+                patch.object(setup_maintenance, "is_dry_run", return_value=dry),
+                patch.object(setup_maintenance, "install_kernel_restart_hook") as install,
+            ):
+                setup_maintenance.prepare_kernel_restart_hook(
+                    SetupConfig(username="operator", host="localhost", system_type="server_lite"))
+                install.assert_not_called()
+
     def test_first_proxmox_upgrade_records_kernel_for_explicit_setup_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             hook = Path(directory) / "basaltwater-reboot-required"
@@ -70,7 +120,9 @@ class KernelRestartTests(unittest.TestCase):
             other.write_text("existing hook")
             with patch.object(kernel_restart, "KERNEL_HOOK", str(hook)):
                 kernel_restart.install_kernel_restart_hook()
-                kernel_restart.install_kernel_restart_hook()
+                with patch.object(kernel_restart, "write_text_atomic") as write:
+                    kernel_restart.install_kernel_restart_hook()
+                    write.assert_not_called()
             self.assertEqual(hook.stat().st_mode & 0o777, 0o755)
             self.assertEqual(other.read_text(), "existing hook")
             self.assertEqual(hook.read_text(), kernel_restart.KERNEL_HOOK_CONTENT)

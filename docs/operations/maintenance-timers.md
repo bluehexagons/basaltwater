@@ -133,13 +133,15 @@ Setup stops if the publisher changes a recorded archive digest for the same tag.
 ## Update Policy
 
 Kernel-capable setups install `/etc/kernel/postinst.d/basaltwater-reboot-required`.
+The built-in Debian server, workstation and Proxmox plans install the hook
+before their first package upgrade. The scheduled APT job checks and repairs
+it before running either upgrade pass. If repair fails, APT continues with
+the updates and reports a failed job so the missing tracking is visible.
 The standalone hook records `/run/reboot-required` and the package name in
 `/run/reboot-required.pkgs` when a different kernel is configured. It does not
 depend on unattended-upgrades and preserves existing package hooks and markers.
-Rerun setup to install or repair it; installing the hook does not itself reboot
-the machine or recreate a marker for an earlier update.
-Proxmox host setup installs this hook before its package upgrade so even a first
-setup records newly installed kernels for `--restart-if-needed`.
+Installing or repairing the hook does not itself reboot the machine or
+recreate a marker for an earlier update.
 
 For hosts that already have an update without a marker, setup reports
 newer fully configured Debian/Ubuntu `linux-image-*` or Proxmox kernel packages
