@@ -417,12 +417,14 @@ For an interrupted wait, setup checks the original build ID and picks up the
 queued, running, or completed build. A delivery that stopped after its
 reservations, before it used the builder, continues from there. If the wait
 stops because the worker is down or an interrupted lease requires recovery,
-address the builder condition first. For an interrupted stage, setup verifies
-the retained bundle. Both paths preserve the original request IDs, operation
+address the builder condition first. After an interrupted upload, setup
+resends the bundle. The target checks any partial file against the start of
+the upload before appending the remaining bytes and verifying the full bundle.
+Both paths preserve the original request IDs, operation
 IDs and generations, and reuse any acknowledged stages. Setup can renew expired
 reservations after confirming that all are still desired and unactivated. A
-superseding admission, an unfinished activation, or incomplete or conflicting
-artifact evidence requires inspection. A remaining storage shortage is reported
+superseding admission, an unfinished activation, a mismatched partial file or
+ambiguous publication requires inspection. A remaining storage shortage is reported
 with the guard still in place so the command can be rerun after capacity is
 available.
 

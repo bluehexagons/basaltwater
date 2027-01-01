@@ -163,8 +163,8 @@ class BuildTargetArtifactStore:
 
     ``root`` must already be an effective-UID-owned private ``0700`` directory.
     A complete artifact is acknowledged only after its intent, bytes, and ready
-    marker have been synced. Partial and ambiguous records are retained and
-    never resumed or rebound. Caller authentication, authorization, and stream
+    marker have been synced. A short upload can continue only from an exact
+    replay of its prefix. Caller authentication, authorization, and stream
     deadlines remain outside this class.
     """
 
@@ -566,25 +566,63 @@ class BuildTargetArtifactStore:
         """Persist the no-replace bundle publication before marking it ready."""
         os.fsync(root_fd)
 
+    def _resume_part(
+        self, root_fd: int, name: str, size: int, source: BinaryIO, digest: Any,
+    ) -> tuple[int, int]:
+        """Match a full retransmission against the retained prefix under the store lock."""
+        reader = os.open(name, _READ, dir_fd=root_fd)
+        try:
+            before = os.fstat(reader)
+            _check_regular(before, "partial bundle", modes=frozenset({0o400, 0o600}), max_size=size)
+            if before.st_size == size:
+                # Includes digest, trailing-data and verification failures.
+                raise ValueError("Incomplete or ambiguous target artifact evidence is retained")
+            offset = 0
+            while offset < before.st_size:
+                chunk = self._read_chunk(source, min(READ_CHUNK_BYTES, before.st_size - offset))
+                if not chunk or chunk != os.read(reader, len(chunk)):
+                    raise ValueError("Target artifact retry does not match the retained prefix")
+                digest.update(chunk)
+                offset += len(chunk)
+            named = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+            if _identity(before) != _identity(named) or _identity(before) != _identity(os.fstat(reader)):
+                raise ValueError("Target artifact prefix changed during retry")
+            os.fchmod(reader, 0o600)
+            writer = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
+            try:
+                if _identity(os.fstat(reader)) != _identity(os.fstat(writer)):
+                    raise ValueError("Target artifact prefix changed before append")
+                return writer, size - offset
+            except BaseException:
+                os.close(writer)
+                raise
+        finally:
+            os.close(reader)
+
     def _write_part(
         self,
         root_fd: int,
         record: dict[str, Any],
         source: BinaryIO,
+        *,
+        resume: bool,
     ) -> None:
         operation_id = record["operation_id"]
         name = self._entry_name(operation_id, ".part")
-        descriptor = os.open(
-            name,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
-            0o600,
-            dir_fd=root_fd,
-        )
+        digest = hashlib.sha256()
+        remaining = record["artifact_size"]
+        if resume:
+            descriptor, remaining = self._resume_part(root_fd, name, remaining, source, digest)
+        else:
+            descriptor = os.open(
+                name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
+                0o600,
+                dir_fd=root_fd,
+            )
         try:
             os.fchmod(descriptor, 0o600)
             os.fsync(root_fd)
-            digest = hashlib.sha256()
-            remaining = record["artifact_size"]
             try:
                 while remaining:
                     chunk = self._read_chunk(source, min(READ_CHUNK_BYTES, remaining))
@@ -831,8 +869,8 @@ class BuildTargetArtifactStore:
     ) -> dict[str, Any]:
         """Durably bind one reserved admission to one verified bundle.
 
-        A new operation needs a stream. Replays may omit it only when a complete
-        ready bundle is retained; supplied replay streams are also consumed and
+        A new or interrupted upload needs the entire stream. Replays may omit
+        it only for a complete ready bundle. Supplied streams are consumed and
         verified. Admission checks occur outside the staging lock so an
         activation callback can safely acquire this store while holding the
         admission lock.
@@ -881,6 +919,7 @@ class BuildTargetArtifactStore:
             bindings_sha256=bindings, artifact_sha256=artifact, allow_completed=True,
         )
         created = False
+        resume = False
         with self._locked() as root_fd:
             records, reserved, metadata_bytes = self._scan(root_fd)
             retained = records.get(operation_id)
@@ -889,13 +928,16 @@ class BuildTargetArtifactStore:
                 self._intent_matches(expected, record)
                 if ".uncertain" in suffixes:
                     raise RuntimeError("Target artifact staging is uncertain and requires reconciliation")
-                if ".ready" not in suffixes or ".bundle" not in suffixes:
+                if ".ready" in suffixes and ".bundle" in suffixes:
+                    self._verify_request(root_fd, record, job, ".bundle")
+                    if source is not None:
+                        self._consume_replay(source, record)
+                elif (initial_status["state"] != "reserved" or source is None
+                      or suffixes - {".intent.json", ".part"}):
                     raise ValueError("Incomplete or ambiguous target artifact evidence is retained")
-                if initial_status["state"] == "completed" and initial_status["artifact_sha256"] != artifact:
-                    raise ValueError("Completed admission is bound to a different artifact")
-                self._verify_request(root_fd, record, job, ".bundle")
-                if source is not None:
-                    self._consume_replay(source, record)
+                else:
+                    created = True
+                    resume = ".part" in suffixes
             else:
                 if initial_status["state"] != "reserved":
                     raise ValueError("A completed admission cannot start fresh artifact staging")
@@ -917,15 +959,19 @@ class BuildTargetArtifactStore:
                     raise TargetArtifactCapacityError(
                         "artifact_record_limit", "Target artifact store lacks retained metadata capacity",
                     )
+                created = True
+
+            if created:
+                assert source is not None
                 try:
-                    self._create_intent(root_fd, expected)
-                    self._write_part(root_fd, expected, source)
+                    if retained is None:
+                        self._create_intent(root_fd, expected)
+                    self._write_part(root_fd, expected, source, resume=resume)
                     self._verify_request(root_fd, expected, job, ".part")
                 except Exception as error:
                     if storage_exhausted(error):
                         self._withdraw(root_fd, operation_id)
                     raise
-                created = True
 
         # Recheck the reservation after consuming and verifying the complete body.
         self._admission(

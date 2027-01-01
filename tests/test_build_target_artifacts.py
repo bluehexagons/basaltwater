@@ -253,29 +253,89 @@ class BuildTargetArtifactStoreTests(unittest.TestCase):
                 self.assertTrue((self.staging_root / (operation_id + ".part")).exists())
                 self.assertFalse((self.staging_root / (operation_id + ".ready")).exists())
                 retry = CountingStream(self.bundle)
-                with self.assertRaisesRegex(ValueError, "Incomplete or ambiguous"):
+                short = size > len(content)
+                with self.assertRaisesRegex(ValueError, "ended" if short else "Incomplete or ambiguous"):
                     self.stage(record, source=retry, artifact_size=size, artifact_sha256=digest)
-                self.assertEqual(retry.read_calls, 0)
+                self.assertEqual(retry.read_calls > 0, short)
 
-    def test_malformed_bundle_and_interrupted_stream_retain_failure_evidence(self) -> None:
+    def test_malformed_bundle_retains_failure_evidence_and_refuses_retry(self) -> None:
         malformed = self.reserve()
         malformed_bytes = b"not-an-artifact"
+        digest = hashlib.sha256(malformed_bytes).hexdigest()
         with self.assertRaises(ValueError):
             self.stage(
-                malformed, source=BytesIO(malformed_bytes), artifact_sha256=hashlib.sha256(
-                    malformed_bytes,
-                ).hexdigest(), artifact_size=len(malformed_bytes),
+                malformed, source=BytesIO(malformed_bytes), artifact_sha256=digest,
+                artifact_size=len(malformed_bytes),
             )
         self.assertTrue((self.staging_root / (malformed["operation_id"] + ".verify")).is_dir())
+        with self.assertRaisesRegex(ValueError, "Incomplete or ambiguous"):
+            self.stage(
+                malformed, source=BytesIO(malformed_bytes), artifact_sha256=digest,
+                artifact_size=len(malformed_bytes),
+            )
 
+    def test_retry_checks_retained_prefix_and_finishes_the_same_reservation(self) -> None:
         interrupted = self.reserve()
         with self.assertRaisesRegex(OSError, "interrupted"):
             self.stage(interrupted, source=FailingStream(self.bundle))
         part = self.staging_root / (interrupted["operation_id"] + ".part")
         self.assertEqual(part.stat().st_size, 12)
         self.assertEqual(stat.S_IMODE(part.stat().st_mode), 0o400)
+        inode = part.stat().st_ino
+        intent = part.with_suffix(".intent.json")
+        retained = intent.stat()
         with self.assertRaisesRegex(ValueError, "Incomplete or ambiguous"):
-            self.stage(interrupted, source=CountingStream(self.bundle))
+            self.stage(interrupted, source=None)
+        changed = CountingStream(self.bundle)
+        with self.assertRaisesRegex(ValueError, "different inputs"):
+            self.stage(interrupted, source=changed, artifact_sha256="a" * 64)
+        self.assertEqual(changed.read_calls, 0)
+        for content in (self.bundle[:8], b"wrong" + self.bundle[5:]):
+            with self.assertRaisesRegex(ValueError, "retained prefix"):
+                self.stage(interrupted, source=BytesIO(content))
+            self.assertEqual(part.read_bytes(), self.bundle[:12])
+            self.assertEqual(stat.S_IMODE(part.stat().st_mode), 0o400)
+        with self.assertRaisesRegex(ValueError, "ended"):
+            self.stage(interrupted, source=BytesIO(self.bundle[:32]))
+        self.assertEqual(part.read_bytes(), self.bundle[:32])
+        part.chmod(0o600)  # Abrupt process death before sealing the partial file.
+        store = BuildTargetArtifactStore(self.staging_root, max_records=1)
+        result = self.stage(interrupted, store=store)
+        self.assertEqual(result, self.stage(interrupted, source=None))
+        self.assertEqual(result["generation"], interrupted["generation"])
+        self.assertEqual(intent.stat().st_ino, retained.st_ino)
+        bundle = part.with_suffix(".bundle")
+        self.assertEqual(bundle.stat().st_ino, inode)
+        self.assertEqual(stat.S_IMODE(bundle.stat().st_mode), 0o400)
+        self.assertEqual(bundle.read_bytes(), self.bundle)
+
+    def test_interrupted_upload_needs_current_admission_and_unambiguous_evidence(self) -> None:
+        record = self.reserve(ttl_seconds=5)
+        with self.assertRaisesRegex(ValueError, "ended"):
+            self.stage(record, source=BytesIO(self.bundle[:10]))
+        part = self.staging_root / (record["operation_id"] + ".part")
+        scratch = part.with_suffix(".verify")
+        scratch.mkdir(mode=0o700)
+        stream = CountingStream(self.bundle)
+        with self.assertRaisesRegex(ValueError, "Incomplete or ambiguous"):
+            self.stage(record, source=stream)
+        scratch.rmdir()
+        self.clock.value += 6
+        with self.assertRaisesRegex(ValueError, "expired"):
+            self.stage(record, source=stream)
+        self.assertEqual(stream.read_calls, 0)
+        self.assertEqual(part.read_bytes(), self.bundle[:10])
+
+    def test_retry_after_intent_creation_still_verifies_entire_stream(self) -> None:
+        record = self.reserve()
+        with patch.object(self.store, "_write_part", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.stage(record)
+        with self.assertRaisesRegex(ValueError, "ended"):
+            self.stage(record, source=BytesIO(self.bundle[:4]))
+        with self.assertRaisesRegex(ValueError, "pinned digest"):
+            self.stage(record, source=BytesIO(self.bundle[:-1] + bytes([self.bundle[-1] ^ 1])))
+        self.assertFalse((self.staging_root / (record["operation_id"] + ".ready")).exists())
 
     def test_descriptor_is_verified_against_the_actual_reserved_request(self) -> None:
         wrong_request = build_request()

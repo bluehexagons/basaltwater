@@ -120,10 +120,19 @@ Each unretired intent counts toward `max_records` and keeps its full reservation
 against `max_bytes`, including after a failed or partial upload. Local
 [role-aware maintenance](../../storage/host-maintenance.md#managed-build-payloads)
 can retire proven superseded completed bundles; current and uncertain releases
-remain protected. A partial stream, failed archive verification, missing
-ready marker, or uncertain post-rename directory sync leaves the intent and
-available evidence in place. That operation cannot be resumed or rebound. A
-published bundle without its ready marker is ambiguous and cannot be replayed.
+remain protected.
+
+An interrupted upload can leave the intent alone or an intent and a file
+shorter than the declared size. With the same current reservation and exact
+intent, the controller resends the entire stream. Under the store lock, the
+target compares the retained prefix byte for byte before appending. It checks
+the full size, EOF, digest, archive and admission again before publication.
+This uses the original reservation and payload slot.
+
+A file at the declared size without a completed stage, failed archive
+verification, missing ready marker on a published bundle, or uncertain
+post-rename directory sync requires inspection.
+The store preserves this evidence and refuses to replay or rebind it.
 A ready-marker write or sync failure adds a retained uncertainty marker when
 the filesystem still accepts writes; that operation also requires
 reconciliation.
