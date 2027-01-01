@@ -207,10 +207,11 @@ After a lost submit reply, query `builder.status(request_id)` with the recorded
 ID. After a lost reservation reply, explicitly call `target.reserve()` with the
 **same key and exact caller-retained inputs** to recover its operation ID; the
 compositor never does this automatically. For an interrupted pre-activation
-stage, the setup retry uses the target's checked exact stage replay. The store
-can acknowledge a ready matching bundle or accept the original upload where
-no intent exists. Incomplete or conflicting stage evidence refuses. For an
-activation interruption, preserve prior receipts and reconcile the observed
+stage, setup retransmits the original artifact. The
+[target store](build-target-artifacts.md#replay-retention-and-recovery)
+can acknowledge a ready matching bundle, start an upload or finish a short
+upload after matching its prefix. Conflicting or ambiguous evidence blocks
+replay. After an activation interruption, preserve prior receipts and reconcile the observed
 operation and release states. The stage resume path leaves activation evidence
 under its existing guard.
 

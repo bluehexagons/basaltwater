@@ -465,16 +465,19 @@ class StageThenProductionTests(unittest.TestCase):
         delivery._current = Mock()
         return delivery
 
-    def deploy(self, domain: str, ref: str = "", **options) -> bytes:
+    def config(self, domain: str, ref: str = "", *, dry_run: bool = False) -> SetupConfig:
         policy = enrollment()
         policy["policy"]["applications"]["site"]["components"] = {
             "web": {"type": "static", "domain": domain, "path": "/"}}
-        config = SetupConfig(
+        return SetupConfig(
             host="host-" + domain, username="agent", system_type="server_web", machine_type="vm", build_on="builder",
             build_target_enrollment=policy, deploy_specs=[[domain, "https://example.com/site.git" + ref]],
             ssh_key="/private/key", ssh_access_sources=["192.0.2.10/32"],
-            dry_run=options.pop("dry_run", False),
+            dry_run=dry_run,
         )
+
+    def deploy(self, domain: str, ref: str = "", **options) -> bytes:
+        config = self.config(domain, ref, dry_run=options.pop("dry_run", False))
         with patch("lib.builds.delivery._validate_job_record", side_effect=lambda job, *_args: job):
             self.assertEqual(build_setup.run_build_setup(config, apply_setup=Mock(return_value=0), **options), 0)
         return self.releases.get(domain, b"")
@@ -516,6 +519,35 @@ class StageThenProductionTests(unittest.TestCase):
         self.assertNotEqual(rebuilt, stage)
         self.assertEqual(self.deploy("stage.example.com"), rebuilt)
         self.assertEqual(len(self.builds), 2)
+
+    def test_saved_deploy_requires_explicit_retry_to_resume_interrupted_reuse(self):
+        import basaltwater
+
+        self.commit("first")
+        stage = self.deploy("stage.example.com")
+        domain = "www.example.com"
+        config = self.config(domain)
+        saved = {"host": config.host, "system_type": config.system_type, "args": config.to_dict()}
+        with patch.dict(os.environ, BASALTWATER_WORKSPACE=str(self.workspace)), \
+             patch.object(basaltwater, "_batch_configs", return_value=[saved]), \
+             patch.object(basaltwater, "save_setup_command"), \
+             patch.object(setup_common, "_run_remote_setup_locked", return_value=0) as apply:
+            def run(*flags):
+                args = basaltwater.parse_deploy_command_args([config.host, "--yes", *flags])
+                return basaltwater.run_deploy_command(args)
+
+            with patch.object(BuildDeliveryController, "_copy_finished_build", side_effect=KeyboardInterrupt):
+                self.assertEqual(run(), 1)
+            self.assertIn("staging_interrupted", self.output.getvalue())
+            apply.reset_mock()  # Initial enrollment ran before the copy started.
+            self.assertEqual(run(), 1)
+            apply.assert_not_called()
+            with patch.object(basaltwater, "store_cli_credentials") as credentials:
+                self.assertEqual(run("--retry-build-setup"), 0, self.output.getvalue())
+                credentials.assert_not_called()
+            apply.assert_called_once()
+        self.assertEqual(self.releases[domain], stage)
+        self.assertEqual(len(self.builds), 1)
 
     def test_tag_after_stage_reuses_when_the_build_ignores_tags(self):
         for policy, builds in (("ignore-tags", 1), ("same-tags", 2)):

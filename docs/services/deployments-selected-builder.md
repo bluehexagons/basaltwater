@@ -86,8 +86,12 @@ for exact identity, permissions and trust requirements.
 
 Use the same Basaltwater release or clean source revision on the controller,
 builder and target. Different preview commits can report the same package
-version. During an upgrade, update the builder first, then update the target
-through setup. The preflight warns if it cannot load the expected worker modules
+version. Finish interrupted setups with the version that started them.
+During an upgrade, update the builder first, then update the target through
+setup. Add `build_reuse` to manifests only once the controller and builder
+both understand it. Older versions reject unknown fields.
+
+The preflight warns if it cannot load the expected worker modules
 on the builder; that warning means worker status was not checked. The separate
 builder capacity inspection is still required. The import probe does not compare
 version numbers, so the absence of a warning does not establish that they match. Compare

@@ -227,8 +227,9 @@ desired, unactivated reservations, extends each expired lease by at most one
 hour, and changes no other ledger fields. The controller confirms the new
 status before staging. Already acknowledged stages are reused. The interrupted
 stage sends the same artifact and IDs, and any remaining builds use their
-original prepared plans. Uncertain activation or incomplete or conflicting
-target artifact evidence still defers to reconciliation.
+original prepared plans. The [target store](build-target-artifacts.md#replay-retention-and-recovery)
+compares a short upload with the retransmitted bytes before continuing.
+Uncertain activation or conflicting publication evidence requires reconciliation.
 
 The same flag handles a verified failed, expired or cancelled build, or an
 unadmitted submission, before activation. Under the controller locks it

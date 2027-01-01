@@ -1406,7 +1406,9 @@ def _execute_patch_config(config: SetupConfig, *, retry_build_setup: bool = Fals
     print()
 
     try:
-        runtime_config = prepare_validated_runtime_config(config)
+        runtime_config = prepare_validated_runtime_config(
+            config, recovering_build_setup=retry_build_setup,
+        )
         from lib.display import print_approval_summary
 
         print_approval_summary(config)
@@ -1432,7 +1434,7 @@ def _execute_patch_config(config: SetupConfig, *, retry_build_setup: bool = Fals
             config, start_time=start_time, success=True, operation="patch",
         )
     try:
-        if not config.dry_run:
+        if not config.dry_run and not retry_build_setup:
             store_cli_credentials(config)
         returncode = run_remote_setup(runtime_config, **build_options)
         if returncode == 0:
