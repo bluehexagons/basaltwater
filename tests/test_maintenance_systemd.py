@@ -11,7 +11,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from lib.maintenance_systemd import configure_maintenance_timer
+from lib.maintenance_systemd import (
+    batch_maintenance_timers,
+    configure_maintenance_timer,
+    flush_maintenance_timers,
+)
 from lib.config import SetupConfig
 from lib import user_rename
 from common import common_steps, storage_maintenance_steps
@@ -335,6 +339,241 @@ class TestMaintenanceTimerCallers(unittest.TestCase):
                 security_steps.configure_auto_restart(SetupConfig("example.test", "agent", "server_web"))
                 self.assertEqual(timer.call_count, int(machine == "vm"))
                 self.assertEqual(hook.call_count, int(machine == "vm" and not dry_run))
+
+
+class TestMaintenanceTimerBatching(unittest.TestCase):
+    def test_batches_multiple_new_timers_into_one_replace_units_transaction(self):
+        with tempfile.TemporaryDirectory() as unit_dir, patch(
+            "lib.maintenance_systemd.SYSTEMD_DIR", unit_dir
+        ), patch("lib.maintenance_systemd.replace_units") as mock_replace:
+            with batch_maintenance_timers():
+                self.assertTrue(configure_maintenance_timer(
+                    service_name="timer-one",
+                    service_desc="Timer one",
+                    timer_desc="Timer one daily",
+                    script_path="/opt/basaltwater/one.py",
+                    schedule="daily",
+                    check_name="One",
+                ))
+                self.assertTrue(configure_maintenance_timer(
+                    service_name="timer-two",
+                    service_desc="Timer two",
+                    timer_desc="Timer two weekly",
+                    script_path="/opt/basaltwater/two.py",
+                    schedule="weekly",
+                    check_name="Two",
+                ))
+                mock_replace.assert_not_called()
+
+            mock_replace.assert_called_once()
+            units = mock_replace.call_args.args[0]
+            self.assertEqual(
+                set(units),
+                {"timer-one.service", "timer-one.timer", "timer-two.service", "timer-two.timer"},
+            )
+            self.assertEqual(
+                mock_replace.call_args.kwargs["activate"],
+                ("timer-one.timer", "timer-two.timer"),
+            )
+            self.assertTrue(mock_replace.call_args.kwargs["preserve_unchanged"])
+
+    def test_reconciles_existing_timers_individually_while_batching_new_ones(self):
+        with tempfile.TemporaryDirectory() as unit_dir, patch(
+            "lib.maintenance_systemd.SYSTEMD_DIR", unit_dir
+        ), patch("lib.maintenance_systemd.replace_units") as mock_replace:
+            (Path(unit_dir) / "existing-timer.timer").write_text("[Unit]\n", encoding="utf-8")
+            with batch_maintenance_timers():
+                configure_maintenance_timer(
+                    service_name="existing-timer",
+                    service_desc="Existing",
+                    timer_desc="Existing daily",
+                    script_path="/opt/basaltwater/existing.py",
+                    schedule="daily",
+                    check_name="Existing",
+                )
+                configure_maintenance_timer(
+                    service_name="new-one",
+                    service_desc="New one",
+                    timer_desc="New one daily",
+                    script_path="/opt/basaltwater/new1.py",
+                    schedule="daily",
+                    check_name="New one",
+                )
+                configure_maintenance_timer(
+                    service_name="new-two",
+                    service_desc="New two",
+                    timer_desc="New two daily",
+                    script_path="/opt/basaltwater/new2.py",
+                    schedule="daily",
+                    check_name="New two",
+                )
+
+            self.assertEqual(mock_replace.call_count, 2)
+            self.assertEqual(
+                mock_replace.call_args_list[0].kwargs["activate"],
+                ("new-one.timer", "new-two.timer"),
+            )
+            self.assertEqual(
+                mock_replace.call_args_list[1].kwargs["activate"],
+                ("existing-timer.timer",),
+            )
+
+    def test_nested_batch_defers_to_outer_scope_and_exception_discards_queue(self):
+        with tempfile.TemporaryDirectory() as unit_dir, patch(
+            "lib.maintenance_systemd.SYSTEMD_DIR", unit_dir
+        ), patch("lib.maintenance_systemd.replace_units") as mock_replace:
+            with self.assertRaisesRegex(RuntimeError, "later step failed"):
+                with batch_maintenance_timers():
+                    with batch_maintenance_timers():
+                        configure_maintenance_timer(
+                            service_name="queued-one",
+                            service_desc="One",
+                            timer_desc="One daily",
+                            script_path="/opt/basaltwater/one.py",
+                            schedule="daily",
+                            check_name="One",
+                        )
+                    mock_replace.assert_not_called()
+                    raise RuntimeError("later step failed")
+            mock_replace.assert_not_called()
+
+    def test_batched_failure_raises_runtime_error(self):
+        with tempfile.TemporaryDirectory() as unit_dir, patch(
+            "lib.maintenance_systemd.SYSTEMD_DIR", unit_dir
+        ), patch("lib.maintenance_systemd.replace_units", side_effect=RuntimeError("verify failed")):
+            with self.assertRaisesRegex(RuntimeError, "Maintenance timer batch failed verification"):
+                with batch_maintenance_timers():
+                    configure_maintenance_timer(
+                        service_name="bad-one",
+                        service_desc="One",
+                        timer_desc="One daily",
+                        script_path="/opt/basaltwater/one.py",
+                        schedule="daily",
+                        check_name="One",
+                    )
+                    configure_maintenance_timer(
+                        service_name="bad-two",
+                        service_desc="Two",
+                        timer_desc="Two daily",
+                        script_path="/opt/basaltwater/two.py",
+                        schedule="daily",
+                        check_name="Two",
+                    )
+
+    def test_remote_setup_flushes_batched_timers_before_maintenance_agent_and_finalization(self):
+        import remote_setup
+        from types import SimpleNamespace
+
+        args = SimpleNamespace(deploy_latest=False, dry_run=False, custom_steps=None, system_type="server_lite")
+        config = SetupConfig(host="localhost", username="agent", system_type="server_lite")
+        events: list[str] = []
+
+        def step_timer_one(_cfg):
+            configure_maintenance_timer(
+                service_name="step-one",
+                service_desc="One",
+                timer_desc="One daily",
+                script_path="/opt/basaltwater/one.py",
+                schedule="daily",
+                check_name="One",
+            )
+            events.append("queued-one")
+
+        def step_timer_two(_cfg):
+            configure_maintenance_timer(
+                service_name="step-two",
+                service_desc="Two",
+                timer_desc="Two daily",
+                script_path="/opt/basaltwater/two.py",
+                schedule="daily",
+                check_name="Two",
+            )
+            events.append("queued-two")
+
+        def fake_agent(_cfg):
+            events.append("maintenance-agent")
+        fake_agent.__module__ = "common.maintenance_agent_steps"
+        fake_agent.__name__ = "configure_maintenance_agent"
+
+        def record_replace(units, *, activate, **_kwargs):
+            events.append("replace:" + ",".join(activate))
+
+        with tempfile.TemporaryDirectory() as unit_dir:
+            with (
+                patch("lib.maintenance_systemd.SYSTEMD_DIR", unit_dir),
+                patch("lib.maintenance_systemd.replace_units", side_effect=record_replace) as mock_replace,
+                patch.object(remote_setup, "detect_os", return_value="Debian"),
+                patch.object(remote_setup, "print_setup_summary"),
+                patch.object(remote_setup, "save_machine_state"),
+                patch.object(remote_setup, "save_setup_config"),
+                patch.object(remote_setup, "_begin_setup_operation"),
+                patch.object(remote_setup, "_transition_setup_operation"),
+                patch.object(remote_setup, "_complete_setup_operation"),
+                patch.object(remote_setup, "_resolve_sudo_policy"),
+                patch.object(
+                    remote_setup,
+                    "get_steps_for_system_type",
+                    return_value=[("One", step_timer_one), ("Two", step_timer_two), ("Agent", fake_agent)],
+                ),
+                patch("plugins.post_setup.build_post_setup_steps", return_value=[]),
+            ):
+                self.assertEqual(remote_setup._run_configured_setup_locked(config, args), 0)
+
+        mock_replace.assert_called_once()
+        self.assertEqual(
+            events,
+            ["queued-one", "queued-two", "replace:step-one.timer,step-two.timer", "maintenance-agent"],
+        )
+
+    def test_cleanup_maintenance_batches_system_and_user_timers_standalone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            unit_dir = Path(directory) / "systemd"
+            unit_dir.mkdir()
+            journal_dir = Path(directory) / "journald.conf.d"
+            journal_file = journal_dir / "basaltwater.conf"
+            with (
+                patch("lib.maintenance_systemd.SYSTEMD_DIR", str(unit_dir)),
+                patch("lib.maintenance_systemd.replace_units") as mock_replace,
+                patch.object(security_steps, "_JOURNAL_CONF_DIR", str(journal_dir)),
+                patch.object(security_steps, "_JOURNAL_CONF_FILE", str(journal_file)),
+                patch.object(security_steps, "run", return_value=unittest.mock.MagicMock(returncode=0)),
+                patch.object(security_steps, "is_dry_run", return_value=False),
+                patch("lib.maintenance_systemd.is_dry_run", return_value=False),
+            ):
+                security_steps.configure_cleanup_maintenance(
+                    SetupConfig(host="localhost", username="agent", system_type="server_lite")
+                )
+
+        mock_replace.assert_called_once()
+        self.assertEqual(
+            mock_replace.call_args.kwargs["activate"],
+            ("cleanup-maintenance.timer", "user-cache-maintenance.timer"),
+        )
+
+    def test_explicit_flush_deduplicates_same_service_name_in_batch(self):
+        with tempfile.TemporaryDirectory() as unit_dir, patch(
+            "lib.maintenance_systemd.SYSTEMD_DIR", unit_dir
+        ), patch("lib.maintenance_systemd.replace_units") as mock_replace:
+            with batch_maintenance_timers():
+                configure_maintenance_timer(
+                    service_name="same-timer",
+                    service_desc="First",
+                    timer_desc="First daily",
+                    script_path="/opt/basaltwater/first.py",
+                    schedule="daily",
+                    check_name="Same",
+                )
+                configure_maintenance_timer(
+                    service_name="same-timer",
+                    service_desc="Second",
+                    timer_desc="Second weekly",
+                    script_path="/opt/basaltwater/second.py",
+                    schedule="weekly",
+                    check_name="Same",
+                )
+                flush_maintenance_timers()
+            mock_replace.assert_called_once()
+            self.assertIn("Description=Second", mock_replace.call_args.args[0]["same-timer.service"])
 
 
 if __name__ == "__main__":

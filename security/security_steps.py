@@ -26,7 +26,7 @@ from lib.atomic_io import write_json_atomic, write_text_atomic
 from lib.audit_rules import audit_permission_syscalls
 from lib.auth_failure_bans import reconcile_fail2ban_jails
 from lib.command_results import command_error
-from lib.maintenance_systemd import configure_maintenance_timer
+from lib.maintenance_systemd import batch_maintenance_timers, configure_maintenance_timer
 from lib.kernel_restart import install_kernel_restart_hook
 from lib.config import SetupConfig
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, JOURNAL_MAX_USE
@@ -2547,38 +2547,39 @@ def configure_cleanup_maintenance(config: SetupConfig) -> None:
         if journal_result.returncode != 0:
             print("  ⚠ Journal limits written but journald could not be restarted")
 
-    configured = configure_maintenance_timer(
-        service_name="cleanup-maintenance",
-        service_desc="Cleanup temporary files and package caches",
-        timer_desc="Cleanup temporary files and package caches (weekly)",
-        script_path="/opt/basaltwater/common/service_tools/cleanup_maintenance.py",
-        schedule="Sun *-*-* 03:30:00",
-        check_name="Cleanup maintenance",
-        randomized_delay="30min",
-        timeout="1h",
-        network_online=False,
-        purpose="job",
-    )
-    if not configured:
-        raise RuntimeError("Cleanup maintenance timer failed verification")
+    with batch_maintenance_timers():
+        configured = configure_maintenance_timer(
+            service_name="cleanup-maintenance",
+            service_desc="Cleanup temporary files and package caches",
+            timer_desc="Cleanup temporary files and package caches (weekly)",
+            script_path="/opt/basaltwater/common/service_tools/cleanup_maintenance.py",
+            schedule="Sun *-*-* 03:30:00",
+            check_name="Cleanup maintenance",
+            randomized_delay="30min",
+            timeout="1h",
+            network_online=False,
+            purpose="job",
+        )
+        if not configured:
+            raise RuntimeError("Cleanup maintenance timer failed verification")
 
-    if config.username == "root":
-        print("  ℹ User cache maintenance skipped for the root account")
-        return
+        if config.username == "root":
+            print("  ℹ User cache maintenance skipped for the root account")
+            return
 
-    user_cache_configured = configure_maintenance_timer(
-        service_name="user-cache-maintenance",
-        service_desc="Prune configured user developer-tool caches",
-        timer_desc="Prune configured user developer-tool caches (daily)",
-        script_path="/opt/basaltwater/common/service_tools/user_cache_launcher.py",
-        script_args=("--user", config.username),
-        isolated_python=True,
-        schedule="*-*-* 07:00:00",
-        check_name="User cache maintenance",
-        randomized_delay="30min",
-        timeout="1h",
-        network_online=False,
-        purpose="job",
-    )
-    if not user_cache_configured:
-        raise RuntimeError("User cache maintenance timer failed verification")
+        user_cache_configured = configure_maintenance_timer(
+            service_name="user-cache-maintenance",
+            service_desc="Prune configured user developer-tool caches",
+            timer_desc="Prune configured user developer-tool caches (daily)",
+            script_path="/opt/basaltwater/common/service_tools/user_cache_launcher.py",
+            script_args=("--user", config.username),
+            isolated_python=True,
+            schedule="*-*-* 07:00:00",
+            check_name="User cache maintenance",
+            randomized_delay="30min",
+            timeout="1h",
+            network_online=False,
+            purpose="job",
+        )
+        if not user_cache_configured:
+            raise RuntimeError("User cache maintenance timer failed verification")

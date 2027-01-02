@@ -68,7 +68,17 @@ from lib.system_types import get_steps_for_system_type
 from lib.deploy_utils import extract_repo_name, repository_stage_name
 from typing import Optional
 from lib.types import StepFunc
+from lib.maintenance_systemd import batch_maintenance_timers, flush_maintenance_timers
 from lib.managed_storage import guarded_setup
+
+# Flush batched maintenance timers before steps that inspect installed timer
+# units, start services reading timer status, or finalize setup state.
+_MAINTENANCE_TIMER_FLUSH_BEFORE_STEPS = frozenset({
+    ("common.web_panel_steps", "configure_web_panel"),
+    ("common.maintenance_agent_steps", "configure_maintenance_agent"),
+    ("common.live_check_steps", "configure_live_check"),
+    ("remote_setup", "_save_setup_state"),
+})
 
 
 REMOTE_AGENT_PAYLOAD_DIR = "/opt/basaltwater/agent_payload"
@@ -852,44 +862,48 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
     report = get_setup_report()
     
     total_steps = len(steps)
-    for i, (name, func) in enumerate(steps, 1):
-        _transition_setup_operation(
-            "applying",
-            {
-                "machine_type": config.machine_type,
-                "system_type": config.system_type,
-                "username": config.username,
-                "step": name,
-                "step_index": i,
-                "step_count": total_steps,
-            },
-        )
-        try:
-            with _show_setup_step(name, (i, total_steps), config=config), machine_type_context(config.machine_type):
-                func(config)
-                if (
-                    not config.custom_steps
-                    and getattr(func, "__module__", "") == "common.common_steps"
-                    and getattr(func, "__name__", "") == "update_and_upgrade_packages"
-                ):
-                    from lib.setup_packages import preinstall_planned_packages
+    timer_batch = batch_maintenance_timers() if not config.custom_steps else nullcontext()
+    with timer_batch:
+        for i, (name, func) in enumerate(steps, 1):
+            step_key = (getattr(func, "__module__", ""), getattr(func, "__name__", ""))
+            _transition_setup_operation(
+                "applying",
+                {
+                    "machine_type": config.machine_type,
+                    "system_type": config.system_type,
+                    "username": config.username,
+                    "step": name,
+                    "step_index": i,
+                    "step_count": total_steps,
+                },
+            )
+            try:
+                if not config.custom_steps and step_key in _MAINTENANCE_TIMER_FLUSH_BEFORE_STEPS:
+                    flush_maintenance_timers()
+                with _show_setup_step(name, (i, total_steps), config=config), machine_type_context(config.machine_type):
+                    func(config)
+                    if (
+                        not config.custom_steps
+                        and step_key == ("common.common_steps", "update_and_upgrade_packages")
+                    ):
+                        from lib.setup_packages import preinstall_planned_packages
 
-                    preinstall_planned_packages(config, steps[i:])
-        except Exception as e:
-            if config.notify_specs:
-                # Step labels and exception messages can include operator input.
-                _send_setup_notification(
-                    notify_specs=config.notify_specs,
-                    system_type=config.system_type,
-                    host=config.host,
-                    success=False,
-                    errors=[f"Step {i} of {total_steps} failed ({type(e).__name__}). Inspect local setup output."],
-                    friendly_name=config.friendly_name,
-                    notification_level=config.notification_level,
-                    strict_https=config.notification_strict_https,
-                    ca_file=config.notification_ca_file,
-                )
-            raise
+                        preinstall_planned_packages(config, steps[i:])
+            except Exception as e:
+                if config.notify_specs:
+                    # Step labels and exception messages can include operator input.
+                    _send_setup_notification(
+                        notify_specs=config.notify_specs,
+                        system_type=config.system_type,
+                        host=config.host,
+                        success=False,
+                        errors=[f"Step {i} of {total_steps} failed ({type(e).__name__}). Inspect local setup output."],
+                        friendly_name=config.friendly_name,
+                        notification_level=config.notification_level,
+                        strict_https=config.notification_strict_https,
+                        ca_file=config.notification_ca_file,
+                    )
+                raise
 
     deferred = deferred_updates(config)
     _print_setup_complete(
