@@ -894,6 +894,81 @@ class TestInstallScript(unittest.TestCase):
                 self.assertEqual(len(calls), 2)
                 self.assertIn("curl", calls[1].split())
 
+    def test_system_debian_prerequisite_install_batches_bootstrap_packages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, _, environment = self._create_fixture(directory)
+            pin = self._system_checkout(environment)
+            environment.update(BASALTWATER_TEST_OS_ID="ubuntu")
+            minimal_bin = Path(directory, "minimal-bin")
+            minimal_bin.mkdir()
+            for name in ("sh", "head", "awk", "basename", "python3", "git", "env", "tr"):
+                (minimal_bin / name).symlink_to(shutil.which(name))
+            for name in ("ssh", "rsync", "sleep"):
+                command = minimal_bin / name
+                command.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                command.chmod(0o755)
+            apt_log = Path(directory, "apt.log")
+            apt = minimal_bin / "apt-get"
+            apt.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_APT_LOG"\n'
+                'case " $* " in *" install "*) exit 79 ;; esac\n',
+                encoding="utf-8",
+            )
+            apt.chmod(0o755)
+            environment["TEST_APT_LOG"] = str(apt_log)
+            environment["PATH"] = os.pathsep.join((str(Path(directory, "bin")), str(minimal_bin)))
+            result = subprocess.run(
+                [
+                    "sh", INSTALL_SCRIPT,
+                    "--install-dir", str(Path(directory, "installed")),
+                    "--shell", "bash",
+                    "--qemu-guest-agent",
+                    *pin,
+                ],
+                env=environment, capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(result.returncode, 79, result.stderr)
+            calls = apt_log.read_text().splitlines()
+            self.assertEqual(len(calls), 2)
+            installed_pkgs = calls[1].split()
+            for pkg in ("curl", "python3-venv", "tar", "bash-completion", "qemu-guest-agent"):
+                self.assertIn(pkg, installed_pkgs)
+
+    def test_cachyos_missing_prerequisites_batch_into_one_pacman_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, _, environment = self._create_fixture(directory)
+            environment.update(BASALTWATER_TEST_NON_ROOT="1", BASALTWATER_TEST_OS_ID="cachyos")
+            root = Path(directory)
+            minimal_bin = root / "minimal-bin"
+            minimal_bin.mkdir()
+            for name in ("sh", "head", "awk", "basename", "python3", "git"):
+                (minimal_bin / name).symlink_to(shutil.which(name))
+            for name in ("ssh", "rsync"):
+                command = minimal_bin / name
+                command.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                command.chmod(0o755)
+            pacman_log = root / "pacman.log"
+            pacman = minimal_bin / "pacman"
+            pacman.write_text(
+                '#!/bin/sh\n'
+                'if [ "$1" = -Q ]; then\n'
+                '    case "$3" in curl|tar) exit 1 ;; *) exit 0 ;; esac\n'
+                'fi\n'
+                'printf "%s\\n" "$*" >> "$TEST_PACMAN_LOG"\n'
+                'exit 77\n',
+                encoding="utf-8",
+            )
+            pacman.chmod(0o755)
+            environment["TEST_PACMAN_LOG"] = str(pacman_log)
+            environment["PATH"] = os.pathsep.join((str(root / "bin"), str(minimal_bin)))
+            result = subprocess.run(
+                ["sh", INSTALL_SCRIPT, "--install-dir", str(root / "installed")],
+                env=environment, capture_output=True, text=True, timeout=20,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            calls = pacman_log.read_text().splitlines()
+            self.assertEqual(calls, ["-S --needed --noconfirm -- curl tar"])
+
     def test_cachyos_local_setup_keeps_the_human_user_without_elevation(self):
         with tempfile.TemporaryDirectory() as directory:
             _home, log_path, environment = self._create_fixture(directory)

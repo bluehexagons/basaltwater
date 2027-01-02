@@ -46,6 +46,12 @@ class TestInstallSystemPackages(unittest.TestCase):
         apt = patch("lib.orchestrator_bootstrap.shutil.which", return_value="/usr/bin/apt-get")
         apt.start()
         self.addCleanup(apt.stop)
+        missing = patch(
+            "lib.orchestrator_bootstrap.missing_packages",
+            side_effect=lambda pkgs: list(pkgs),
+        )
+        self.mock_missing = missing.start()
+        self.addCleanup(missing.stop)
 
     @patch("lib.orchestrator_bootstrap.ensure_debian_package_sources")
     @patch("lib.orchestrator_bootstrap._run_apt_command")
@@ -128,6 +134,54 @@ class TestInstallSystemPackages(unittest.TestCase):
         )
 
         self.assertEqual(result, 1)
+
+    @patch("lib.orchestrator_bootstrap.subprocess.run")
+    @patch("lib.orchestrator_bootstrap.ensure_debian_package_sources")
+    @patch("lib.orchestrator_bootstrap._run_apt_command")
+    @patch("lib.orchestrator_bootstrap.os.geteuid", return_value=0)
+    def test_skips_apt_update_and_install_when_all_packages_are_present(
+        self,
+        _mock_geteuid,
+        mock_run_apt,
+        mock_sources,
+        mock_run,
+    ):
+        self.mock_missing.side_effect = None
+        self.mock_missing.return_value = []
+        mock_run.return_value = unittest.mock.MagicMock(returncode=0)
+
+        result = orchestrator_bootstrap.install_system_packages(
+            "bash",
+            install_qemu_guest_agent=True,
+        )
+
+        self.assertEqual(result, 0)
+        mock_sources.assert_called_once_with()
+        mock_run_apt.assert_not_called()
+        mock_run.assert_called_once_with(
+            ["systemctl", "enable", "--now", "qemu-guest-agent"],
+            check=False,
+        )
+
+    @patch("lib.orchestrator_bootstrap.ensure_debian_package_sources")
+    @patch("lib.orchestrator_bootstrap._run_apt_command")
+    @patch("lib.orchestrator_bootstrap.os.geteuid", return_value=0)
+    def test_installs_only_missing_packages_when_some_are_already_present(
+        self,
+        _mock_geteuid,
+        mock_run_apt,
+        _mock_sources,
+    ):
+        self.mock_missing.side_effect = None
+        self.mock_missing.return_value = ["python3-venv", "bash-completion"]
+        mock_run_apt.side_effect = [0, 0]
+
+        result = orchestrator_bootstrap.install_system_packages("bash")
+
+        self.assertEqual(result, 0)
+        install_args = mock_run_apt.call_args_list[1].args[0]
+        self.assertEqual(install_args[-2:], ["python3-venv", "bash-completion"])
+        self.assertNotIn("git", install_args)
 
 
 class TestRunOrchestratorBootstrap(unittest.TestCase):

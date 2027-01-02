@@ -13,6 +13,7 @@ from typing import Optional
 
 from lib.apt_sources import ensure_debian_package_sources
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
+from lib.remote_utils import ProbeError, missing_packages
 from lib.runtime_source import require_runtime_source
 from lib.system_utils import get_current_username
 from lib.validation import validate_filesystem_path
@@ -201,51 +202,59 @@ def install_system_packages(
         print(f"Error: could not prepare Debian APT sources: {exc}")
         return 1
 
-    print(
-        "Refreshing package lists (APT may wait for another package operation)...",
-        flush=True,
-    )
-    apt_environment = os.environ.copy()
-    apt_environment["DEBIAN_FRONTEND"] = "noninteractive"
-    update_command = [
-        "apt-get",
-        *APT_LOCK_OPTIONS,
-        *APT_UPDATE_OPTIONS,
-        "-o",
-        "Dpkg::Use-Pty=0",
-        "update",
-        "-q",
-    ]
-    update_returncode = _run_apt_command(
-        update_command,
-        apt_environment,
-        "APT package-list update",
-    )
-    if update_returncode != 0:
-        print("Error: failed to update package lists; see the APT output above.")
-        return 1
+    try:
+        missing = missing_packages(packages)
+    except ProbeError:
+        missing = list(packages)
 
-    print("Installing orchestration host packages...", flush=True)
-    install_command = [
-        "apt-get",
-        *APT_LOCK_OPTIONS,
-        "-o",
-        "Dpkg::Use-Pty=0",
-        "install",
-        "-y",
-        "-q",
-        *packages,
-    ]
-    install_returncode = _run_apt_command(
-        install_command,
-        apt_environment,
-        "APT package installation",
-    )
-    if install_returncode != 0:
-        print("Error: failed to install required packages; see the APT output above.")
-        return 1
+    if not missing:
+        print(f"✓ Required system packages already installed: {', '.join(packages)}", flush=True)
+    else:
+        print(
+            "Refreshing package lists (APT may wait for another package operation)...",
+            flush=True,
+        )
+        apt_environment = os.environ.copy()
+        apt_environment["DEBIAN_FRONTEND"] = "noninteractive"
+        update_command = [
+            "apt-get",
+            *APT_LOCK_OPTIONS,
+            *APT_UPDATE_OPTIONS,
+            "-o",
+            "Dpkg::Use-Pty=0",
+            "update",
+            "-q",
+        ]
+        update_returncode = _run_apt_command(
+            update_command,
+            apt_environment,
+            "APT package-list update",
+        )
+        if update_returncode != 0:
+            print("Error: failed to update package lists; see the APT output above.")
+            return 1
 
-    print(f"✓ Installed system packages: {', '.join(packages)}", flush=True)
+        print("Installing orchestration host packages...", flush=True)
+        install_command = [
+            "apt-get",
+            *APT_LOCK_OPTIONS,
+            "-o",
+            "Dpkg::Use-Pty=0",
+            "install",
+            "-y",
+            "-q",
+            *missing,
+        ]
+        install_returncode = _run_apt_command(
+            install_command,
+            apt_environment,
+            "APT package installation",
+        )
+        if install_returncode != 0:
+            print("Error: failed to install required packages; see the APT output above.")
+            return 1
+
+        print(f"✓ Installed system packages: {', '.join(missing)}", flush=True)
 
     if install_qemu_guest_agent:
         print("Starting and enabling qemu-guest-agent...", flush=True)

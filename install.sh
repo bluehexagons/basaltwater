@@ -911,17 +911,43 @@ fi
 EOF
 }
 
+install_cachyos_prerequisites() {
+    set --
+    for package in ca-certificates curl git openssh python rsync tar; do
+        if pacman -Q -- "$package" >/dev/null 2>&1; then
+            continue
+        fi
+        set -- "$@" "$package"
+    done
+    if [ "$#" -gt 0 ]; then
+        run_privileged pacman -S --needed --noconfirm -- "$@" || fail "resolve the pacman error, update CachyOS normally if needed, and rerun"
+    fi
+}
+
+install_debian_prerequisites() {
+    set -- ca-certificates curl git openssh-client python3 rsync
+    if [ "$SYSTEM_INSTALL" -eq 1 ]; then
+        set -- "$@" python3-venv tar
+        if [ "$SHELL_NAME" = "bash" ]; then
+            set -- "$@" bash-completion
+        fi
+        if [ "$INSTALL_QEMU_GUEST_AGENT" -eq 1 ]; then
+            set -- "$@" qemu-guest-agent
+        fi
+    fi
+    run_with_progress run_privileged env DEBIAN_FRONTEND=noninteractive apt-get \
+        -o DPkg::Lock::Timeout=300 \
+        -o Dpkg::Use-Pty=0 \
+        install -y -q \
+        "$@"
+}
+
 if [ "$HOST_OS_ID" = cachyos ] && [ "$missing_prerequisite" -eq 1 ]; then
     command -v pacman >/dev/null 2>&1 || fail "CachyOS prerequisites require pacman"
     printf '%s\n' "Installing missing prerequisites; repository refresh and OS updates remain user-managed."
     # Query each package so reruns retain installed versions even if the sync
     # database is newer. Never use -Sy or -Syu in the installer.
-    for package in ca-certificates curl git openssh python rsync tar; do
-        if pacman -Q -- "$package" >/dev/null 2>&1; then
-            continue
-        fi
-        run_privileged pacman -S --needed --noconfirm -- "$package" || fail "resolve the pacman error, update CachyOS normally if needed, and rerun"
-    done
+    install_cachyos_prerequisites
     check_controller_commands
     if [ "$missing_prerequisite" -eq 1 ]; then
         fail "CachyOS commands are still missing after checking installed packages: $missing_prerequisites. Check PATH and repair any missing package files, then rerun."
@@ -941,11 +967,7 @@ if [ "$HOST_OS_SUPPORTED" -eq 1 ] && [ "$missing_prerequisite" -eq 1 ]; then
         -o Dpkg::Use-Pty=0 \
         update -q || fail "failed to update package lists; see the APT output above"
     printf '%s\n' "Installing bootstrap prerequisites..."
-    run_with_progress run_privileged env DEBIAN_FRONTEND=noninteractive apt-get \
-        -o DPkg::Lock::Timeout=300 \
-        -o Dpkg::Use-Pty=0 \
-        install -y -q \
-        ca-certificates curl git openssh-client python3 rsync
+    install_debian_prerequisites
 fi
 
 require_supported_python
@@ -1070,8 +1092,8 @@ EOF
     flock --exclusive --nonblock 8 || fail "another Basaltwater setup or installation is running"
     exec 9</run/lock/basaltwater-setup.lock
     flock --exclusive --nonblock 9 || fail "another Basaltwater setup or installation is running"
+    INSTALL_KIND=$(validate_install_directory)
 fi
-INSTALL_KIND=$(validate_install_directory)
 if [ "$INSTALL_KIND" = legacy ] && [ "$CHANNEL_SET" -eq 0 ]; then
     fail "select --channel explicitly when replacing a writable legacy checkout"
 fi
@@ -1099,17 +1121,15 @@ if [ "$CHANNEL_SET" -eq 0 ] && [ -f "$INSTALL_DIR/.basaltwater/channel.json" ]; 
 fi
 
 if [ "$INSTALL_KIND" = managed ] && [ -d "$INSTALL_DIR/.git" ]; then
-    for data_name in .basaltwater state deployments worktrees cachyos-t3; do
-        tracked_data=$(source_git -C "$INSTALL_DIR" ls-files -- "$data_name")
+    tracked_data=$(source_git -C "$INSTALL_DIR" ls-files -- .basaltwater state deployments worktrees cachyos-t3)
+    if [ -n "$tracked_data" ]; then
         # The cleanup policy is source-owned; all other files here are private
         # installation state and must never be tracked by the source repository.
-        if [ "$data_name" = .basaltwater ] && [ "$tracked_data" = .basaltwater/cleanup.json ]; then
-            continue
+        tracked_violation=$(printf '%s\n' "$tracked_data" | awk '$0 != ".basaltwater/cleanup.json" { sub(/\/.*/, ""); print; exit }')
+        if [ -n "$tracked_violation" ]; then
+            fail "managed data path is tracked by the source repository: $tracked_violation"
         fi
-        if [ -n "$tracked_data" ]; then
-            fail "managed data path is tracked by the source repository: $data_name"
-        fi
-    done
+    fi
     existing_changes=$(source_git -C "$INSTALL_DIR" status --porcelain -- . \
         ':(exclude).basaltwater' ':(exclude)state' \
         ':(exclude)cachyos-t3' ':(exclude)deployments' ':(exclude)worktrees')
