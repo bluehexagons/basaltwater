@@ -2230,7 +2230,8 @@ def _wait_for_guest_agent(
                 "  Still waiting for qemu-guest-agent "
                 f"({elapsed}s elapsed; cloud-init may still be completing)..."
             )
-        time.sleep(poll_interval)
+        sleep_interval = min(poll_interval, 2) if attempts <= 3 else poll_interval
+        time.sleep(sleep_interval)
 
     print(
         "  ⚠ qemu-guest-agent was not ready after "

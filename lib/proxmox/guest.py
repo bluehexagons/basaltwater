@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import hashlib
 import ipaddress
@@ -1233,6 +1234,7 @@ def _wait_for_guest_ssh(
         f"&& echo READY"
     )
     last_err = ""
+    retry_delays = (1, 1, 2)
     while time.monotonic() < deadline:
         attempts += 1
         result = _ssh_run(
@@ -1256,7 +1258,8 @@ def _wait_for_guest_ssh(
                 f"  Still waiting for {guest_label} SSH "
                 f"({elapsed}s elapsed; cloud-init may still be completing)..."
             )
-        time.sleep(3)
+        sleep_seconds = retry_delays[attempts - 1] if attempts <= len(retry_delays) else 3
+        time.sleep(sleep_seconds)
     raise ProvisionError(
         f"Timed out after {timeout}s waiting for {guest_label} SSH on {target_ip}:22 "
         f"(last probe: {last_err or 'no response'})"
@@ -1299,6 +1302,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 nodes, address = sys.argv[1:]
@@ -1319,21 +1323,34 @@ for node in members:
                     print("ASSIGNED")
                     sys.exit(0)
 
+tcp_state = {"status": "NO_REPLY", "error": None}
+
+
+def _probe_tcp() -> None:
+    try:
+        with socket.create_connection((address, 22), timeout=3):
+            tcp_state["status"] = "IN_USE"
+    except ConnectionRefusedError:
+        tcp_state["status"] = "IN_USE"
+    except TimeoutError:
+        tcp_state["status"] = "NO_REPLY"
+    except OSError as exc:
+        if exc.errno != errno.EHOSTUNREACH:
+            tcp_state["error"] = exc
+        else:
+            tcp_state["status"] = "NO_REPLY"
+
+
+tcp_thread = threading.Thread(target=_probe_tcp, daemon=True)
+tcp_thread.start()
 ping = subprocess.run(["ping", "-c", "1", "-W", "2", address], stdout=subprocess.DEVNULL)
 if ping.returncode == 0:
     print("IN_USE")
 elif ping.returncode == 1:
-    try:
-        with socket.create_connection((address, 22), timeout=3):
-            print("IN_USE")
-    except ConnectionRefusedError:
-        print("IN_USE")
-    except TimeoutError:
-        print("NO_REPLY")
-    except OSError as exc:
-        if exc.errno != errno.EHOSTUNREACH:
-            raise
-        print("NO_REPLY")
+    tcp_thread.join()
+    if tcp_state["error"] is not None:
+        raise tcp_state["error"]
+    print(tcp_state["status"])
 else:
     sys.exit(1)
 """
@@ -1347,17 +1364,24 @@ def require_unused_guest_address(target_ip: str, node_ip: str, user: str, ssh_op
     """
     if not validate_ip_address(target_ip):
         raise ProvisionError("Invalid guest IPv4 address")
-    result = _ssh_run(
-        node_ip, user, ssh_opts,
-        shlex.join(["python3", "-", "/etc/pve/nodes", target_ip]),
-        input_data=_CHECK_GUEST_ADDRESS, quiet=True,
-    )
-    status = (result.stdout or "").strip()
-    if result.returncode or status not in {"ASSIGNED", "IN_USE", "NO_REPLY"}:
-        raise ProvisionError(f"Could not check whether guest address {target_ip} is unused")
-    if status == "ASSIGNED":
-        raise ProvisionError(f"Guest address {target_ip} is already assigned in Proxmox")
-    if status == "IN_USE" or _guest_ssh_reachable_from_controller(target_ip, count_refusal=True):
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        controller_probe = executor.submit(
+            _guest_ssh_reachable_from_controller,
+            target_ip,
+            count_refusal=True,
+        )
+        result = _ssh_run(
+            node_ip, user, ssh_opts,
+            shlex.join(["python3", "-", "/etc/pve/nodes", target_ip]),
+            input_data=_CHECK_GUEST_ADDRESS, quiet=True,
+        )
+        status = (result.stdout or "").strip()
+        if result.returncode or status not in {"ASSIGNED", "IN_USE", "NO_REPLY"}:
+            raise ProvisionError(f"Could not check whether guest address {target_ip} is unused")
+        if status == "ASSIGNED":
+            raise ProvisionError(f"Guest address {target_ip} is already assigned in Proxmox")
+        controller_answered = False if status == "IN_USE" else controller_probe.result()
+    if status == "IN_USE" or controller_answered:
         raise ProvisionError(
             f"A machine already answers at {target_ip}, but no guest on {node_ip} is configured with "
             "that address. Choose a free address, or shut that machine down first"

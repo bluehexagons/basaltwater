@@ -586,6 +586,7 @@ def generate_ssh_key(config: SetupConfig) -> None:
         f"chmod 700 {shlex.quote(ssh_dir)} && "
         f"ssh-keygen -t ed25519 -f {safe_private_key} -N '' -C {safe_comment} && "
         f"chmod 600 {safe_private_key} && chmod 644 {shlex.quote(public_key)}",
+        login_shell=False,
     )
     
     print(f"  ✓ SSH key generated for {config.username} (~/.ssh/id_ed25519)")
@@ -1268,6 +1269,7 @@ def install_node_for_user(
                 user_home,
                 f'{nvm_env} && {install_binary} {target} && nvm use {target} && '
                 f'[ "$(node --version)" = {shlex.quote(target)} ] && nvm alias default {target}',
+                login_shell=False,
             )
             npm_freshness = shlex.join(npm_freshness_args())
             npm_freshness_suffix = f" {npm_freshness}" if npm_freshness else ""
@@ -1275,8 +1277,8 @@ def install_node_for_user(
                 username,
                 user_home,
                 f"{nvm_target_env} && {_PNPM_INSTALL_COMMAND}{npm_freshness_suffix}",
+                login_shell=False,
             )
-            _chown_existing_paths(username, _user_tool_paths(user_home))
             if not _node_baseline_is_usable(username, user_home, nvm_env):
                 raise RuntimeError(
                     "Node.js setup could not restore the node, npm, and pnpm baseline"
@@ -1295,6 +1297,7 @@ def install_node_for_user(
                 user_home,
                 f'{nvm_env} && {install_binary} {target} && nvm use {target} && '
                 f'[ "$(node --version)" = {shlex.quote(target)} ] && nvm alias default {target}',
+                login_shell=False,
             )
             npm_freshness = shlex.join(npm_freshness_args())
             npm_freshness_suffix = f" {npm_freshness}" if npm_freshness else ""
@@ -1302,11 +1305,13 @@ def install_node_for_user(
                 username,
                 user_home,
                 f"{nvm_target_env} && npm install -g npm@latest{npm_freshness_suffix}",
+                login_shell=False,
             )
             _run_as_login_user(
                 username,
                 user_home,
                 f"{nvm_target_env} && {_PNPM_INSTALL_COMMAND}{npm_freshness_suffix}",
+                login_shell=False,
             )
         except (CommandExecutionError, CommandTimeoutError, OSError, RuntimeError) as exc:
             timed_out = isinstance(exc, CommandTimeoutError)
@@ -1343,7 +1348,6 @@ def install_node_for_user(
                 print(guidance, flush=True)
                 return
             raise
-        _chown_existing_paths(username, _user_tool_paths(user_home))
         if not _node_baseline_is_usable(username, user_home, nvm_env):
             raise RuntimeError(
                 "Node.js setup could not verify the refreshed node, npm, and pnpm baseline"
@@ -1362,9 +1366,9 @@ def install_node_for_user(
         user_home,
         f"export NVM_DIR={safe_nvm_dir} && "
         + installer_command("nvm"),
-        check=False
+        check=False,
+        login_shell=False,
     )
-    _chown_existing_paths(username, _user_tool_paths(user_home))
     if result.returncode != 0 or not os.path.exists(nvm_sh):
         raise RuntimeError("nvm installation failed")
     
@@ -1376,6 +1380,7 @@ def install_node_for_user(
         user_home,
         f'{nvm_env} && {install_binary} {target} && nvm use {target} && '
         f'[ "$(node --version)" = {shlex.quote(target)} ] && nvm alias default {target}',
+        login_shell=False,
     )
     
     # Update npm and install pnpm
@@ -1385,15 +1390,16 @@ def install_node_for_user(
         username,
         user_home,
         f"{nvm_target_env} && npm install -g npm@latest{npm_freshness_suffix}",
+        login_shell=False,
     )
     _run_as_login_user(
         username,
         user_home,
         f"{nvm_target_env} && {_PNPM_INSTALL_COMMAND}{npm_freshness_suffix}",
+        login_shell=False,
     )
     
     _ensure_nvm_shell_init(username, user_home)
-    _chown_existing_paths(username, _user_tool_paths(user_home))
     if not _node_baseline_is_usable(username, user_home, nvm_env):
         raise RuntimeError(
             "Node.js setup could not verify the installed node, npm, and pnpm baseline"

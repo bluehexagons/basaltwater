@@ -448,6 +448,54 @@ class TestProvisionedGuestHostKeyEnrollment(unittest.TestCase):
                     self.assertEqual(output.getvalue().strip(), expected)
                 os.unlink(path)
 
+    def test_address_check_runs_ping_and_tcp_probes_concurrently(self):
+        import time as time_module
+
+        with tempfile.TemporaryDirectory() as nodes:
+            for kind in ("qemu-server", "lxc"):
+                os.makedirs(os.path.join(nodes, "node", kind))
+
+            def slow_ping(*_args, **_kwargs):
+                time_module.sleep(0.15)
+                return subprocess.CompletedProcess([], 1)
+
+            def slow_tcp(*_args, **_kwargs):
+                time_module.sleep(0.15)
+                raise TimeoutError()
+
+            t0 = time_module.monotonic()
+            with (
+                patch.object(sys, "argv", ["-", nodes, "192.0.2.4"]),
+                patch("subprocess.run", side_effect=slow_ping),
+                patch("socket.create_connection", side_effect=slow_tcp),
+                redirect_stdout(io.StringIO()) as output,
+            ):
+                exec(_CHECK_GUEST_ADDRESS, {})
+            elapsed = time_module.monotonic() - t0
+            self.assertEqual(output.getvalue().strip(), "NO_REPLY")
+            self.assertLess(elapsed, 0.27)
+
+    @patch("lib.proxmox.guest.require_replaceable_pins")
+    def test_require_unused_guest_address_overlaps_node_and_controller_probes(self, _pins):
+        import time as time_module
+
+        def slow_node(*_args, **_kwargs):
+            time_module.sleep(0.15)
+            return subprocess.CompletedProcess([], 0, "NO_REPLY\n", "")
+
+        def slow_controller(*_args, **_kwargs):
+            time_module.sleep(0.15)
+            return False
+
+        t0 = time_module.monotonic()
+        with (
+            patch("lib.proxmox.guest._ssh_run", side_effect=slow_node),
+            patch("lib.proxmox.guest._guest_ssh_reachable_from_controller", side_effect=slow_controller),
+        ):
+            require_unused_guest_address("192.0.2.40", "192.0.2.10", "root", [])
+        elapsed = time_module.monotonic() - t0
+        self.assertLess(elapsed, 0.27)
+
     @patch("lib.proxmox.guest._ssh_opts", return_value=["node-options"])
     @patch("lib.proxmox.guest._ssh_run")
     @patch("lib.proxmox.guest.pin_verified_ed25519_key")

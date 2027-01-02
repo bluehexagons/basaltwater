@@ -366,9 +366,16 @@ def _remove_resources(directory: Path, recorded: dict[str, str], uid: int) -> bo
     return changed
 
 
-def install_skill_bundle(source: Path, directory: Path, uid: int, gid: int) -> bool:
+def install_skill_bundle(
+    source: Path,
+    directory: Path,
+    uid: int,
+    gid: int,
+    *,
+    source_files: dict[str, tuple[bytes, int]] | None = None,
+) -> bool:
     """Refresh a bundle, preflighting collisions before replacing any files."""
-    files = _source_bundle(source)
+    files = _source_bundle(source) if source_files is None else source_files
     check_skill_path(directory, uid)
     if directory.exists() and not directory.is_dir():
         raise RuntimeError(f"Refusing unsafe agent skill directory: {directory}")

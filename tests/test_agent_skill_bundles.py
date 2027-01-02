@@ -532,6 +532,26 @@ class AgentSkillBundleTests(unittest.TestCase):
         for catalog in (".agents", ".claude"):
             self.assertFalse((home / catalog / "skills/example").exists())
 
+    def test_multi_catalog_install_reads_each_source_bundle_once(self) -> None:
+        home = self.root / "home"
+        home.mkdir()
+        source_root = self.root / "catalog"
+        source_root.mkdir()
+        self.source.rename(source_root / "example")
+        account = SimpleNamespace(pw_dir=str(home), pw_uid=self.uid, pw_gid=self.gid)
+        with (
+            patch("common.agent_steps.pwd.getpwnam", return_value=account),
+            patch("common.agent_steps._source_bundle", wraps=bundles._source_bundle) as load_source,
+            patch("lib.agent.skill_bundles._source_bundle", wraps=bundles._source_bundle) as bundle_load,
+        ):
+            self.assertTrue(install_managed_agent_skills(
+                "agent", ["codex", "claude", "antigravity"], ("example",), source_root=str(source_root),
+            ))
+        self.assertEqual(load_source.call_count, 1)
+        bundle_load.assert_not_called()
+        for catalog in (".agents", ".claude", ".gemini/config"):
+            self.assertTrue((home / catalog / "skills/example/SKILL.md").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

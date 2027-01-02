@@ -25,6 +25,7 @@ from lib.agent.skill_bundles import (
     BASE_AGENT_SKILL_NAMES,
     BROWSER_AGENT_SKILL_NAMES,
     SKILL_AGENT_TOOLS,
+    _source_bundle,
     ensure_skill_directory,
     install_skill_bundle,
     legacy_antigravity_manifest,
@@ -187,6 +188,11 @@ def install_managed_agent_skills(
 
     for skill_name in (*skill_names, *reconcile_skill_names):
         _validate_managed_agent_skill_name(skill_name)
+    source_bundles = (
+        {skill_name: _source_bundle(Path(source_root) / skill_name) for skill_name in dict.fromkeys(skill_names)}
+        if len(catalogs) > 1
+        else None
+    )
     changed = False
     for catalog in catalogs:
         uid, gid = account.pw_uid, account.pw_gid
@@ -201,7 +207,11 @@ def install_managed_agent_skills(
         changed = ensure_skill_directory(skills_root, uid, gid) or changed
         for skill_name in skill_names:
             changed = install_skill_bundle(
-                Path(source_root) / skill_name, skills_root / skill_name, uid, gid,
+                Path(source_root) / skill_name,
+                skills_root / skill_name,
+                uid,
+                gid,
+                source_files=source_bundles[skill_name] if source_bundles is not None else None,
             ) or changed
         for skill_name in set(reconcile_skill_names).difference(skill_names):
             changed = remove_skill_bundle(skills_root / skill_name, uid) or changed
@@ -434,6 +444,7 @@ def _configure_git_default_branch(config: SetupConfig) -> None:
         "git config --global --get init.defaultBranch",
         check=False,
         capture_output=True,
+        login_shell=False,
     )
     if existing.returncode == 0 and (existing.stdout or "").strip():
         print("  Existing Git default branch retained")
@@ -448,6 +459,7 @@ def _configure_git_default_branch(config: SetupConfig) -> None:
         "git config --global init.defaultBranch main",
         check=False,
         capture_output=True,
+        login_shell=False,
     )
     if configured.returncode != 0:
         detail = command_error(configured, "git config failed")
@@ -472,6 +484,7 @@ def install_git_lfs_for_agent_repositories(config: SetupConfig) -> None:
         "git lfs install",
         check=False,
         capture_output=True,
+        login_shell=False,
     )
     if result.returncode != 0:
         detail = command_error(result, "initialization failed")
@@ -483,6 +496,7 @@ def install_git_lfs_for_agent_repositories(config: SetupConfig) -> None:
         "git lfs version",
         check=False,
         capture_output=True,
+        login_shell=False,
     )
     if verification.returncode != 0:
         raise RuntimeError("Git LFS installation could not be verified")
@@ -1349,6 +1363,7 @@ def _configure_github_git_credentials(config: SetupConfig) -> None:
         'else exit 2; fi',
         check=False,
         capture_output=True,
+        login_shell=False,
     )
     if result.returncode == 0:
         print("  Configured git to use GitHub CLI credentials")
@@ -1401,6 +1416,7 @@ def _configured_git_identity_value(config: SetupConfig, key: str) -> str | None:
         f"git config --get {shlex.quote(key)}",
         check=False,
         capture_output=True,
+        login_shell=False,
     )
     if result.returncode == 1:
         return None
@@ -1421,6 +1437,7 @@ def _github_git_identity(config: SetupConfig) -> dict[str, str]:
         f"gh api user --hostname {shlex.quote(config.git_host)}",
         check=False,
         capture_output=True,
+        login_shell=False,
     )
     if result.returncode != 0:
         detail = command_error(result, "GitHub API request failed")
@@ -1471,6 +1488,7 @@ def _set_git_identity_value(config: SetupConfig, key: str, value: str) -> None:
         f"git config --global {shlex.quote(key)} {shlex.quote(value)}",
         check=False,
         capture_output=True,
+        login_shell=False,
     )
     if result.returncode != 0:
         detail = command_error(result, "git config failed")
@@ -1744,7 +1762,7 @@ def prepare_agent_workspace(config: SetupConfig) -> None:
         _give_agent_workspace(config, path)
     quoted = shlex.quote(path)
     if _run_as_login_user(config.username, home, f"test -d {quoted} -a -w {quoted} -a -x {quoted}",
-                          check=False).returncode:
+                          check=False, login_shell=False).returncode:
         print(f"  ! {config.username} cannot create repositories in {path}. "
               "Check the owner and permissions of that directory and the ones above it")
 
@@ -1778,6 +1796,7 @@ def clone_agent_repositories(config: SetupConfig) -> None:
                 f"git -C {shlex.quote(destination)} remote get-url origin",
                 check=False,
                 capture_output=True,
+                login_shell=False,
             )
             actual_url = (result.stdout or "").strip().rstrip("/").removesuffix(".git")
             expected_url = git_url.rstrip("/").removesuffix(".git")
@@ -1793,6 +1812,7 @@ def clone_agent_repositories(config: SetupConfig) -> None:
                 config.username, get_user_home(config.username),
                 github_clone_command(git_url, destination),
                 check=False, capture_output=True, command_stdout_only=True,
+                login_shell=False,
             )
             for warning in (result.stdout or "").splitlines():
                 if warning not in github_warnings:
@@ -1803,6 +1823,7 @@ def clone_agent_repositories(config: SetupConfig) -> None:
                 config.username, get_user_home(config.username),
                 f"GIT_TERMINAL_PROMPT=0 git clone -- {shlex.quote(git_url)} {shlex.quote(destination)}",
                 check=False, capture_output=True,
+                login_shell=False,
             )
         if result.returncode != 0:
             detail = command_error(result, "clone failed")
@@ -1845,6 +1866,7 @@ def reconcile_agent_storage(config: SetupConfig) -> None:
             shlex.join(command),
             check=False,
             capture_output=True,
+            login_shell=False,
         )
     output_parts = (result.stdout,) if result.returncode == 0 else (
         result.stdout,
