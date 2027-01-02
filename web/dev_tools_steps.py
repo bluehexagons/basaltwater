@@ -24,4 +24,5 @@ def configure_auto_update_node(config: SetupConfig) -> None:
         user=config.username,
         environment={ECOSYSTEM_AUTO_UPGRADE_ENV: "0"},
         purpose="auto-update",
+        batch=False,
     )

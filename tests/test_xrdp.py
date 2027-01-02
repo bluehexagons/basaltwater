@@ -669,17 +669,16 @@ class TestInstallXrdp(unittest.TestCase):
     @patch("desktop.xrdp_steps.os.path.isfile", return_value=True)
     @patch("desktop.xrdp_steps.run")
     @patch("desktop.xrdp_steps._install_xrdp_packages", side_effect=RuntimeError("reached XRDP transaction"))
-    def test_backports_update_is_scoped_when_managed_sources_file_exists(self, install, mock_run, _isfile, _os_id):
+    def test_backports_update_includes_dependency_sources_even_when_managed_file_exists(self, install, mock_run, _isfile, _os_id):
         self.backports.return_value = True
         mock_run.return_value = Mock(returncode=0)
         config = SetupConfig(host="vm", username="testuser", system_type="workstation_dev")
         with self.assertRaisesRegex(RuntimeError, "reached XRDP transaction"):
             install_xrdp(config)
-        cmd = mock_run.call_args.args[0]
-        self.assertEqual(cmd[:3], ["apt-get", "update", "-qq"])
-        self.assertIn("Dir::Etc::sourcelist=/etc/apt/sources.list.d/basaltwater-xrdp.sources", cmd)
-        self.assertIn("Dir::Etc::sourceparts=-", cmd)
-        self.assertIn("--no-list-cleanup", cmd)
+        mock_run.assert_called_once_with(
+            ["apt-get", "update", "-qq", "-o", "DPkg::Lock::Timeout=300", "-o", "APT::Update::Error-Mode=any"],
+            check=False,
+        )
         install.assert_called_once_with(("xrdp", "xorgxrdp"), minimum_versions=_XRDP_BACKPORTS_MINIMUM)
 
     @patch("desktop.xrdp_steps.run")

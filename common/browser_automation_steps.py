@@ -534,7 +534,6 @@ def _install_browser(config: SetupConfig, *, root: Path, version: str, engine: s
         'test -x "$browser_path" && '
         f"mkdir -p \"$HOME/.cache/ms-playwright\" && "
         f"printf '%s\\n' {shlex.quote(version)} > \"{browser_marker}\"",
-        login_shell=False,
     )
     return True
 

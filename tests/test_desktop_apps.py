@@ -98,14 +98,7 @@ class TestDesktopApps(unittest.TestCase):
             )
         )
         self.assertFalse(any("extrepo" in str(command) for command in commands))
-        update_commands = [
-            command for command in commands
-            if isinstance(command, list) and "update" in command
-        ]
-        self.assertEqual(len(update_commands), 1)
-        self.assertIn(f"Dir::Etc::sourcelist={VSCODE_SOURCES}", update_commands[0])
-        self.assertIn("Dir::Etc::sourceparts=-", update_commands[0])
-        self.assertIn("--no-list-cleanup", update_commands[0])
+        self.assertIn(["apt-get", "-o", "DPkg::Lock::Timeout=300", "update", "-qq"], commands)
         self.assertIn("apt-get install -y -qq code", commands)
         mock_write.assert_called_once_with(
             VSCODE_SOURCES,

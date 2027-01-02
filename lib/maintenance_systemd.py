@@ -32,6 +32,12 @@ class _PendingMaintenanceTimer:
     trigger_summary: str
     unit_dir: str
 
+    def exists(self) -> bool:
+        return any(
+            os.path.lexists(os.path.join(self.unit_dir, f"{self.service_name}.{kind}"))
+            for kind in ("service", "timer")
+        )
+
 
 _PENDING_TIMER_BATCH: ContextVar[list[_PendingMaintenanceTimer] | None] = ContextVar(
     "_PENDING_TIMER_BATCH",
@@ -64,9 +70,8 @@ def flush_maintenance_timers() -> None:
     Timers whose unit files do not yet exist on disk (initial setup) are
     installed in one recoverable ``replace_units`` transaction so systemd runs
     one ``systemd-analyze verify`` and one ``systemctl daemon-reload`` instead
-    of one per timer. Timers that already exist on disk are reconciled
-    individually so ``preserve_unchanged=True`` avoids disturbing healthy
-    schedules on reruns.
+    of one per timer. Recheck whether any files appeared since queueing and
+    reconcile those units individually to preserve healthy schedules.
     """
     pending = _PENDING_TIMER_BATCH.get()
     if not pending:
@@ -82,9 +87,7 @@ def flush_maintenance_timers() -> None:
         new_entries: list[_PendingMaintenanceTimer] = []
         existing_entries: list[_PendingMaintenanceTimer] = []
         for entry in entries:
-            service_path = os.path.join(unit_dir, f"{entry.service_name}.service")
-            timer_path = os.path.join(unit_dir, f"{entry.service_name}.timer")
-            if os.path.lexists(service_path) or os.path.lexists(timer_path):
+            if entry.exists():
                 existing_entries.append(entry)
             else:
                 new_entries.append(entry)
@@ -178,6 +181,7 @@ def configure_maintenance_timer(
     persistent: bool = True,
     network_online: bool = True,
     purpose: str = "maintenance",
+    batch: bool = True,
 ) -> bool:
     """Install, enable, and verify a systemd timer for a maintenance script.
 
@@ -185,6 +189,8 @@ def configure_maintenance_timer(
     definitions are staged. This avoids the maintenance gap caused by deleting
     working units before replacements have been written and loaded. Healthy,
     unchanged loaded groups retain their timer schedule without writes/restarts.
+    In a batch scope, new units may be verified at flush time. Pass
+    ``batch=False`` when the caller handles installation failures locally.
     """
     validate_service_name_uniqueness(service_name, [])
     validate_filesystem_path(script_path, must_exist=False)
@@ -326,14 +332,16 @@ WantedBy=timers.target
         unit_dir=SYSTEMD_DIR,
     )
     pending = _PENDING_TIMER_BATCH.get()
-    if pending is not None:
-        for index, existing in enumerate(pending):
-            if existing.service_name == service_name and existing.unit_dir == SYSTEMD_DIR:
-                pending[index] = entry
-                break
-        else:
-            pending.append(entry)
-        print(f"  ✓ Queued {check_name} {purpose} timer ({trigger_summary})")
-        return True
+    if pending is None:
+        return _apply_single_timer(entry)
 
-    return _apply_single_timer(entry)
+    for index, existing in enumerate(pending):
+        if existing.service_name == service_name and existing.unit_dir == SYSTEMD_DIR:
+            del pending[index]
+            break
+    if not batch or entry.exists():
+        return _apply_single_timer(entry)
+
+    pending.append(entry)
+    print(f"  ✓ Queued {check_name} {purpose} timer ({trigger_summary})")
+    return True

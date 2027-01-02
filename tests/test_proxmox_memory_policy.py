@@ -360,17 +360,18 @@ class TestGuestMemoryCapacity(unittest.TestCase):
         from contextlib import redirect_stdout
         import shlex
         import subprocess
-        import time as time_module
+        from threading import Barrier
 
         resources = [
             {"node": "pve1", "status": "running", "type": guest_type, "vmid": vmid}
             for guest_type, vmid in (("qemu", 100), ("lxc", 101))
         ]
         executed: list[list[str]] = []
+        probes_ready = Barrier(2, timeout=5)
 
         def fake_subprocess_run(cmd, **_kwargs):
             executed.append(list(cmd))
-            time_module.sleep(0.1)
+            probes_ready.wait()
             if cmd[-2:] == ["--current", "1"]:
                 output = "memory: 8192\nballoon: 4096\n"
             else:
@@ -391,9 +392,7 @@ class TestGuestMemoryCapacity(unittest.TestCase):
             return MagicMock(returncode=0, stdout=out.getvalue(), stderr="")
 
         command.side_effect = response
-        t0 = time_module.monotonic()
         allocations = _running_guest_memory("192.0.2.10", "root", [], "pve1")
-        elapsed = time_module.monotonic() - t0
         self.assertEqual([item.maximum_mib for item in allocations], [8192, 8192])
         self.assertEqual([item.minimum_mib for item in allocations], [4096, 0])
         self.assertEqual(command.call_count, 2)
@@ -401,7 +400,6 @@ class TestGuestMemoryCapacity(unittest.TestCase):
             sorted(executed),
             [["pct", "config", "101", "--current", "1"], ["qm", "config", "100", "--current", "1"]],
         )
-        self.assertLess(elapsed, 0.19)
 
     @patch("lib.proxmox.vm._ssh_run")
     def test_incomplete_guest_inventory_blocks_capacity_check(self, command):

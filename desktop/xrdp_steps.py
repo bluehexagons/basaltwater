@@ -41,7 +41,6 @@ _XRDP_CONFIG_MARKER = "; Managed by Basaltwater"
 _XRDP_FRONTEND_DROPIN = Path("/etc/systemd/system/xrdp.service.d/90-basaltwater-frontend.conf")
 _XRDP_FRONTEND_DROPIN_MARKER = "# Managed by Basaltwater\n"
 _XRDP_APPARMOR_LOCAL = "/etc/apparmor.d/local/Xorg"
-_XRDP_BACKPORTS_SOURCES = "/etc/apt/sources.list.d/basaltwater-xrdp.sources"
 # Upstream completes the December 2026 advisory fixes in 0.10.8.
 _XRDP_ADVISORY_FIX_VERSION = "0.10.8"
 _XRDP_BACKPORTS_MINIMUM = (("xrdp", _XRDP_ADVISORY_FIX_VERSION), ("xorgxrdp", "1:0.10.5"))
@@ -609,14 +608,9 @@ def install_xrdp(config: SetupConfig) -> None:
             packages_to_install = tuple(dict.fromkeys(("xrdp", "xorgxrdp", *missing)))
     if packages_to_install:
         if use_backports:
-            update_command = ["apt-get", "update", "-qq", *APT_LOCK_OPTIONS, *APT_UPDATE_OPTIONS]
-            if os.path.isfile(_XRDP_BACKPORTS_SOURCES):
-                update_command.extend([
-                    "-o", f"Dir::Etc::sourcelist={_XRDP_BACKPORTS_SOURCES}",
-                    "-o", "Dir::Etc::sourceparts=-",
-                    "--no-list-cleanup",
-                ])
-            update = run(update_command, check=False)
+            # Operators can enable backports in their own source file. The
+            # transaction can also need dependencies from the base repositories.
+            update = run(["apt-get", "update", "-qq", *APT_LOCK_OPTIONS, *APT_UPDATE_OPTIONS], check=False)
             if update.returncode:
                 raise RuntimeError("could not refresh Debian Trixie backports metadata")
             _install_xrdp_packages(packages_to_install, minimum_versions=_XRDP_BACKPORTS_MINIMUM)

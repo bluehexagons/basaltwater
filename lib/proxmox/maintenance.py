@@ -11,6 +11,7 @@ from typing import Optional
 
 from lib.command_results import command_error
 from lib.proxmox.backup import BackupCoverage, collect_backup_coverage
+from lib.proxmox.guest import parse_storage_status
 from lib.proxmox.hosts import ProxmoxHost
 from lib.proxmox.manage import ContainerInfo
 from lib.proxmox.memory import (
@@ -21,7 +22,7 @@ from lib.proxmox.memory import (
 from lib.proxmox.storage_health import CommandRunner, SMARTD_JOURNAL_LIMIT, read_smartd_sample
 from lib.ssh_utils import build_ssh_command, get_ssh_control_path, ssh_batch_mode
 from lib.remote_utils import run
-from lib.validation import validate_no_control_characters, validate_positive_integer, validate_proxmox_storage_name
+from lib.validation import validate_no_control_characters, validate_positive_integer
 
 
 MIN_ROOT_FREE_BYTES = 4 * 1024 ** 3
@@ -202,32 +203,6 @@ def _format_task(task: dict[str, object]) -> str:
     user = str(task.get("user") or "").strip()
     label = f"{task_type}:{task_id}" if task_id else task_type
     return f"{label} ({user})" if user else label
-
-
-def _parse_storage_status(stdout: str) -> tuple[dict[str, str], list[dict]]:
-    """Validate the complete node storage API response before trusting it."""
-    payload = json.loads(stdout)
-    if not isinstance(payload, list):
-        raise ValueError("Storage response was not a JSON list")
-    states: dict[str, str] = {}
-    for entry in payload:
-        if not isinstance(entry, dict):
-            raise ValueError("Storage response contains an invalid entry")
-        name = entry.get("storage")
-        if not isinstance(name, str):
-            raise ValueError("Storage response contains an invalid name")
-        validate_proxmox_storage_name(name)
-        if name in states:
-            raise ValueError(f"Storage response repeats {name}")
-        for flag in ("enabled", "active"):
-            value = entry.get(flag)
-            if type(value) not in (int, bool) or value not in (0, 1):
-                raise ValueError(f"Storage {name} has invalid {flag} data")
-        states[name] = (
-            "disabled" if not entry["enabled"]
-            else "active" if entry["active"] else "inactive"
-        )
-    return states, payload
 
 
 def _parse_guest_inventory(stdout: str, guest_type: str) -> list[ContainerInfo]:
@@ -768,7 +743,7 @@ def collect_maintenance_report(
             report.errors.append(f"Could not read storage status: {_failure_detail(storage)}")
         else:
             try:
-                report.storage_states, storage_entries = _parse_storage_status(storage.stdout)
+                report.storage_states, storage_entries = parse_storage_status(storage.stdout)
             except (TypeError, ValueError) as exc:
                 report.errors.append(f"Could not parse storage status: {exc}")
             else:

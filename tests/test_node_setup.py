@@ -132,6 +132,7 @@ class TestNodeSetup(unittest.TestCase):
             user="user",
             environment={ECOSYSTEM_AUTO_UPGRADE_ENV: "0"},
             purpose="auto-update",
+            batch=False,
         )
 
     @patch("common.common_steps.open", new_callable=mock_open, read_data="")
@@ -170,7 +171,7 @@ class TestNodeSetup(unittest.TestCase):
         pnpm_command = next(command for command in npm_commands if "npm install -g pnpm" in command)
         self.assertIn("--ignore-scripts=false --allow-scripts=pnpm", pnpm_command)
         self.assertTrue(all("HOME=/home/user USER=user LOGNAME=user" in command for command in npm_commands))
-        self.assertTrue(all("bash -c " in command for command in npm_commands))
+        self.assertTrue(all("bash -lc " in command for command in npm_commands))
         self.assertTrue(any("vendor_installer.py nvm --accept-vendor-channel" in command for command in commands))
         shell_env.assert_called_once_with("user", "/home/user")
 

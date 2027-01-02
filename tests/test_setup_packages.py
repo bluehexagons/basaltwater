@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from basaltwater import create_basaltwater_parser
 from lib.config import SetupConfig
+from lib.remote_utils import CommandTimeoutError, ProbeError
 from lib.setup_packages import _planned_step_packages, preinstall_planned_packages
 from lib.system_types import get_steps_for_system_type
 
@@ -162,6 +163,7 @@ class TestSetupPackages(unittest.TestCase):
         self.assertIn("sudo", cmd)
         self.assertIn("python3-venv", cmd)
         self.assertIn("libatomic1", cmd)
+        self.assertIn("--no-remove", cmd)
         self.assertEqual(mock_run.call_args.kwargs["check"], False)
         self.assertEqual(mock_run.call_args.kwargs["env"]["DEBIAN_FRONTEND"], "noninteractive")
 
@@ -176,6 +178,32 @@ class TestSetupPackages(unittest.TestCase):
             preinstall_planned_packages(config, steps)
 
         mock_run.assert_called_once()
+
+    def test_preinstall_timeout_and_probe_error_leave_packages_to_owning_steps(self):
+        config = _parsed_config("server_dev", "localhost", "dev", "--python")
+        steps = get_steps_for_system_type(config)
+        with patch("lib.setup_packages.file_contains", return_value=False):
+            with (
+                patch("lib.setup_packages.missing_packages", return_value=["sudo", "locales"]),
+                patch("lib.setup_packages.run", side_effect=CommandTimeoutError("apt-get", 30)) as run,
+            ):
+                preinstall_planned_packages(config, steps)
+                run.assert_called_once()
+            with (
+                patch("lib.setup_packages.missing_packages", side_effect=ProbeError("unavailable")),
+                patch("lib.setup_packages.run") as run,
+            ):
+                preinstall_planned_packages(config, steps)
+                run.assert_not_called()
+
+    def test_packages_that_can_start_network_services_stay_in_owning_steps(self):
+        from common.common_steps import install_mail_utils
+        from desktop.desktop_environment_steps import install_smbclient
+
+        config = SetupConfig("localhost", "dev", "workstation_dev", include_desktop=True,
+                             notify_specs=[["mailbox", "user@example.test"]])
+        standard, _ = _planned_step_packages(config, [("Mail", install_mail_utils), ("SMB", install_smbclient)])
+        self.assertEqual([packages for _, packages in standard], [("cifs-utils", "smbclient")])
 
     def test_preinstall_skips_dry_run_and_custom_steps(self):
         for kwargs in (

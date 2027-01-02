@@ -391,7 +391,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
 
         self.assertTrue(changed)
         self.assertEqual(run_as_user.call_count, 2)
-        self.assertFalse(run_as_user.call_args_list[1].kwargs["login_shell"])
+        self.assertTrue(run_as_user.call_args_list[1].kwargs.get("login_shell", True))
         install_command = run_as_user.call_args_list[1].args[2]
         self.assertIn(
             f'browser_path="$({browser_automation_steps.SYSTEM_NODE} -e ',
@@ -405,16 +405,17 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
         self.assertLess(install_command.index("/usr/bin/cmp"), install_command.index(".installed"))
 
     def test_resolve_playwright_release_caches_shared_dependencies_and_fetches_in_parallel(self) -> None:
-        import time as time_module
+        from threading import Barrier
 
         b = browser_automation_steps
         integrity = "sha512-" + "A" * 86 + "=="
         calls: list[tuple[str, str]] = []
+        probes_ready = Barrier(2, timeout=5)
 
         def fake_metadata(name: str, selector: str) -> dict:
             calls.append((name, selector))
             if name in {"playwright", "playwright-core"}:
-                time_module.sleep(0.12)
+                probes_ready.wait()
                 return {"name": name, "version": selector, "dist": {"integrity": integrity}}
             if name == "@playwright/mcp":
                 return {
@@ -430,17 +431,14 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
                 "dist": {"integrity": integrity},
             }
 
-        t0 = time_module.monotonic()
         with patch.object(b, "_npm_metadata", side_effect=fake_metadata), b._npm_metadata_cache():
             mcp = b._resolve_playwright_release(stable=False)
             stable = b._resolve_playwright_release(stable=True)
-        elapsed = time_module.monotonic() - t0
 
         self.assertEqual(mcp["playwright"], ("1.52.0", integrity))
         self.assertEqual(stable["playwright-core"], ("1.52.0", integrity))
         # playwright and playwright-core are fetched once (in parallel) and reused by stable=True.
         self.assertEqual(len(calls), 4)
-        self.assertLess(elapsed, 0.22)
 
     def test_opencode_registration_merges_existing_configuration(self) -> None:
         config = _config("opencode")

@@ -9,7 +9,7 @@ from lib.config import SetupConfig
 from lib.machine_state import is_container
 from lib.maintenance_defaults import APT_LOCK_OPTIONS
 from lib.privilege_setup import broker_enabled
-from lib.remote_utils import file_contains, is_dry_run, is_package_installed, missing_packages, run
+from lib.remote_utils import ProbeError, file_contains, is_dry_run, is_package_installed, missing_packages, run
 from lib.software_requests import (
     AV_TOOL_PACKAGES,
     GL_TOOL_PACKAGES,
@@ -101,9 +101,6 @@ def _planned_step_packages(
             standard.append((step_id, AV_TOOL_PACKAGES))
         elif key == ("common.common_steps", "install_gl_tools"):
             standard.append((step_id, GL_TOOL_PACKAGES))
-        elif key == ("common.common_steps", "install_mail_utils"):
-            if any(spec[0] == "mailbox" for spec in config.notify_specs or ()):
-                standard.append((step_id, ("bsd-mailx",)))
         elif key == ("common.godot_steps", "install_godot"):
             godot_packages = ["curl", "ca-certificates", "libfontconfig1"]
             if "web" in (config.godot_bundles or ()):
@@ -151,8 +148,8 @@ def _planned_step_packages(
             if config.harden_agent:
                 no_recommends.append((step_id, ("bubblewrap", "socat")))
         elif key == ("desktop.desktop_environment_steps", "install_smbclient"):
-            packages = ("cifs-utils", "smbclient", "gvfs-backends") if config.include_desktop else ("cifs-utils", "smbclient")
-            standard.append((step_id, packages))
+            # gvfs-backends can pull in the wsdd daemon through Recommends.
+            standard.append((step_id, ("cifs-utils", "smbclient")))
         elif key == ("desktop.xrdp_steps", "install_xrdp"):
             no_recommends.append((step_id, _SESSION_RUNTIME_PACKAGES))
         elif key == ("desktop.apps_steps", "install_remmina"):
@@ -202,20 +199,20 @@ def _preinstall_group(
     step_packages: Sequence[tuple[str, tuple[str, ...]]],
     *,
     recommends: bool,
-) -> list[str]:
+) -> None:
     """Install missing packages in one APT call when multiple steps benefit."""
     ordered = list(dict.fromkeys(package for _step, packages in step_packages for package in packages))
     if not ordered:
-        return []
+        return
     missing = missing_packages(ordered)
     if not missing:
-        return []
+        return
     missing_set = set(missing)
     contributing_steps = sum(
         1 for _step, packages in step_packages if missing_set.intersection(packages)
     )
     if contributing_steps < 2:
-        return []
+        return
 
     label = "planned" if recommends else "planned minimal"
     print(f"  Batch-installing {len(missing)} {label} packages across {contributing_steps} setup steps...", flush=True)
@@ -225,6 +222,7 @@ def _preinstall_group(
         "install",
         "-y",
         "-qq",
+        "--no-remove",
         *_DPKG_NONINTERACTIVE_OPTIONS,
         *(("--no-install-recommends",) if not recommends else ()),
         *missing,
@@ -237,8 +235,6 @@ def _preinstall_group(
             "each setup step will handle its own required packages",
             flush=True,
         )
-        return []
-    return missing
 
 
 def preinstall_planned_packages(
@@ -252,6 +248,13 @@ def preinstall_planned_packages(
     """
     if is_dry_run() or config.dry_run or config.custom_steps:
         return
-    standard, no_recommends = _planned_step_packages(config, steps)
-    _preinstall_group(standard, recommends=True)
-    _preinstall_group(no_recommends, recommends=False)
+    try:
+        standard, no_recommends = _planned_step_packages(config, steps)
+        _preinstall_group(standard, recommends=True)
+        _preinstall_group(no_recommends, recommends=False)
+    except (OSError, ProbeError) as exc:
+        print(
+            f"  ℹ Batched package pre-install interrupted ({type(exc).__name__}); "
+            "each setup step will handle its own required packages",
+            flush=True,
+        )

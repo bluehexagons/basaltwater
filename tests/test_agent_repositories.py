@@ -50,6 +50,7 @@ class AgentRepositoryTests(unittest.TestCase):
                 self.assertEqual(shlex.split(command)[:2], ["/usr/bin/python3", "-I"])
                 self.assertEqual(shlex.split(command)[-1], str(Path(home) / "repos" / Path(url).stem))
                 self.assertTrue(call.kwargs["command_stdout_only"])
+                self.assertTrue(call.kwargs.get("login_shell", True))
 
     def prepare_workspace(self, config, *, writable=True, clone=False):
         """Run one setup step as a stand-in for root, and return the new owners and the output."""

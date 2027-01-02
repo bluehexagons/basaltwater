@@ -463,7 +463,6 @@ def _rebuild_t3_native_runtime(
             check=False,
             capture_output=True,
             timeout=_T3_NATIVE_REBUILD_TIMEOUT,
-            login_shell=False,
         )
     if result.returncode != 0:
         detail = _t3_command_failure_detail(result)
@@ -887,7 +886,7 @@ def _t3_preflight_install_release(username: str, home: str, node_bin: str, datab
         result = _run_as_login_user(
             username, home, f'export PATH={shlex.quote(node_bin)}:"$PATH" && {command}',
             check=False, capture_output=True, timeout=_T3_INSTALL_PREFLIGHT_TIMEOUT,
-            command_stdout_only=True, login_shell=False,
+            command_stdout_only=True,
         )
         payload = json.loads(result.stdout or "") if result.returncode == 0 else None
     except (OSError, TypeError, ValueError) as exc:
@@ -1374,7 +1373,6 @@ def _install_locked_t3_service(
                     f"{install_command}",
                     check=False,
                     capture_output=True,
-                    login_shell=False,
                 )
             if result.returncode != 0:
                 detail = _t3_command_failure_detail(result)

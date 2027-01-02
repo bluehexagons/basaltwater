@@ -33,7 +33,7 @@ from lib.ssh_utils import (
     ssh_process_timeout,
 )
 from lib.types import StrList
-from lib.validation import validate_filesystem_path, validate_network_interface_name
+from lib.validation import validate_filesystem_path, validate_network_interface_name, validate_proxmox_storage_name
 from lib.validators import validate_host, validate_ip_address, validate_username
 from lib.vm_storage import storage_disk_serials
 
@@ -794,98 +794,47 @@ def _resolve_storage_pool(
     )
 
 
+def parse_storage_status(stdout: str) -> tuple[dict[str, str], list[dict]]:
+    """Validate a node storage API response before using pool states."""
+    payload = parse_json(stdout)
+    if not isinstance(payload, list):
+        raise ValueError("Storage response was not a JSON list")
+    states: dict[str, str] = {}
+    for entry in payload:
+        if not isinstance(entry, dict):
+            raise ValueError("Storage response contains an invalid entry")
+        name = entry.get("storage")
+        if not isinstance(name, str):
+            raise ValueError("Storage response contains an invalid name")
+        validate_proxmox_storage_name(name)
+        if name in states:
+            raise ValueError(f"Storage response repeats {name}")
+        for flag in ("enabled", "active"):
+            value = entry.get(flag)
+            if type(value) not in (int, bool) or value not in (0, 1):
+                raise ValueError(f"Storage {name} has invalid {flag} data")
+        states[name] = (
+            "disabled" if not entry["enabled"]
+            else "active" if entry["active"] else "inactive"
+        )
+    return states, payload
+
+
 def _parse_storage_pools(stdout: str) -> list[ProxmoxStoragePool]:
-    storage_pools: list[ProxmoxStoragePool] = []
-    for line in stdout.splitlines()[1:]:
-        parts = line.split()
-        if len(parts) < 3:
-            continue
-        storage_pools.append(
-            ProxmoxStoragePool(
-                name=parts[0],
-                type=parts[1],
-                status=parts[2],
-            )
-        )
-    return storage_pools
-
-
-def _parse_active_storage_names(stdout: str) -> set[str]:
-    pools: set[str] = set()
-    for line in stdout.splitlines()[1:]:
-        parts = line.split()
-        if len(parts) < 3:
-            continue
-        if parts[2] == "active":
-            pools.add(parts[0])
+    states, entries = parse_storage_status(stdout)
+    pools = []
+    for entry in sorted(entries, key=lambda entry: entry["storage"]):
+        name = entry["storage"]
+        kind = entry.get("type")
+        content = entry.get("content")
+        if not isinstance(kind, str) or not kind or not isinstance(content, str):
+            raise ValueError(f"Storage {name} has invalid type or content data")
+        supported = content.split(",") if states[name] == "active" else []
+        pools.append(ProxmoxStoragePool(
+            name=name, type=kind, status=states[name],
+            content=[item for item in ("images", "rootdir", "vztmpl") if item in supported],
+        ))
     return pools
-
-
-def _list_storage_pools(
-    node_ip: str,
-    user: str,
-    ssh_opts: StrList,
-    dry_run: bool = False,
-) -> list[ProxmoxStoragePool]:
-    """Return storage pools reported by ``pvesm status``."""
-    result = _ssh_run(
-        node_ip,
-        user,
-        ssh_opts,
-        "pvesm status",
-        dry_run=dry_run,
-    )
-    if dry_run:
-        return [
-            ProxmoxStoragePool(
-                name="local",
-                type="dir",
-                status="active",
-                content=["iso", "backup", "vztmpl"],
-            ),
-            ProxmoxStoragePool(
-                name="local-lvm",
-                type="lvmthin",
-                status="active",
-                content=["images", "rootdir"],
-            ),
-        ]
-    if result.returncode != 0:
-        stderr = (result.stderr or "").strip()
-        raise ProvisionError(
-            f"Could not query storage pools on {node_ip}: "
-            f"{stderr or 'ssh command failed'}"
-        )
-
-    return _parse_storage_pools(result.stdout)
-
-
-def _list_storage_names_for_content(
-    node_ip: str,
-    user: str,
-    ssh_opts: StrList,
-    content_type: str,
-    dry_run: bool = False,
-) -> set[str]:
-    """Return pools supporting a specific content type."""
-    result = _ssh_run(
-        node_ip,
-        user,
-        ssh_opts,
-        f"pvesm status --content {shlex.quote(content_type)}",
-        dry_run=dry_run,
-    )
-    if dry_run:
-        defaults = {
-            "images": {"local-lvm"},
-            "rootdir": {"local-lvm"},
-            "vztmpl": {"local"},
-        }
-        return set(defaults.get(content_type, set()))
-    if result.returncode != 0:
-        return set()
-
-    return _parse_active_storage_names(result.stdout)
 
 
 def _choose_storage_pool(
@@ -924,10 +873,9 @@ import subprocess
 
 COMMANDS = {
     "bridges": ["sh", "-c", "ip -o link show type bridge | awk -F': ' '{print $2}' | cut -d@ -f1 | sort -u"],
-    "storage": ["pvesm", "status"],
-    "images": ["pvesm", "status", "--content", "images"],
-    "rootdir": ["pvesm", "status", "--content", "rootdir"],
-    "vztmpl": ["pvesm", "status", "--content", "vztmpl"],
+    # Proxmox can activate storage while reading status. One query gets
+    # content and availability together without overlapping activations.
+    "storage": ["sh", "-c", 'pvesh get "/nodes/$(hostname -s)/storage" --output-format json'],
     "node_name": ["hostname", "-s"],
     "routes": ["ip", "-j", "-4", "route", "show", "default"],
     "nameservers": ["sh", "-c", "resolvectl dns 2>/dev/null | awk '{for (i=2;i<=NF;i++) print $i}'; grep -oP '^nameserver\\s+\\K\\S+' /etc/resolv.conf"],
@@ -953,15 +901,16 @@ def probe_proxmox_host(
     dry_run: bool = False,
 ) -> ProxmoxHostFacts:
     """Probe a Proxmox node for bridges, gateway, nameservers, and storage defaults."""
-    ssh_opts = _ssh_opts(hosted_key)
     if dry_run:
-        storage_pools = _list_storage_pools(node_ip, user, ssh_opts, dry_run=True)
         return ProxmoxHostFacts(
             node_name="pve",
             bridges=["vmbr0"],
             gateway="10.0.0.1",
             nameservers=["1.1.1.1"],
-            storage_pools=storage_pools,
+            storage_pools=[
+                ProxmoxStoragePool(name="local", type="dir", status="active", content=["vztmpl"]),
+                ProxmoxStoragePool(name="local-lvm", type="lvmthin", status="active", content=["images", "rootdir"]),
+            ],
             default_root_storage="local-lvm",
             default_template_storage="local",
             default_bridge="vmbr0",
@@ -970,7 +919,7 @@ def probe_proxmox_host(
     result = _ssh_run(
         node_ip,
         user,
-        ssh_opts,
+        _ssh_opts(hosted_key),
         "python3 -",
         dry_run=False,
         log_cmd="Probe Proxmox host bridges, routes, DNS, and storage pools",
@@ -1012,18 +961,10 @@ def probe_proxmox_host(
             f"Could not query storage pools on {node_ip}: "
             f"{storage_err.strip() or 'ssh command failed'}"
         )
-    storage_pools = _parse_storage_pools(storage_out)
-
-    content_pools: dict[str, set[str]] = {}
-    for content_type in ("images", "rootdir", "vztmpl"):
-        rc, stdout, _stderr = section(content_type)
-        content_pools[content_type] = _parse_active_storage_names(stdout) if rc == 0 else set()
-    for pool in storage_pools:
-        pool.content = [
-            content_type
-            for content_type in ("images", "rootdir", "vztmpl")
-            if pool.name in content_pools[content_type]
-        ]
+    try:
+        storage_pools = _parse_storage_pools(storage_out)
+    except ValueError as exc:
+        raise ProvisionError(f"Proxmox host {node_ip} returned invalid storage data: {exc}") from exc
 
     default_root_storage = _choose_storage_pool(
         storage_pools,
@@ -1666,8 +1607,6 @@ __all__ = [
     "_is_usable_nameserver",
     "_parse_corosync_config",
     "_list_proxmox_bridges",
-    "_list_storage_names_for_content",
-    "_list_storage_pools",
     "_query_storage_content_status",
     "_resolve_public_key_path",
     "proxmox_storage_content_cache",
@@ -1687,4 +1626,5 @@ __all__ = [
     "auto_detect_bridge",
     "probe_proxmox_cluster",
     "probe_proxmox_host",
+    "parse_storage_status",
 ]

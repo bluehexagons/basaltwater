@@ -9,7 +9,7 @@ import tempfile
 from lib.atomic_io import write_text_atomic
 from lib.config import SetupConfig
 from lib.machine_state import is_container
-from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
+from lib.maintenance_defaults import APT_LOCK_OPTIONS
 from lib.remote_utils import install_package, is_package_installed, missing_packages, run
 from lib.validation import validate_filesystem_path
 
@@ -311,19 +311,8 @@ def _install_vscode() -> None:
             raise RuntimeError("could not install the Microsoft repository key")
 
     write_text_atomic(VSCODE_SOURCES, VSCODE_SOURCE_CONTENT, mode=0o644)
-    update = run(
-        [
-            "apt-get",
-            *APT_LOCK_OPTIONS,
-            *APT_UPDATE_OPTIONS,
-            "-o", f"Dir::Etc::sourcelist={VSCODE_SOURCES}",
-            "-o", "Dir::Etc::sourceparts=-",
-            "--no-list-cleanup",
-            "update",
-            "-qq",
-        ],
-        check=False,
-    )
+    # Include the base repositories that supply code's dependencies.
+    update = run(["apt-get", *APT_LOCK_OPTIONS, "update", "-qq"], check=False)
     if update.returncode != 0:
         raise RuntimeError("could not refresh the Visual Studio Code repository")
 

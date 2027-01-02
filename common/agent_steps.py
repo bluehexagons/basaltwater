@@ -43,7 +43,7 @@ from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.github_api import github_git_url
 from lib.github_clone import github_clone_command
-from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
+from lib.maintenance_defaults import APT_LOCK_OPTIONS
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.orchestrator_bootstrap import LAUNCHER_NAME
 from lib.remote_utils import get_user_home, install_package, install_with_verify, is_dry_run, missing_packages, run
@@ -386,20 +386,11 @@ def install_github_cli(config: SetupConfig) -> None:
         f"deb [arch={arch} signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] "
         "https://cli.github.com/packages stable main\n"
     )
-    github_cli_source = "/etc/apt/sources.list.d/github-cli.list"
-    with open(github_cli_source, "w", encoding="utf-8") as file_obj:
+    with open("/etc/apt/sources.list.d/github-cli.list", "w", encoding="utf-8") as file_obj:
         file_obj.write(source_line)
 
-    run([
-        "apt-get",
-        *APT_LOCK_OPTIONS,
-        *APT_UPDATE_OPTIONS,
-        "-o", f"Dir::Etc::sourcelist={github_cli_source}",
-        "-o", "Dir::Etc::sourceparts=-",
-        "--no-list-cleanup",
-        "update",
-        "-qq",
-    ])
+    # The dependency indexes may be missing when this is run as a standalone step.
+    run(["apt-get", *APT_LOCK_OPTIONS, "update", "-qq"])
     install_command = ["apt-get", "install", "-y", "-qq", "gh"]
     if t3_selected:
         installed = install_with_verify(
@@ -444,7 +435,6 @@ def _configure_git_default_branch(config: SetupConfig) -> None:
         "git config --global --get init.defaultBranch",
         check=False,
         capture_output=True,
-        login_shell=False,
     )
     if existing.returncode == 0 and (existing.stdout or "").strip():
         print("  Existing Git default branch retained")
@@ -459,7 +449,6 @@ def _configure_git_default_branch(config: SetupConfig) -> None:
         "git config --global init.defaultBranch main",
         check=False,
         capture_output=True,
-        login_shell=False,
     )
     if configured.returncode != 0:
         detail = command_error(configured, "git config failed")
@@ -484,7 +473,6 @@ def install_git_lfs_for_agent_repositories(config: SetupConfig) -> None:
         "git lfs install",
         check=False,
         capture_output=True,
-        login_shell=False,
     )
     if result.returncode != 0:
         detail = command_error(result, "initialization failed")
@@ -496,7 +484,6 @@ def install_git_lfs_for_agent_repositories(config: SetupConfig) -> None:
         "git lfs version",
         check=False,
         capture_output=True,
-        login_shell=False,
     )
     if verification.returncode != 0:
         raise RuntimeError("Git LFS installation could not be verified")
@@ -1363,7 +1350,6 @@ def _configure_github_git_credentials(config: SetupConfig) -> None:
         'else exit 2; fi',
         check=False,
         capture_output=True,
-        login_shell=False,
     )
     if result.returncode == 0:
         print("  Configured git to use GitHub CLI credentials")
@@ -1416,7 +1402,6 @@ def _configured_git_identity_value(config: SetupConfig, key: str) -> str | None:
         f"git config --get {shlex.quote(key)}",
         check=False,
         capture_output=True,
-        login_shell=False,
     )
     if result.returncode == 1:
         return None
@@ -1437,7 +1422,6 @@ def _github_git_identity(config: SetupConfig) -> dict[str, str]:
         f"gh api user --hostname {shlex.quote(config.git_host)}",
         check=False,
         capture_output=True,
-        login_shell=False,
     )
     if result.returncode != 0:
         detail = command_error(result, "GitHub API request failed")
@@ -1488,7 +1472,6 @@ def _set_git_identity_value(config: SetupConfig, key: str, value: str) -> None:
         f"git config --global {shlex.quote(key)} {shlex.quote(value)}",
         check=False,
         capture_output=True,
-        login_shell=False,
     )
     if result.returncode != 0:
         detail = command_error(result, "git config failed")
@@ -1796,7 +1779,6 @@ def clone_agent_repositories(config: SetupConfig) -> None:
                 f"git -C {shlex.quote(destination)} remote get-url origin",
                 check=False,
                 capture_output=True,
-                login_shell=False,
             )
             actual_url = (result.stdout or "").strip().rstrip("/").removesuffix(".git")
             expected_url = git_url.rstrip("/").removesuffix(".git")
@@ -1812,7 +1794,6 @@ def clone_agent_repositories(config: SetupConfig) -> None:
                 config.username, get_user_home(config.username),
                 github_clone_command(git_url, destination),
                 check=False, capture_output=True, command_stdout_only=True,
-                login_shell=False,
             )
             for warning in (result.stdout or "").splitlines():
                 if warning not in github_warnings:
@@ -1823,7 +1804,6 @@ def clone_agent_repositories(config: SetupConfig) -> None:
                 config.username, get_user_home(config.username),
                 f"GIT_TERMINAL_PROMPT=0 git clone -- {shlex.quote(git_url)} {shlex.quote(destination)}",
                 check=False, capture_output=True,
-                login_shell=False,
             )
         if result.returncode != 0:
             detail = command_error(result, "clone failed")

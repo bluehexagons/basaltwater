@@ -20,6 +20,7 @@ from lib.config import SetupConfig
 from lib import user_rename
 from common import common_steps, storage_maintenance_steps
 from security import security_steps
+from web import dev_tools_steps
 
 
 class TestConfigureMaintenanceTimer(unittest.TestCase):
@@ -391,6 +392,7 @@ class TestMaintenanceTimerBatching(unittest.TestCase):
                     schedule="daily",
                     check_name="Existing",
                 )
+                mock_replace.assert_called_once()
                 configure_maintenance_timer(
                     service_name="new-one",
                     service_desc="New one",
@@ -411,12 +413,26 @@ class TestMaintenanceTimerBatching(unittest.TestCase):
             self.assertEqual(mock_replace.call_count, 2)
             self.assertEqual(
                 mock_replace.call_args_list[0].kwargs["activate"],
-                ("new-one.timer", "new-two.timer"),
+                ("existing-timer.timer",),
             )
             self.assertEqual(
                 mock_replace.call_args_list[1].kwargs["activate"],
-                ("existing-timer.timer",),
+                ("new-one.timer", "new-two.timer"),
             )
+
+    def test_node_timer_failure_is_nonfatal_inside_setup_batch(self):
+        with (
+            tempfile.TemporaryDirectory() as unit_dir,
+            patch("lib.maintenance_systemd.SYSTEMD_DIR", unit_dir),
+            patch.object(dev_tools_steps, "get_user_home", return_value=unit_dir),
+            patch("lib.maintenance_systemd.replace_units", side_effect=RuntimeError("verify failed")) as replace,
+        ):
+            nvm_dir = Path(unit_dir, ".nvm")
+            nvm_dir.mkdir()
+            (nvm_dir / "nvm.sh").touch()
+            with batch_maintenance_timers():
+                dev_tools_steps.configure_auto_update_node(SetupConfig("example.test", "agent", "server_web"))
+                replace.assert_called_once()
 
     def test_nested_batch_defers_to_outer_scope_and_exception_discards_queue(self):
         with tempfile.TemporaryDirectory() as unit_dir, patch(
@@ -460,7 +476,7 @@ class TestMaintenanceTimerBatching(unittest.TestCase):
                         check_name="Two",
                     )
 
-    def test_remote_setup_flushes_batched_timers_before_maintenance_agent_and_finalization(self):
+    def test_remote_setup_flushes_batched_timers_before_maintenance_agent(self):
         import remote_setup
         from types import SimpleNamespace
 
@@ -525,6 +541,31 @@ class TestMaintenanceTimerBatching(unittest.TestCase):
             ["queued-one", "queued-two", "replace:step-one.timer,step-two.timer", "maintenance-agent"],
         )
 
+    def test_failed_timer_flush_prevents_setup_state_commit_in_script_mode(self):
+        import remote_setup
+
+        config = SetupConfig("localhost", "agent", "server_lite")
+        with (
+            tempfile.TemporaryDirectory() as unit_dir,
+            patch.object(remote_setup._save_setup_state, "__module__", "__main__"),
+            patch.object(remote_setup, "save_machine_state") as save_machine_state,
+            patch.object(remote_setup, "save_setup_config") as save_setup_config,
+            patch.object(remote_setup, "_complete_setup_operation") as complete,
+            patch("lib.maintenance_systemd.SYSTEMD_DIR", unit_dir),
+            patch("lib.maintenance_systemd.replace_units", side_effect=RuntimeError("verify failed")),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Last maintenance timer failed verification"):
+                with batch_maintenance_timers():
+                    configure_maintenance_timer(
+                        service_name="last-timer", service_desc="Last", timer_desc="Daily",
+                        script_path="/opt/basaltwater/last.py", schedule="daily", check_name="Last",
+                    )
+                    remote_setup._save_setup_state(config)
+
+        save_machine_state.assert_not_called()
+        save_setup_config.assert_not_called()
+        complete.assert_not_called()
+
     def test_cleanup_maintenance_batches_system_and_user_timers_standalone(self):
         with tempfile.TemporaryDirectory() as directory:
             unit_dir = Path(directory) / "systemd"
@@ -574,6 +615,21 @@ class TestMaintenanceTimerBatching(unittest.TestCase):
                 flush_maintenance_timers()
             mock_replace.assert_called_once()
             self.assertIn("Description=Second", mock_replace.call_args.args[0]["same-timer.service"])
+
+    def test_immediate_replacement_supersedes_pending_units(self):
+        with tempfile.TemporaryDirectory() as unit_dir, patch(
+            "lib.maintenance_systemd.SYSTEMD_DIR", unit_dir
+        ), patch("lib.maintenance_systemd.replace_units") as replace:
+            timer = dict(service_name="same-timer", timer_desc="Daily", schedule="daily",
+                         script_path="/opt/basaltwater/check.py", check_name="Check")
+            with batch_maintenance_timers():
+                configure_maintenance_timer(service_desc="First", **timer)
+                (Path(unit_dir) / "same-timer.timer").touch()
+                configure_maintenance_timer(service_desc="Second", **timer)
+                replace.assert_called_once()
+
+            replace.assert_called_once()
+            self.assertIn("Description=Second", replace.call_args.args[0]["same-timer.service"])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from threading import Barrier
 import unittest
 from unittest.mock import ANY, MagicMock, patch
 
@@ -453,52 +454,46 @@ class TestProvisionedGuestHostKeyEnrollment(unittest.TestCase):
                 os.unlink(path)
 
     def test_address_check_runs_ping_and_tcp_probes_concurrently(self):
-        import time as time_module
-
         with tempfile.TemporaryDirectory() as nodes:
             for kind in ("qemu-server", "lxc"):
                 os.makedirs(os.path.join(nodes, "node", kind))
 
-            def slow_ping(*_args, **_kwargs):
-                time_module.sleep(0.15)
+            probes_ready = Barrier(2, timeout=5)
+
+            def ping(*_args, **_kwargs):
+                probes_ready.wait()
                 return subprocess.CompletedProcess([], 1)
 
-            def slow_tcp(*_args, **_kwargs):
-                time_module.sleep(0.15)
+            def tcp(*_args, **_kwargs):
+                probes_ready.wait()
                 raise TimeoutError()
 
-            t0 = time_module.monotonic()
             with (
                 patch.object(sys, "argv", ["-", nodes, "192.0.2.4"]),
-                patch("subprocess.run", side_effect=slow_ping),
-                patch("socket.create_connection", side_effect=slow_tcp),
+                patch("subprocess.run", side_effect=ping),
+                patch("socket.create_connection", side_effect=tcp),
                 redirect_stdout(io.StringIO()) as output,
             ):
                 exec(_CHECK_GUEST_ADDRESS, {})
-            elapsed = time_module.monotonic() - t0
             self.assertEqual(output.getvalue().strip(), "NO_REPLY")
-            self.assertLess(elapsed, 0.27)
 
     @patch("lib.proxmox.guest.require_replaceable_pins")
     def test_require_unused_guest_address_overlaps_node_and_controller_probes(self, _pins):
-        import time as time_module
+        probes_ready = Barrier(2, timeout=5)
 
-        def slow_node(*_args, **_kwargs):
-            time_module.sleep(0.15)
+        def probe_node(*_args, **_kwargs):
+            probes_ready.wait()
             return subprocess.CompletedProcess([], 0, "NO_REPLY\n", "")
 
-        def slow_controller(*_args, **_kwargs):
-            time_module.sleep(0.15)
+        def probe_controller(*_args, **_kwargs):
+            probes_ready.wait()
             return False
 
-        t0 = time_module.monotonic()
         with (
-            patch("lib.proxmox.guest._ssh_run", side_effect=slow_node),
-            patch("lib.proxmox.guest._guest_ssh_reachable_from_controller", side_effect=slow_controller),
+            patch("lib.proxmox.guest._ssh_run", side_effect=probe_node),
+            patch("lib.proxmox.guest._guest_ssh_reachable_from_controller", side_effect=probe_controller),
         ):
             require_unused_guest_address("192.0.2.40", "192.0.2.10", "root", [])
-        elapsed = time_module.monotonic() - t0
-        self.assertLess(elapsed, 0.27)
 
     @patch("lib.proxmox.guest._ssh_opts", return_value=["node-options"])
     @patch("lib.proxmox.guest._ssh_run")
@@ -726,15 +721,12 @@ class TestProbeProxmoxHost(unittest.TestCase):
     def _probe_payload(
         *,
         bridges: str = "vmbr1\nvmbr0\n",
-        storage: str = (
-            "Name         Type     Status\n"
-            "local        dir      active\n"
-            "local-lvm    lvmthin  active\n"
-            "backup       dir      disabled\n"
-        ),
-        images: str = "Name Type Status\nlocal-lvm lvmthin active\n",
-        rootdir: str = "Name Type Status\nlocal-lvm lvmthin active\n",
-        vztmpl: str = "Name Type Status\nlocal dir active\n",
+        storage: str = json.dumps([
+            {"storage": "local", "type": "dir", "active": 1, "enabled": 1, "content": "iso,vztmpl,backup"},
+            {"storage": "local-lvm", "type": "lvmthin", "active": 1, "enabled": 1, "content": "rootdir,images"},
+            {"storage": "backup", "type": "dir", "active": 0, "enabled": 0, "content": "backup"},
+            {"storage": "archive", "type": "nfs", "active": 0, "enabled": 1, "content": "images,vztmpl"},
+        ]),
         node_name: str = "pve1\n",
         routes: str = '[{"dev":"vmbr1","gateway":"10.0.0.1"}]',
         nameservers: str = "1.1.1.1\n8.8.8.8\n",
@@ -742,9 +734,6 @@ class TestProbeProxmoxHost(unittest.TestCase):
         return json.dumps({
             "bridges": {"rc": 0, "stdout": bridges, "stderr": ""},
             "storage": {"rc": 0, "stdout": storage, "stderr": ""},
-            "images": {"rc": 0, "stdout": images, "stderr": ""},
-            "rootdir": {"rc": 0, "stdout": rootdir, "stderr": ""},
-            "vztmpl": {"rc": 0, "stdout": vztmpl, "stderr": ""},
             "node_name": {"rc": 0, "stdout": node_name, "stderr": ""},
             "routes": {"rc": 0, "stdout": routes, "stderr": ""},
             "nameservers": {"rc": 0, "stdout": nameservers, "stderr": ""},
@@ -773,11 +762,12 @@ class TestProbeProxmoxHost(unittest.TestCase):
             mock_run.call_args.kwargs["input_data"],
         )
         self.assertEqual(
-            {pool.name: pool.content for pool in facts.storage_pools},
+            {pool.name: (pool.status, pool.content) for pool in facts.storage_pools},
             {
-                "local": ["vztmpl"],
-                "local-lvm": ["images", "rootdir"],
-                "backup": [],
+                "local": ("active", ["vztmpl"]),
+                "local-lvm": ("active", ["images", "rootdir"]),
+                "backup": ("disabled", []),
+                "archive": ("inactive", []),
             },
         )
 
@@ -788,10 +778,7 @@ class TestProbeProxmoxHost(unittest.TestCase):
             0,
             self._probe_payload(
                 bridges="vmbr0\n",
-                storage="",
-                images="",
-                rootdir="",
-                vztmpl="",
+                storage="[]",
                 routes='[{"dev":"eno1"}]',
                 nameservers="",
             ),
@@ -802,24 +789,31 @@ class TestProbeProxmoxHost(unittest.TestCase):
         self.assertIsNone(facts.default_bridge)
         self.assertIsNone(facts.gateway)
 
-    def test_probe_script_runs_storage_and_network_commands_concurrently(self) -> None:
-        import time as time_module
+    def test_probe_script_runs_one_storage_query_alongside_network_commands(self) -> None:
+        probes_ready = Barrier(2, timeout=5)
 
-        def slow_run(cmd, **_kwargs):
-            if cmd[0] == "pvesm":
-                time_module.sleep(0.1)
+        def probe(cmd, **_kwargs):
+            if cmd[0] == "ip" or cmd[:2] == ["sh", "-c"] and cmd[2].startswith("pvesh get "):
+                probes_ready.wait()
             return subprocess.CompletedProcess(cmd, 0, "ok\n", "")
 
-        t0 = time_module.monotonic()
-        with patch("subprocess.run", side_effect=slow_run), redirect_stdout(io.StringIO()) as output:
+        with patch("subprocess.run", side_effect=probe) as run, redirect_stdout(io.StringIO()) as output:
             exec(_PROBE_PROXMOX_HOST_SCRIPT, {})
-        elapsed = time_module.monotonic() - t0
         payload = json.loads(output.getvalue())
         self.assertEqual(
             set(payload),
-            {"bridges", "storage", "images", "rootdir", "vztmpl", "node_name", "routes", "nameservers"},
+            {"bridges", "storage", "node_name", "routes", "nameservers"},
         )
-        self.assertLess(elapsed, 0.3)
+        self.assertEqual(
+            [call.args[0] for call in run.call_args_list if "pves" in " ".join(call.args[0])],
+            [["sh", "-c", 'pvesh get "/nodes/$(hostname -s)/storage" --output-format json']],
+        )
+
+    @patch("lib.proxmox.guest._ssh_run")
+    def test_malformed_storage_fails_discovery(self, mock_run) -> None:
+        mock_run.return_value = subprocess.CompletedProcess([], 0, self._probe_payload(storage="{}"), "")
+        with self.assertRaisesRegex(ProvisionError, "invalid storage data"):
+            probe_proxmox_host("192.0.2.10")
 
     @patch("lib.proxmox.guest._ssh_run")
     def test_storage_content_cache_reuses_pvesm_status_across_lookups(self, mock_run) -> None:
@@ -835,12 +829,15 @@ class TestProbeProxmoxHost(unittest.TestCase):
             self.assertTrue(_storage_pool_supports_content("bulk-lvm", "images", "10.0.0.10", "root", []))
         mock_run.assert_called_once()
 
-    def test_dry_run_returns_sample_defaults(self) -> None:
+    @patch("lib.proxmox.guest._ssh_run")
+    def test_dry_run_returns_sample_defaults(self, mock_run) -> None:
         facts = probe_proxmox_host("10.0.0.10", "root", dry_run=True)
 
         self.assertEqual(facts.default_bridge, "vmbr0")
         self.assertEqual(facts.default_root_storage, "local-lvm")
         self.assertEqual(facts.default_template_storage, "local")
+        self.assertEqual([pool.content for pool in facts.storage_pools], [["vztmpl"], ["images", "rootdir"]])
+        mock_run.assert_not_called()
 
 
 class TestProbeProxmoxCluster(unittest.TestCase):

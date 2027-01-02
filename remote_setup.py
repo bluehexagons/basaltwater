@@ -71,13 +71,10 @@ from lib.types import StepFunc
 from lib.maintenance_systemd import batch_maintenance_timers, flush_maintenance_timers
 from lib.managed_storage import guarded_setup
 
-# Flush batched maintenance timers before steps that inspect installed timer
-# units, start services reading timer status, or finalize setup state.
+# These steps inspect installed timers before setup finalization.
 _MAINTENANCE_TIMER_FLUSH_BEFORE_STEPS = frozenset({
     ("common.web_panel_steps", "configure_web_panel"),
     ("common.maintenance_agent_steps", "configure_maintenance_agent"),
-    ("common.live_check_steps", "configure_live_check"),
-    ("remote_setup", "_save_setup_state"),
 })
 
 
@@ -537,6 +534,7 @@ def _print_setup_complete(total_steps: int, message: str) -> None:
 
 def _save_setup_state(config: SetupConfig) -> None:
     """Record the applied setup before dispatching deferred work."""
+    flush_maintenance_timers()
     context = dict(_active_setup_operation[1].context) if _active_setup_operation else {}
     _transition_setup_operation("finalizing", context)
     save_machine_state(
@@ -878,9 +876,9 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
                 },
             )
             try:
-                if not config.custom_steps and step_key in _MAINTENANCE_TIMER_FLUSH_BEFORE_STEPS:
-                    flush_maintenance_timers()
                 with _show_setup_step(name, (i, total_steps), config=config), machine_type_context(config.machine_type):
+                    if not config.custom_steps and step_key in _MAINTENANCE_TIMER_FLUSH_BEFORE_STEPS:
+                        flush_maintenance_timers()
                     func(config)
                     if (
                         not config.custom_steps

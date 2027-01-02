@@ -1295,7 +1295,6 @@ def install_node_for_user(
                 user_home,
                 f'{nvm_env} && {install_binary} {target} && nvm use {target} && '
                 f'[ "$(node --version)" = {shlex.quote(target)} ] && nvm alias default {target}',
-                login_shell=False,
             )
             npm_freshness = shlex.join(npm_freshness_args())
             npm_freshness_suffix = f" {npm_freshness}" if npm_freshness else ""
@@ -1303,7 +1302,6 @@ def install_node_for_user(
                 username,
                 user_home,
                 f"{nvm_target_env} && {_PNPM_INSTALL_COMMAND}{npm_freshness_suffix}",
-                login_shell=False,
             )
             if not _node_baseline_is_usable(username, user_home, nvm_env):
                 raise RuntimeError(
@@ -1323,7 +1321,6 @@ def install_node_for_user(
                 user_home,
                 f'{nvm_env} && {install_binary} {target} && nvm use {target} && '
                 f'[ "$(node --version)" = {shlex.quote(target)} ] && nvm alias default {target}',
-                login_shell=False,
             )
             npm_freshness = shlex.join(npm_freshness_args())
             npm_freshness_suffix = f" {npm_freshness}" if npm_freshness else ""
@@ -1331,13 +1328,11 @@ def install_node_for_user(
                 username,
                 user_home,
                 f"{nvm_target_env} && npm install -g npm@latest{npm_freshness_suffix}",
-                login_shell=False,
             )
             _run_as_login_user(
                 username,
                 user_home,
                 f"{nvm_target_env} && {_PNPM_INSTALL_COMMAND}{npm_freshness_suffix}",
-                login_shell=False,
             )
         except (CommandExecutionError, CommandTimeoutError, OSError, RuntimeError) as exc:
             timed_out = isinstance(exc, CommandTimeoutError)
@@ -1393,7 +1388,6 @@ def install_node_for_user(
         f"export NVM_DIR={safe_nvm_dir} && "
         + installer_command("nvm"),
         check=False,
-        login_shell=False,
     )
     if result.returncode != 0 or not os.path.exists(nvm_sh):
         raise RuntimeError("nvm installation failed")
@@ -1406,7 +1400,6 @@ def install_node_for_user(
         user_home,
         f'{nvm_env} && {install_binary} {target} && nvm use {target} && '
         f'[ "$(node --version)" = {shlex.quote(target)} ] && nvm alias default {target}',
-        login_shell=False,
     )
     
     # Update npm and install pnpm
@@ -1416,13 +1409,11 @@ def install_node_for_user(
         username,
         user_home,
         f"{nvm_target_env} && npm install -g npm@latest{npm_freshness_suffix}",
-        login_shell=False,
     )
     _run_as_login_user(
         username,
         user_home,
         f"{nvm_target_env} && {_PNPM_INSTALL_COMMAND}{npm_freshness_suffix}",
-        login_shell=False,
     )
     
     _ensure_nvm_shell_init(username, user_home)
