@@ -23,6 +23,7 @@ from common.common_steps import (
     _ensure_vm_setup_user_sudoers,
     _run_as_login_user,
     check_debian_package_sources,
+    configure_locale,
     configure_time_sync,
     ensure_python_alias,
     generate_ssh_key,
@@ -767,6 +768,85 @@ class TestVMSudoers(unittest.TestCase):
                     RuntimeError, "Refusing to remove modified sudoers policy"
                 ):
                     _ensure_vm_setup_user_sudoers(config)
+
+
+class TestConfigureLocale(unittest.TestCase):
+    def test_skips_sed_and_locale_gen_when_locale_is_already_compiled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env_path = Path(directory) / "environment"
+            env_path.write_text("PATH=/usr/bin\n", encoding="utf-8")
+            locale_gen = Path(directory) / "locale.gen"
+            locale_gen.write_text("# C.UTF-8 UTF-8\nen_US.UTF-8 UTF-8\n", encoding="utf-8")
+            commands: list[str] = []
+
+            def fake_run(command, **_kwargs):
+                commands.append(command)
+                if command == "locale -a":
+                    return MagicMock(returncode=0, stdout="C\nC.utf8\nen_US.utf8\nPOSIX\n")
+                return MagicMock(returncode=0, stdout="")
+
+            real_open = open
+
+            def patched_open(path, *args, **kwargs):
+                if path == "/etc/environment":
+                    return real_open(env_path, *args, **kwargs)
+                if path == "/etc/locale.gen":
+                    return real_open(locale_gen, *args, **kwargs)
+                return real_open(path, *args, **kwargs)
+
+            with (
+                patch("common.common_steps.file_contains", return_value=False),
+                patch("common.common_steps.is_dry_run", return_value=False),
+                patch("common.common_steps.install_package"),
+                patch("common.common_steps.run", side_effect=fake_run),
+                patch("builtins.open", side_effect=patched_open),
+            ):
+                configure_locale(SetupConfig(host="testhost", username="agent", system_type="server_lite"))
+
+            self.assertEqual(commands, ["locale -a", "update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8"])
+            self.assertIn("LANG=en_US.UTF-8\nLC_ALL=en_US.UTF-8\n", env_path.read_text(encoding="utf-8"))
+
+    def test_runs_sed_and_locale_gen_when_locale_is_not_compiled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env_path = Path(directory) / "environment"
+            env_path.write_text("", encoding="utf-8")
+            locale_gen = Path(directory) / "locale.gen"
+            locale_gen.write_text("# en_US.UTF-8 UTF-8\n", encoding="utf-8")
+            commands: list[str] = []
+
+            def fake_run(command, **_kwargs):
+                commands.append(command)
+                if command == "locale -a":
+                    return MagicMock(returncode=0, stdout="C\nC.utf8\nPOSIX\n")
+                return MagicMock(returncode=0, stdout="")
+
+            real_open = open
+
+            def patched_open(path, *args, **kwargs):
+                if path == "/etc/environment":
+                    return real_open(env_path, *args, **kwargs)
+                if path == "/etc/locale.gen":
+                    return real_open(locale_gen, *args, **kwargs)
+                return real_open(path, *args, **kwargs)
+
+            with (
+                patch("common.common_steps.file_contains", return_value=False),
+                patch("common.common_steps.is_dry_run", return_value=False),
+                patch("common.common_steps.install_package"),
+                patch("common.common_steps.run", side_effect=fake_run),
+                patch("builtins.open", side_effect=patched_open),
+            ):
+                configure_locale(SetupConfig(host="testhost", username="agent", system_type="server_lite"))
+
+            self.assertEqual(
+                commands,
+                [
+                    "sed -i 's/# en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen",
+                    "locale -a",
+                    "locale-gen",
+                    "update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8",
+                ],
+            )
 
 
 class TestDebianPackageSources(unittest.TestCase):

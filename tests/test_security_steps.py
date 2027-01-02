@@ -1419,6 +1419,52 @@ class TestConfigureFirewall(unittest.TestCase):
         ufw.assert_called_once_with("ufw --force disable")
 
     @patch("security.security_steps.is_container", return_value=False)
+    @patch("security.security_steps.can_manage_mdns", return_value=True)
+    @patch("security.security_steps.missing_packages", return_value=[])
+    @patch("security.security_steps.run")
+    def test_initial_inactive_firewall_inspects_numbered_rules_once_after_enable(
+        self, mock_run, _missing, _mdns, _ic
+    ):
+        enabled = {"active": False}
+
+        def run_side_effect(command, **_kwargs):
+            if command.startswith("ufw status 2>"):
+                return SimpleNamespace(returncode=1, stdout="")
+            if command == "ufw --force enable":
+                enabled["active"] = True
+                return SimpleNamespace(returncode=0, stdout="")
+            if command == "ufw status numbered":
+                self.assertTrue(enabled["active"], "ufw status numbered called while firewall was inactive")
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=(
+                        "Status: active\n"
+                        "[ 1] 22/tcp LIMIT IN Anywhere\n"
+                        "[ 2] 3389/tcp LIMIT IN Anywhere # basaltwater RDP global\n"
+                        "[ 3] 8080/tcp ALLOW IN Anywhere # basaltwater web TCP 8080\n"
+                        "[ 4] 5353/udp ALLOW IN Anywhere # basaltwater mDNS UDP\n"
+                    ),
+                )
+            return SimpleNamespace(returncode=0, stdout="")
+
+        mock_run.side_effect = run_side_effect
+        config = SetupConfig(
+            username="u",
+            host="h",
+            system_type="workstation_dev",
+            enable_rdp=True,
+            web_ports=[8080],
+            default_web_ports=False,
+            enable_mdns=True,
+        )
+
+        configure_firewall(config)
+
+        commands = [args[0] for args, _ in mock_run.call_args_list]
+        self.assertEqual(commands.count("ufw status numbered"), 1)
+        self.assertLess(commands.index("ufw --force enable"), commands.index("ufw status numbered"))
+
+    @patch("security.security_steps.is_container", return_value=False)
     @patch("security.security_steps.run")
     def test_restricted_firewall_requires_status_verification(self, mock_run, _ic):
         def run_side_effect(command, **_kwargs):

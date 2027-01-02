@@ -137,6 +137,7 @@ def _run_user_cache_cleanup(config: SetupConfig, *, scheduled_retry: bool) -> bo
                 command,
                 check=False,
                 capture_output=True,
+                login_shell=False,
             )
     except (CommandTimeoutError, OSError) as exc:
         print(

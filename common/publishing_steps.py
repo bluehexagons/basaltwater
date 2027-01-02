@@ -48,7 +48,7 @@ def maintenance_lock(username: str, service: str):
     for path in (*reversed(root.parents), root):
         if path.is_symlink():
             raise ValueError("Publishing maintenance cannot follow linked state")
-    result = _run_as_login_user(username, home, "install -d -m 0700 " + shlex.quote(str(root)), check=False, capture_output=True)
+    result = _run_as_login_user(username, home, "install -d -m 0700 " + shlex.quote(str(root)), check=False, capture_output=True, login_shell=False)
     if result.returncode:
         raise RuntimeError("Cannot prepare publishing maintenance lock")
     info = root.lstat()

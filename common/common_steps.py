@@ -364,6 +364,30 @@ def configure_ipv4_preference(config: SetupConfig) -> None:
     print("  ✓ Configured IPv4 preference in /etc/gai.conf")
 
 
+def _locale_is_available(target: str = "en_US.UTF-8") -> bool:
+    """Return whether ``target`` is already compiled in the system locale archive."""
+    result = run("locale -a", check=False, capture_output=True)
+    if result.returncode != 0:
+        return False
+    normalized = target.lower().replace("-", "")
+    return any(
+        line.strip().lower().replace("-", "") == normalized
+        for line in (getattr(result, "stdout", None) or "").splitlines()
+    )
+
+
+def _locale_gen_has_entry(locale_entry: str = "en_US.UTF-8 UTF-8") -> bool:
+    """Return whether ``/etc/locale.gen`` already enables ``locale_entry``."""
+    try:
+        with open("/etc/locale.gen", "r", encoding="utf-8") as file_obj:
+            for line in file_obj:
+                if line.strip() == locale_entry:
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 def configure_locale(config: SetupConfig) -> None:
     def locale_configured() -> bool:
         return file_contains("/etc/environment", "LANG=en_US.UTF-8")
@@ -377,8 +401,10 @@ def configure_locale(config: SetupConfig) -> None:
         return
     
     install_package("locales", "locales", f"{_APT_GET} install -y -qq locales")
-    run("sed -i 's/# en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen")
-    run("locale-gen")
+    if not _locale_gen_has_entry("en_US.UTF-8 UTF-8"):
+        run("sed -i 's/# en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen")
+    if not _locale_is_available("en_US.UTF-8"):
+        run("locale-gen")
     run("update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8")
     
     os.environ["LANG"] = "en_US.UTF-8"

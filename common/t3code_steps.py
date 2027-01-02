@@ -398,6 +398,7 @@ def _t3_native_runtime_healthy(
         check=False,
         capture_output=True,
         timeout=_T3_NATIVE_PROBE_TIMEOUT,
+        login_shell=False,
     )
     return result.returncode == 0
 
@@ -462,6 +463,7 @@ def _rebuild_t3_native_runtime(
             check=False,
             capture_output=True,
             timeout=_T3_NATIVE_REBUILD_TIMEOUT,
+            login_shell=False,
         )
     if result.returncode != 0:
         detail = _t3_command_failure_detail(result)
@@ -851,6 +853,7 @@ def _node_bin_directory(username: str, home: str) -> str:
         check=False,
         capture_output=True,
         command_stdout_only=True,
+        login_shell=False,
     )
     path = (result.stdout or "").strip()
     if result.returncode != 0 or not os.path.isabs(path):
@@ -859,6 +862,7 @@ def _node_bin_directory(username: str, home: str) -> str:
     version = _run_as_login_user(
         username, home, f"{shlex.quote(os.path.join(path, 'node'))} --version",
         check=False, capture_output=True, timeout=30, command_stdout_only=True,
+        login_shell=False,
     )
     if version.returncode != 0 or not is_supported_node((version.stdout or "").strip()):
         raise RuntimeError(f"T3 Code requires managed Node {SUPPORTED_NODE_RANGE} in the target-user login environment")
@@ -883,7 +887,7 @@ def _t3_preflight_install_release(username: str, home: str, node_bin: str, datab
         result = _run_as_login_user(
             username, home, f'export PATH={shlex.quote(node_bin)}:"$PATH" && {command}',
             check=False, capture_output=True, timeout=_T3_INSTALL_PREFLIGHT_TIMEOUT,
-            command_stdout_only=True,
+            command_stdout_only=True, login_shell=False,
         )
         payload = json.loads(result.stdout or "") if result.returncode == 0 else None
     except (OSError, TypeError, ValueError) as exc:
@@ -917,7 +921,7 @@ def _require_t3_service_environment(username: str, home: str, host: str, port: i
         return _run_as_login_user(
             username, home, shlex.join(command), check=False,
             capture_output=True, timeout=_T3_NATIVE_PROBE_TIMEOUT,
-            command_stdout_only=True,
+            command_stdout_only=True, login_shell=False,
         )
 
     ready, error = inspect_t3_service_environment(home, probe)
@@ -1370,6 +1374,7 @@ def _install_locked_t3_service(
                     f"{install_command}",
                     check=False,
                     capture_output=True,
+                    login_shell=False,
                 )
             if result.returncode != 0:
                 detail = _t3_command_failure_detail(result)

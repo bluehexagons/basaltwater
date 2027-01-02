@@ -345,10 +345,12 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
 
         self.assertFalse(changed)
         run_as_user.assert_called_once()
+        self.assertFalse(run_as_user.call_args.kwargs["login_shell"])
         probe = run_as_user.call_args.args[2]
         self.assertIn('test -f "$HOME/.cache/ms-playwright/.basaltwater-chromium-', probe)
-        self.assertIn(f'test -f "$({browser_automation_steps.SYSTEM_NODE} -e ', probe)
-        self.assertIn(f'test -x "$({browser_automation_steps.SYSTEM_NODE} -e ', probe)
+        self.assertIn(f'browser_path="$({browser_automation_steps.SYSTEM_NODE} -e ', probe)
+        self.assertEqual(probe.count(f'{browser_automation_steps.SYSTEM_NODE} -e '), 1)
+        self.assertIn('test -f "$browser_path" && test -x "$browser_path"', probe)
 
     def test_browser_probe_rejects_missing_or_staged_cache_registration(self) -> None:
         b = browser_automation_steps
@@ -389,19 +391,56 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
 
         self.assertTrue(changed)
         self.assertEqual(run_as_user.call_count, 2)
+        self.assertFalse(run_as_user.call_args_list[1].kwargs["login_shell"])
         install_command = run_as_user.call_args_list[1].args[2]
         self.assertIn(
-            f'test -f "$({browser_automation_steps.SYSTEM_NODE} -e ',
+            f'browser_path="$({browser_automation_steps.SYSTEM_NODE} -e ',
             install_command,
         )
-        self.assertIn(
-            f'test -x "$({browser_automation_steps.SYSTEM_NODE} -e ',
-            install_command,
-        )
+        self.assertEqual(install_command.count(f'{browser_automation_steps.SYSTEM_NODE} -e '), 1)
+        self.assertIn('test -f "$browser_path" && test -x "$browser_path"', install_command)
         self.assertIn("printf '%s\\n'", install_command)
         self.assertIn("PLAYWRIGHT_SKIP_BROWSER_GC=1", install_command)
         self.assertLess(install_command.index(" install chromium"), install_command.index("/usr/bin/cmp"))
         self.assertLess(install_command.index("/usr/bin/cmp"), install_command.index(".installed"))
+
+    def test_resolve_playwright_release_caches_shared_dependencies_and_fetches_in_parallel(self) -> None:
+        import time as time_module
+
+        b = browser_automation_steps
+        integrity = "sha512-" + "A" * 86 + "=="
+        calls: list[tuple[str, str]] = []
+
+        def fake_metadata(name: str, selector: str) -> dict:
+            calls.append((name, selector))
+            if name in {"playwright", "playwright-core"}:
+                time_module.sleep(0.12)
+                return {"name": name, "version": selector, "dist": {"integrity": integrity}}
+            if name == "@playwright/mcp":
+                return {
+                    "name": name,
+                    "version": "0.1.5",
+                    "dependencies": {"playwright": "1.52.0", "playwright-core": "1.52.0"},
+                    "dist": {"integrity": integrity},
+                }
+            return {
+                "name": name,
+                "version": "1.52.0",
+                "dependencies": {"playwright": "1.52.0"},
+                "dist": {"integrity": integrity},
+            }
+
+        t0 = time_module.monotonic()
+        with patch.object(b, "_npm_metadata", side_effect=fake_metadata), b._npm_metadata_cache():
+            mcp = b._resolve_playwright_release(stable=False)
+            stable = b._resolve_playwright_release(stable=True)
+        elapsed = time_module.monotonic() - t0
+
+        self.assertEqual(mcp["playwright"], ("1.52.0", integrity))
+        self.assertEqual(stable["playwright-core"], ("1.52.0", integrity))
+        # playwright and playwright-core are fetched once (in parallel) and reused by stable=True.
+        self.assertEqual(len(calls), 4)
+        self.assertLess(elapsed, 0.22)
 
     def test_opencode_registration_merges_existing_configuration(self) -> None:
         config = _config("opencode")

@@ -383,6 +383,7 @@ def _configure_rdp_firewall(
     *,
     existing_entries: list[tuple[int, str, str, str, str]] | None = None,
     numbered_stdout: str | None = None,
+    prune: bool = True,
 ) -> bool:
     """Apply RDP rules without removing broad access before replacements exist."""
     rules = _rdp_firewall_rules(config)
@@ -399,6 +400,8 @@ def _configure_rdp_firewall(
             for _, to_spec, rule_action, from_spec, rule_comment in entries
             if rule_action in {"ALLOW IN", "LIMIT IN"}
         ):
+            if not prune:
+                return False
             return _remove_stale_managed_rules(
                 _RDP_RULE_COMMENT_PREFIX,
                 {comment},
@@ -438,6 +441,8 @@ def _configure_rdp_firewall(
             _run_ufw("ufw delete limit 3389/tcp")
             mutated = True
 
+    if not prune:
+        return mutated
     pruned = _remove_stale_managed_rules(
         _RDP_RULE_COMMENT_PREFIX,
         {comment for comment, _command in rules},
@@ -519,6 +524,7 @@ def _configure_ssh_firewall(
     *,
     existing_entries: list[tuple[int, str, str, str, str]] | None = None,
     numbered_stdout: str | None = None,
+    prune: bool = True,
 ) -> bool:
     """Allow trusted SSH sources or rate-limit unrestricted SSH access."""
 
@@ -548,6 +554,8 @@ def _configure_ssh_firewall(
                     result,
                 )
             mutated = True
+        if not prune:
+            return mutated
         pruned = _prune_managed_ssh_rules([], numbered_stdout=None if mutated else numbered_stdout)
         return mutated or pruned
 
@@ -572,6 +580,8 @@ def _configure_ssh_firewall(
         for broad_rule in ("allow ssh", "limit ssh", "allow 22/tcp", "limit 22/tcp"):
             _run_ufw(f"ufw delete {broad_rule}")
         mutated = True
+    if not prune:
+        return mutated
     pruned = _prune_managed_ssh_rules(sources, numbered_stdout=None if mutated else numbered_stdout)
     return mutated or pruned
 
@@ -621,6 +631,7 @@ def _configure_managed_web_ports(
     *,
     existing_entries: list[tuple[int, str, str, str, str]] | None = None,
     numbered_stdout: str | None = None,
+    prune: bool = True,
 ) -> tuple[list[int], bool]:
     """Reconcile basaltwater-managed TCP web ports."""
 
@@ -685,6 +696,8 @@ def _configure_managed_web_ports(
                 )
             mutated = True
 
+    if not prune:
+        return ports, mutated
     pruned = _prune_managed_web_ports(
         config, desired_comments, numbered_stdout=None if mutated else numbered_stdout
     )
@@ -696,6 +709,7 @@ def _configure_mdns_firewall(
     *,
     existing_entries: list[tuple[int, str, str, str, str]] | None = None,
     numbered_stdout: str | None = None,
+    prune: bool = True,
 ) -> bool:
     """Allow Avahi's local-network multicast traffic through UFW."""
 
@@ -710,6 +724,8 @@ def _configure_mdns_firewall(
         return False
 
     if not config.enable_mdns:
+        if not prune:
+            return False
         return _remove_stale_managed_rules(
             _MDNS_RULE_COMMENT_PREFIX, set(), numbered_stdout=numbered_stdout
         )
@@ -726,6 +742,8 @@ def _configure_mdns_firewall(
         if result.returncode != 0:
             raise _ufw_failure("Failed to install the mDNS firewall rule", result)
         mutated = True
+    if not prune:
+        return mutated
     if not mutated and numbered_stdout is not None:
         pruned = _remove_stale_managed_rules(
             _MDNS_RULE_COMMENT_PREFIX, {comment}, numbered_stdout=numbered_stdout
@@ -820,7 +838,14 @@ def _prune_enabled_firewall_rules(
     config: SetupConfig, *, web_ports: list[int] | None, include_rdp: bool
 ) -> None:
     """Prune saved rules that UFW could not enumerate while it was inactive."""
-    _prune_managed_ssh_rules(config.effective_ssh_sources())
+    status = _run_ufw("ufw status numbered")
+    stdout = getattr(status, "stdout", None)
+    if status.returncode != 0 or not isinstance(stdout, str):
+        raise _ufw_failure("Could not inspect obsolete managed firewall rules", status)
+    numbered_stdout: str | None = stdout
+
+    if _prune_managed_ssh_rules(config.effective_ssh_sources(), numbered_stdout=numbered_stdout):
+        numbered_stdout = None
     desired: dict[str, set[str]] = {}
     if web_ports is not None:
         desired[_WEB_RULE_COMMENT_PREFIX] = {
@@ -833,9 +858,11 @@ def _prune_enabled_firewall_rules(
         desired[_MDNS_RULE_COMMENT_PREFIX] = {_MDNS_RULE_COMMENT_PREFIX} if config.enable_mdns else set()
     for prefix, comments in desired.items():
         if prefix == _WEB_RULE_COMMENT_PREFIX:
-            _prune_managed_web_ports(config, comments)
+            deleted = _prune_managed_web_ports(config, comments, numbered_stdout=numbered_stdout)
         else:
-            _remove_stale_managed_rules(prefix, comments)
+            deleted = _remove_stale_managed_rules(prefix, comments, numbered_stdout=numbered_stdout)
+        if deleted:
+            numbered_stdout = None
 
 
 def _verify_source_restricted_firewall(
@@ -899,24 +926,30 @@ def configure_firewall(config: SetupConfig) -> None:
             if policy_result.returncode != 0:
                 raise _ufw_failure("Failed to configure firewall defaults", policy_result)
     mutated = _configure_ssh_firewall(
-        config, existing_entries=existing_entries, numbered_stdout=numbered_stdout,
+        config,
+        existing_entries=existing_entries,
+        numbered_stdout=numbered_stdout,
+        prune=firewall_active,
     )
     if config.enable_rdp:
         mutated = _configure_rdp_firewall(
             config,
             existing_entries=existing_entries,
             numbered_stdout=None if mutated else numbered_stdout,
+            prune=firewall_active,
         ) or mutated
     web_ports, web_mutated = _configure_managed_web_ports(
         config,
         existing_entries=existing_entries,
         numbered_stdout=None if mutated else numbered_stdout,
+        prune=firewall_active,
     )
     mutated = mutated or web_mutated
     mutated = _configure_mdns_firewall(
         config,
         existing_entries=existing_entries,
         numbered_stdout=None if mutated else numbered_stdout,
+        prune=firewall_active,
     ) or mutated
 
     if firewall_active:
@@ -2107,18 +2140,23 @@ def configure_firewall_web(config: SetupConfig) -> None:
             if policy_result.returncode != 0:
                 raise _ufw_failure("Failed to configure firewall defaults", policy_result)
     mutated = _configure_ssh_firewall(
-        config, existing_entries=existing_entries, numbered_stdout=numbered_stdout,
+        config,
+        existing_entries=existing_entries,
+        numbered_stdout=numbered_stdout,
+        prune=firewall_active,
     )
     web_ports, web_mutated = _configure_managed_web_ports(
         config,
         existing_entries=existing_entries,
         numbered_stdout=None if mutated else numbered_stdout,
+        prune=firewall_active,
     )
     mutated = mutated or web_mutated
     mutated = _configure_mdns_firewall(
         config,
         existing_entries=existing_entries,
         numbered_stdout=None if mutated else numbered_stdout,
+        prune=firewall_active,
     ) or mutated
 
     if firewall_active:
@@ -2182,12 +2220,16 @@ def configure_firewall_ssh_only(config: SetupConfig, *, active_only: bool = Fals
             if policy_result.returncode != 0:
                 raise _ufw_failure("Failed to configure firewall defaults", policy_result)
     mutated = _configure_ssh_firewall(
-        config, existing_entries=existing_entries, numbered_stdout=numbered_stdout,
+        config,
+        existing_entries=existing_entries,
+        numbered_stdout=numbered_stdout,
+        prune=firewall_active,
     )
     mutated = _configure_mdns_firewall(
         config,
         existing_entries=existing_entries,
         numbered_stdout=None if mutated else numbered_stdout,
+        prune=firewall_active,
     ) or mutated
 
     if firewall_active:

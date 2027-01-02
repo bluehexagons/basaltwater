@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import json
 import os
@@ -224,21 +228,66 @@ def _package_versions(package: dict, *, stable: bool) -> tuple[str, str]:
     return version, dependency
 
 
+_NPM_METADATA_CACHE: ContextVar[dict[tuple[str, str], dict] | None] = ContextVar(
+    "_NPM_METADATA_CACHE",
+    default=None,
+)
+
+
+@contextmanager
+def _npm_metadata_cache() -> Iterator[None]:
+    """Share immutable npm version metadata across sibling runtime channels."""
+    token = _NPM_METADATA_CACHE.set({})
+    try:
+        yield
+    finally:
+        _NPM_METADATA_CACHE.reset(token)
+
+
+def _cached_npm_metadata(name: str, selector: str) -> dict:
+    cache = _NPM_METADATA_CACHE.get()
+    key = (name, selector)
+    if cache is not None and key in cache:
+        return cache[key]
+    value = _npm_metadata(name, selector)
+    if cache is not None and selector != "latest":
+        cache[key] = value
+    return value
+
+
 def _resolve_playwright_release(*, stable: bool) -> dict[str, tuple[str, str]]:
     name = "@playwright/test" if stable else "@playwright/mcp"
-    package = _npm_metadata(name, "latest")
+    package = _cached_npm_metadata(name, "latest")
     package_version, dependency = _package_versions(package, stable=stable)
-    packages = ((name, package_version, package),
-                ("playwright", dependency, _npm_metadata("playwright", dependency)),
-                ("playwright-core", dependency, _npm_metadata("playwright-core", dependency)))
+    cache = _NPM_METADATA_CACHE.get()
+    deps_needed = [
+        dep for dep in ("playwright", "playwright-core")
+        if cache is None or (dep, dependency) not in cache
+    ]
+    if len(deps_needed) > 1:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            fetched = dict(zip(
+                deps_needed,
+                executor.map(lambda dep: _npm_metadata(dep, dependency), deps_needed),
+            ))
+        if cache is not None:
+            for dep, metadata in fetched.items():
+                cache[(dep, dependency)] = metadata
+    else:
+        fetched = {dep: _cached_npm_metadata(dep, dependency) for dep in ("playwright", "playwright-core")}
+    packages = (
+        (name, package_version, package),
+        ("playwright", dependency, fetched.get("playwright") or _cached_npm_metadata("playwright", dependency)),
+        ("playwright-core", dependency, fetched.get("playwright-core") or _cached_npm_metadata("playwright-core", dependency)),
+    )
     expected = {}
-    for name, version, metadata in packages:
+    for pkg_name, version, metadata in packages:
         dist = metadata.get("dist")
         integrity = dist.get("integrity") if isinstance(dist, dict) else None
         if (metadata.get("version") != version or not isinstance(integrity, str)
                 or not _NPM_INTEGRITY.fullmatch(integrity)):
-            raise RuntimeError(f"Missing publisher integrity for {name}@{version}")
-        expected[name] = (version, integrity)
+            raise RuntimeError(f"Missing publisher integrity for {pkg_name}@{version}")
+        expected[pkg_name] = (version, integrity)
     return expected
 
 
@@ -401,8 +450,9 @@ def reconcile_existing_browser_automation(config: SetupConfig) -> None:
         return
 
     install_service_node()
-    _install_runtime_package(config)
-    _install_runtime_package(config, stable=True)
+    with _npm_metadata_cache():
+        _install_runtime_package(config)
+        _install_runtime_package(config, stable=True)
     _write_launchers()
     print("  ✓ Existing Playwright browser installation refreshed")
 
@@ -421,6 +471,7 @@ def _existing_firefox_payload(config: SetupConfig, root: Path) -> bool:
         'export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" && unset NODE_OPTIONS NODE_PATH && '
         f'browser_path="$({executable})" && test -f "$browser_path" && test -x "$browser_path"',
         check=False,
+        login_shell=False,
     )
     return result.returncode == 0
 
@@ -460,9 +511,11 @@ def _install_browser(config: SetupConfig, *, root: Path, version: str, engine: s
         'export PLAYWRIGHT_SKIP_BROWSER_GC=1 && unset NODE_OPTIONS NODE_PATH && '
         f'test -f "{browser_marker}" && '
         f'{registered} && '
-        f'test -f "$({executable_command})" && '
-        f'test -x "$({executable_command})"',
+        f'browser_path="$({executable_command})" && '
+        'test -f "$browser_path" && '
+        'test -x "$browser_path"',
         check=False,
+        login_shell=False,
     ).returncode == 0
     if browser_ready:
         print(f"  ✓ Playwright {engine} already installed; skipping browser download")
@@ -476,10 +529,12 @@ def _install_browser(config: SetupConfig, *, root: Path, version: str, engine: s
         'export PLAYWRIGHT_SKIP_BROWSER_GC=1 && unset NODE_OPTIONS NODE_PATH && '
         f"{SYSTEM_NODE} {shlex.quote(cli)} install {engine} && "
         f'{registered} && '
-        f'test -f "$({executable_command})" && '
-        f'test -x "$({executable_command})" && '
+        f'browser_path="$({executable_command})" && '
+        'test -f "$browser_path" && '
+        'test -x "$browser_path" && '
         f"mkdir -p \"$HOME/.cache/ms-playwright\" && "
         f"printf '%s\\n' {shlex.quote(version)} > \"{browser_marker}\"",
+        login_shell=False,
     )
     return True
 
@@ -548,6 +603,7 @@ def _run_smoke_test(config: SetupConfig, *, candidate: Path | None = None, engin
         command,
         check=False,
         capture_output=True,
+        login_shell=False,
     )
     if result.returncode == 124:
         raise RuntimeError(
@@ -579,8 +635,9 @@ def install_browser_automation(config: SetupConfig) -> None:
             + " ".join(shlex.quote(pkg) for pkg in missing)
         )
     install_service_node()
-    _install_runtime_package(config)
-    _install_runtime_package(config, stable=True)
+    with _npm_metadata_cache():
+        _install_runtime_package(config)
+        _install_runtime_package(config, stable=True)
     _write_launchers()
     reconcile_agent_workflow_skills(config)
 

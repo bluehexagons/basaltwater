@@ -105,7 +105,10 @@ def _planned_step_packages(
             if any(spec[0] == "mailbox" for spec in config.notify_specs or ()):
                 standard.append((step_id, ("bsd-mailx",)))
         elif key == ("common.godot_steps", "install_godot"):
-            standard.append((step_id, ("curl", "ca-certificates", "libfontconfig1")))
+            godot_packages = ["curl", "ca-certificates", "libfontconfig1"]
+            if "web" in (config.godot_bundles or ()):
+                godot_packages.extend(("openssl", "libnss3-tools"))
+            standard.append((step_id, tuple(godot_packages)))
         elif key == ("common.agent_steps", "install_github_cli"):
             standard.append((step_id, ("ca-certificates", "curl", "gpg")))
         elif key == ("common.agent_steps", "install_git_for_agent_repositories"):
@@ -120,7 +123,23 @@ def _planned_step_packages(
         }:
             standard.append((step_id, ("ca-certificates", "curl", "bash")))
         elif key == ("common.t3code_steps", "install_t3code_web"):
-            standard.append((step_id, ("dbus-user-session", "build-essential", "python3")))
+            t3_packages = ["dbus-user-session", "build-essential", "python3"]
+            if config.device_pairing_providers:
+                t3_packages.append("qrencode")
+            if config.publish_t3_https:
+                t3_packages.extend(("openssl", "libnss3-tools"))
+            standard.append((step_id, tuple(t3_packages)))
+        elif key == ("common.web_panel_steps", "configure_web_panel"):
+            if config.web_panel_port is not None and not config.disable_web_panel:
+                panel_packages: list[str] = []
+                if config.t3_panel_pairing:
+                    panel_packages.append("qrencode")
+                if config.enable_ssl:
+                    panel_packages.append("openssl")
+                    if config.system_type != "server_proxmox":
+                        panel_packages.append("libnss3-tools")
+                if panel_packages:
+                    standard.append((step_id, tuple(panel_packages)))
         elif key == ("common.browser_automation_steps", "install_browser_automation"):
             standard.append((step_id, ("ca-certificates", "libstdc++6", "libatomic1")))
         elif key == ("common.privilege_broker_steps", "configure_privilege_broker"):

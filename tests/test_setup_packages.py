@@ -64,11 +64,48 @@ class TestSetupPackages(unittest.TestCase):
 
         standard_names = {pkg for _step, pkgs in standard for pkg in pkgs}
         no_rec_names = {pkg for _step, pkgs in no_recommends for pkg in pkgs}
-        self.assertTrue({"sudo", "locales", "dbus-user-session", "build-essential", "firefox-esr", "python3-apt"} <= standard_names)
+        self.assertTrue({
+            "sudo", "locales", "dbus-user-session", "build-essential",
+            "firefox-esr", "python3-apt", "openssl", "libnss3-tools",
+        } <= standard_names)
+        self.assertNotIn("qrencode", standard_names)
         self.assertTrue({"wmctrl", "xdg-utils", "at-spi2-core", "webext-ublock-origin-firefox", "bubblewrap", "socat"} <= no_rec_names)
         self.assertNotIn("gh", standard_names)
         self.assertNotIn("xrdp", standard_names)
         self.assertNotIn("xfce4", no_rec_names)
+
+        ssl_config = _parsed_config(
+            "agent_code_vm",
+            "localhost",
+            "agent",
+            "--claude",
+            "--web-panel",
+            "9443",
+            "--ssl",
+        )
+        with (
+            patch("lib.setup_packages.file_contains", return_value=False),
+            patch("lib.setup_packages.is_container", return_value=False),
+            patch("lib.setup_packages.is_package_installed", return_value=False),
+        ):
+            ssl_standard, _ = _planned_step_packages(ssl_config, get_steps_for_system_type(ssl_config))
+        ssl_names = {pkg for _step, pkgs in ssl_standard for pkg in pkgs}
+        self.assertTrue({"qrencode", "openssl", "libnss3-tools"} <= ssl_names)
+
+    def test_proxmox_web_panel_includes_openssl_without_chromium_nss_tools(self):
+        config = SetupConfig(
+            host="localhost",
+            username="root",
+            system_type="server_proxmox",
+            web_panel_port=9443,
+            enable_ssl=True,
+        )
+        steps = get_steps_for_system_type(config)
+        with patch("lib.setup_packages.file_contains", return_value=False):
+            standard, _no_recommends = _planned_step_packages(config, steps)
+        standard_names = {pkg for _step, pkgs in standard for pkg in pkgs}
+        self.assertIn("openssl", standard_names)
+        self.assertNotIn("libnss3-tools", standard_names)
 
     def test_flatpak_office_and_firefox_are_not_preinstalled_via_apt(self):
         config = _parsed_config(
