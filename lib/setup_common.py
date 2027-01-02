@@ -395,6 +395,16 @@ def copy_project_files(dest_dir: str) -> None:
                 raise ValueError(f"Runtime source must be a regular file or directory: {path}")
         return ignored
 
+    def _copy_runtime_file(src: str, dst: str) -> str:
+        src_mode = os.lstat(src).st_mode
+        if stat.S_ISLNK(src_mode):
+            raise ValueError(f"Refusing symlinked runtime source: {src}")
+        if not stat.S_ISREG(src_mode):
+            raise ValueError(f"Runtime source must be a regular file or directory: {src}")
+        shutil.copyfile(src, dst)
+        os.chmod(dst, 0o755 if src_mode & 0o111 else 0o644)
+        return dst
+
     items_to_copy = [
         "basaltwater.py",
         "remote_setup.py",
@@ -417,24 +427,28 @@ def copy_project_files(dest_dir: str) -> None:
             if os.path.islink(src):
                 raise ValueError(f"Refusing symlinked runtime source: {src}")
             if os.path.isdir(src):
-                shutil.copytree(src, dst, symlinks=True, ignore=reject_links)
+                shutil.copytree(
+                    src,
+                    dst,
+                    symlinks=True,
+                    ignore=reject_links,
+                    copy_function=_copy_runtime_file,
+                )
             elif os.path.isfile(src):
+                src_mode = os.lstat(src).st_mode
                 shutil.copy2(src, dst)
+                if os.path.lexists(dst) and not os.path.islink(dst):
+                    os.chmod(dst, 0o755 if src_mode & 0o111 else 0o644)
             else:
                 raise ValueError(f"Runtime source must be a regular file or directory: {src}")
-    # A shared controller checkout can be group-writable. Those modes must not
-    # cross into the privileged runtime. Payloads are staged separately later.
-    for directory, directories, files in os.walk(dest_dir):
+    # A shared controller checkout can be group-writable. File modes were
+    # normalized inline during copy; normalize directory modes here.
+    for directory, directories, _files in os.walk(dest_dir):
         for name in directories:
             path = os.path.join(directory, name)
             if os.path.islink(path):
                 raise ValueError(f"Refusing symlinked runtime source: {path}")
             os.chmod(path, 0o755)
-        for name in files:
-            path = os.path.join(directory, name)
-            if os.path.islink(path):
-                raise ValueError(f"Refusing symlinked runtime source: {path}")
-            os.chmod(path, 0o755 if os.stat(path).st_mode & 0o111 else 0o644)
     write_setup_snapshot_metadata(project_root, dest_dir)
 
 
@@ -1259,10 +1273,41 @@ def prepare_agent_payload(config: SetupConfig, payload_dir: str) -> None:
 def create_tar_from_dir(source_dir: str, *, exclude_payloads: bool = False) -> bytes:
     tar_buffer = io.BytesIO()
     with tarfile.open(fileobj=tar_buffer, mode='w:gz', compresslevel=1) as tar:
-        def include(member):
-            parts = member.name.removeprefix("./").split("/")
-            return None if exclude_payloads and parts[0] in PAYLOAD_NAMES else member
-        tar.add(source_dir, arcname=".", filter=include)
+        root_stat = os.lstat(source_dir)
+        root_info = tarfile.TarInfo(".")
+        root_info.type = tarfile.DIRTYPE
+        root_info.mode = stat.S_IMODE(root_stat.st_mode)
+        root_info.mtime = int(root_stat.st_mtime)
+        tar.addfile(root_info)
+
+        def add_directory(directory: str, arc_prefix: str, *, top_level: bool) -> None:
+            with os.scandir(directory) as scanner:
+                entries = sorted(scanner, key=lambda entry: entry.name)
+            for entry in entries:
+                if top_level and exclude_payloads and entry.name in PAYLOAD_NAMES:
+                    continue
+                arcname = f"{arc_prefix}/{entry.name}"
+                entry_stat = entry.stat(follow_symlinks=False)
+                mode = entry_stat.st_mode
+                info = tarfile.TarInfo(arcname)
+                info.mode = stat.S_IMODE(mode)
+                info.mtime = int(entry_stat.st_mtime)
+                if stat.S_ISDIR(mode):
+                    info.type = tarfile.DIRTYPE
+                    tar.addfile(info)
+                    add_directory(entry.path, arcname, top_level=False)
+                elif stat.S_ISREG(mode):
+                    info.size = entry_stat.st_size
+                    with open(entry.path, "rb") as file_obj:
+                        tar.addfile(info, file_obj)
+                elif stat.S_ISLNK(mode):
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = os.readlink(entry.path)
+                    tar.addfile(info)
+                else:
+                    tar.add(entry.path, arcname=arcname, recursive=False)
+
+        add_directory(source_dir, ".", top_level=True)
     return tar_buffer.getvalue()
 
 
@@ -1700,7 +1745,8 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
         print(f"Error allocating setup staging under {scratch_parent}: {exc}")
         return 1
     try:
-        copy_project_files(build_dir)
+        if not config.dry_run:
+            copy_project_files(build_dir)
         
         if config.deploy_specs and not config.artifact_deployments:
             deploy_dir = os.path.join(build_dir, "deployments")

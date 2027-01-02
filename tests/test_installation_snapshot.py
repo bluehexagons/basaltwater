@@ -137,6 +137,18 @@ class TestInstallationSnapshot(unittest.TestCase):
             self.assertEqual(inherited["commit"], metadata["commit"])
             self.assertEqual(inherited["branch"], "main")
 
+            _git(source, "checkout", "--", "basaltwater.py")
+            _git(source, "checkout", "--detach", "HEAD")
+            detached_destination = os.path.join(temp_dir, "detached-destination")
+            os.mkdir(detached_destination)
+            write_setup_snapshot_metadata(source, detached_destination)
+            detached = read_installation_metadata(detached_destination)
+            self.assertIsNotNone(detached)
+            assert detached is not None
+            self.assertEqual(detached["commit"], metadata["commit"])
+            self.assertIsNone(detached["branch"])
+            self.assertFalse(detached["dirty"])
+
     def test_snapshot_channel_status_reports_deployed_source(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             source = self._source_repository(temp_dir)

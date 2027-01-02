@@ -202,11 +202,20 @@ class TestSetupDryRunIsolation(unittest.TestCase):
         config = _config("localhost")
         with (
             patch.object(setup_common.os, "geteuid", return_value=1000),
-            patch.object(setup_common, "copy_project_files"),
+            patch.object(setup_common, "copy_project_files") as copy_files,
         ):
             result = setup_common.run_remote_setup(config)
 
         self.assertEqual(result, 0)
+        copy_files.assert_not_called()
+
+    def test_remote_dry_run_skips_project_file_staging(self) -> None:
+        config = _config("192.168.1.50")
+        with patch.object(setup_common, "copy_project_files") as copy_files:
+            result = setup_common.run_remote_setup(config)
+
+        self.assertEqual(result, 0)
+        copy_files.assert_not_called()
 
 
 if __name__ == "__main__":

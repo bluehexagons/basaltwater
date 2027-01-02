@@ -7,22 +7,30 @@ import copy
 import os
 import tempfile
 
-from common.build_host_steps import parse_build_host_enrollment
-from common.build_target_steps import parse_build_target_enrollment
-from lib.builds.enrollment import (
-    DEFAULT_POLICY_LIMITS, generate_builder_enrollment, generate_enrollments,
-    generate_general_builder_enrollment,
-)
-from lib.builds.host_policy import _protocol_limits
-from lib.builds.selection import _check_private_identity, _local_path, _public_companion
-from lib.builds.setup import _private_directory, validate_build_setup_selection
-from lib.builds.setup_sources import prepare_setup_sources
 from lib.config import SetupConfig
-from lib.setup_rules.deployments import validate_deploy_specs
-from lib.setup_rules.virtual_machines import validate_hosted_flags
-from lib.validation import validate_positive_integer
-from lib.validators import validate_host
-from lib.workspace import get_workspace_dir
+from lib.lazy_imports import lazy_names
+
+
+__getattr__, _lazy = lazy_names(globals(), {
+    "parse_build_host_enrollment": ("common.build_host_steps", "parse_build_host_enrollment"),
+    "parse_build_target_enrollment": ("common.build_target_steps", "parse_build_target_enrollment"),
+    "DEFAULT_POLICY_LIMITS": ("lib.builds.enrollment", "DEFAULT_POLICY_LIMITS"),
+    "generate_builder_enrollment": ("lib.builds.enrollment", "generate_builder_enrollment"),
+    "generate_enrollments": ("lib.builds.enrollment", "generate_enrollments"),
+    "generate_general_builder_enrollment": ("lib.builds.enrollment", "generate_general_builder_enrollment"),
+    "_protocol_limits": ("lib.builds.host_policy", "_protocol_limits"),
+    "_check_private_identity": ("lib.builds.selection", "_check_private_identity"),
+    "_local_path": ("lib.builds.selection", "_local_path"),
+    "_public_companion": ("lib.builds.selection", "_public_companion"),
+    "_private_directory": ("lib.builds.setup", "_private_directory"),
+    "validate_build_setup_selection": ("lib.builds.setup", "validate_build_setup_selection"),
+    "prepare_setup_sources": ("lib.builds.setup_sources", "prepare_setup_sources"),
+    "validate_deploy_specs": ("lib.setup_rules.deployments", "validate_deploy_specs"),
+    "validate_hosted_flags": ("lib.setup_rules.virtual_machines", "validate_hosted_flags"),
+    "validate_positive_integer": ("lib.validation", "validate_positive_integer"),
+    "validate_host": ("lib.validators", "validate_host"),
+    "get_workspace_dir": ("lib.workspace", "get_workspace_dir"),
+})
 
 
 def _principal(enrollment: dict | None, key: str) -> str:
@@ -63,7 +71,8 @@ def _merge(enrollment: dict | None, generated: dict, *, builder: bool,
         value = vars(args).get("build_" + field)
         if value is not None:
             result[field] = value
-    return (parse_build_host_enrollment if builder else parse_build_target_enrollment)(result)
+    parser = _lazy("parse_build_host_enrollment") if builder else _lazy("parse_build_target_enrollment")
+    return parser(result)
 
 
 def prepare_cli_build_enrollments(
@@ -99,11 +108,11 @@ def prepare_cli_build_enrollments(
     from lib.setup_common import _apply_hosted_proxmox_defaults
 
     _apply_hosted_proxmox_defaults(config, workspace)
-    if not validate_host(config.host):
+    if not _lazy("validate_host")(config.host):
         raise ValueError("Invalid build enrollment host")
     if config.machine_type not in {"vm", "hardware"} or config.host in {"localhost", "127.0.0.1", "::1"}:
         raise ValueError("Generated build enrollment requires a remote Debian VM or hardware host")
-    validate_hosted_flags(config)
+    _lazy("validate_hosted_flags")(config)
     if builder:
         if not config.is_build_server or config.disable_build_host:
             raise ValueError("--build-project requires an enabled --build-server")
@@ -117,28 +126,30 @@ def prepare_cli_build_enrollments(
         selection = copy.copy(config)
         if explicit_target:
             selection.disable_build_target = False
-        validate_build_setup_selection(selection, require_enrollment=False)
+        _lazy("validate_build_setup_selection")(selection, require_enrollment=False)
     specs = projects if projects else config.deploy_specs
     if specs:
-        validate_deploy_specs(specs)
+        _lazy("validate_deploy_specs")(specs)
+    default_limits = _lazy("DEFAULT_POLICY_LIMITS")
+    validate_positive_integer = _lazy("validate_positive_integer")
     overrides: dict[str, int] = {}
     for name, raw in raw_limits:
-        if name not in DEFAULT_POLICY_LIMITS or name in overrides:
+        if name not in default_limits or name in overrides:
             raise ValueError("--build-limit requires a unique supported resource name")
         overrides[name] = validate_positive_integer(raw, "--build-limit " + name)
-    limits = _protocol_limits(dict(DEFAULT_POLICY_LIMITS, **overrides), "Generated policy limits")
+    limits = _lazy("_protocol_limits")(dict(default_limits, **overrides), "Generated policy limits")
     for field in ("max_records", "max_bytes"):
         value = options.get("build_" + field)
         if value is not None:
             validate_positive_integer(str(value), "--build-" + field.replace("_", "-"))
     try:
-        identity = _local_path(config.ssh_key or "~/.ssh/id_ed25519", "SSH identity file")
-        _check_private_identity(identity)
-        key = _public_companion(identity + ".pub")
+        identity = _lazy("_local_path")(config.ssh_key or "~/.ssh/id_ed25519", "SSH identity file")
+        _lazy("_check_private_identity")(identity)
+        key = _lazy("_public_companion")(identity + ".pub")
         existing = config.build_host_enrollment if builder else config.build_target_enrollment
         principal = _principal(existing, key)
         if builder and not projects:
-            generated = generate_general_builder_enrollment(key, principal=principal, limits=limits)
+            generated = _lazy("generate_general_builder_enrollment")(key, principal=principal, limits=limits)
             if existing is not None:
                 # Resource updates must never widen a deliberately restricted
                 # enrollment into permission to build every project.
@@ -150,17 +161,17 @@ def prepare_cli_build_enrollments(
             config.build_host_enrollment = result
             print("  Managed builder enrollment prepared; target deployment authority is granted separately")
             return
-        root = get_workspace_dir() if workspace is None else workspace
-        _private_directory(root)
+        root = _lazy("get_workspace_dir")() if workspace is None else workspace
+        _lazy("_private_directory")(root)
         with tempfile.TemporaryDirectory(prefix="basaltwater-build-policy-", dir=root) as temporary:
             os.chmod(temporary, 0o700)
-            prepared = prepare_setup_sources(specs, temporary)
+            prepared = _lazy("prepare_setup_sources")(specs, temporary)
             if projects:
-                generated = generate_builder_enrollment(
+                generated = _lazy("generate_builder_enrollment")(
                     prepared, builder_key=key, principal=principal, limits=limits,
                 )
             else:
-                _, generated = generate_enrollments(
+                _, generated = _lazy("generate_enrollments")(
                     prepared, builder_key=key, target_key=key, principal=principal, limits=limits,
                 )
             result = _merge(existing, generated, builder=bool(projects), principal=principal,

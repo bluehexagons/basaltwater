@@ -66,12 +66,21 @@ def _project_version(project_root: str) -> str:
     return version if _VERSION_RE.fullmatch(version) else "unknown"
 
 
-def _git_output(project_root: str, arguments: list[str]) -> str | None:
+def _git_snapshot_state(project_root: str) -> tuple[str | None, str | None, bool] | None:
+    """Query commit, branch, and dirty status in one git invocation."""
     import subprocess
 
     try:
         result = subprocess.run(
-            ["git", "-C", project_root, *arguments],
+            [
+                "git",
+                "-C",
+                project_root,
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "--untracked-files=all",
+            ],
             check=False,
             capture_output=True,
             text=True,
@@ -81,7 +90,21 @@ def _git_output(project_root: str, arguments: list[str]) -> str | None:
         return None
     if result.returncode != 0:
         return None
-    return (result.stdout or "").strip()
+    commit: str | None = None
+    branch: str | None = None
+    dirty = False
+    for line in (result.stdout or "").splitlines():
+        if line.startswith("# branch.oid "):
+            candidate = line[len("# branch.oid "):].strip()
+            if _COMMIT_RE.fullmatch(candidate):
+                commit = candidate
+        elif line.startswith("# branch.head "):
+            candidate = line[len("# branch.head "):].strip()
+            if candidate and candidate != "(detached)":
+                branch = candidate
+        elif line and not line.startswith("#"):
+            dirty = True
+    return commit, branch, dirty
 
 
 def build_setup_snapshot_metadata(project_root: str) -> JSONDict:
@@ -90,9 +113,8 @@ def build_setup_snapshot_metadata(project_root: str) -> JSONDict:
 
     source_root = os.path.abspath(project_root)
     validate_filesystem_path(source_root, must_exist=True)
-    commit = _git_output(source_root, ["rev-parse", "--verify", "HEAD"])
-    if commit is not None and _COMMIT_RE.fullmatch(commit) is None:
-        commit = None
+    git_state = _git_snapshot_state(source_root)
+    commit = git_state[0] if git_state is not None else None
     inherited = (
         read_installation_metadata(source_root)
         if commit is None
@@ -107,21 +129,13 @@ def build_setup_snapshot_metadata(project_root: str) -> JSONDict:
             "branch": inherited.get("branch"),
             "dirty": inherited.get("dirty"),
         }
-    branch = _git_output(
-        source_root,
-        ["symbolic-ref", "--quiet", "--short", "HEAD"],
-    )
-    status = _git_output(
-        source_root,
-        ["status", "--porcelain", "--untracked-files=all"],
-    )
     return {
         "schema_version": INSTALLATION_METADATA_SCHEMA,
         "installation_type": SETUP_SNAPSHOT_TYPE,
         "version": _project_version(source_root),
         "commit": commit,
-        "branch": branch or None,
-        "dirty": bool(status) if status is not None else None,
+        "branch": git_state[1] if git_state is not None else None,
+        "dirty": git_state[2] if git_state is not None else None,
     }
 
 
