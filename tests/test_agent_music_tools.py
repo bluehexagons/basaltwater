@@ -64,13 +64,21 @@ class MusicToolsTests(unittest.TestCase):
         extend_desktop_media_steps(config, steps)
         self.assertEqual(len(steps), 1)
         self.assertFalse(config.include_desktop)
-        with patch.object(apps_steps, "install_package", return_value=True) as install:
+        with (
+            patch.object(apps_steps, "missing_packages", side_effect=[["musescore3"], []]),
+            patch.object(apps_steps, "run", return_value=SimpleNamespace(returncode=0)) as execute,
+        ):
             steps[0][1](config)
-        install.assert_called_once_with(
-            "MuseScore", "musescore3",
-            ["apt-get", "install", "-y", "-qq", "--no-install-recommends", "musescore3"],
+        execute.assert_called_once_with(
+            ["apt-get", "-o", "DPkg::Lock::Timeout=300", "install", "-y", "-qq",
+             "--no-install-recommends", "musescore3"],
+            check=False,
         )
-        with patch.object(apps_steps, "install_package", return_value=False), self.assertRaises(RuntimeError):
+        with (
+            patch.object(apps_steps, "missing_packages", return_value=["musescore3"]),
+            patch.object(apps_steps, "run", return_value=SimpleNamespace(returncode=1)),
+            self.assertRaises(RuntimeError),
+        ):
             apps_steps.install_media_apps(config)
 
     def test_musescore_summary_identifies_debian_package_source(self):

@@ -43,7 +43,14 @@ class TestGitHubCliSetup(unittest.TestCase):
         install_github_cli(self.config)
 
         self.install_run.assert_called_once_with(self.install, check=False)
-        self.run.assert_any_call(["apt-get", "update", "-qq"])
+        update_calls = [
+            call.args[0] for call in self.run.call_args_list
+            if isinstance(call.args[0], list) and "update" in call.args[0]
+        ]
+        self.assertEqual(len(update_calls), 1)
+        self.assertIn("Dir::Etc::sourcelist=/etc/apt/sources.list.d/github-cli.list", update_calls[0])
+        self.assertIn("Dir::Etc::sourceparts=-", update_calls[0])
+        self.assertIn("--no-list-cleanup", update_calls[0])
         self.assertIn("https://cli.github.com/packages stable main", self.source().write.call_args.args[0])
         self.assertIn("GitHub CLI 2.81.0 or newer installed", self.output.getvalue())
 

@@ -9,7 +9,8 @@ import tempfile
 from lib.atomic_io import write_text_atomic
 from lib.config import SetupConfig
 from lib.machine_state import is_container
-from lib.remote_utils import install_package, is_package_installed, run
+from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
+from lib.remote_utils import install_package, is_package_installed, missing_packages, run
 from lib.validation import validate_filesystem_path
 
 
@@ -151,30 +152,47 @@ def install_flatpak_if_needed() -> bool:
 
 def install_media_apps(config: SetupConfig) -> None:
     """Install only selected Debian asset editors, without recommended extras."""
-    for field, label, package in DEBIAN_MEDIA_APPS:
-        if not getattr(config, field):
-            continue
-        if not install_package(
-            label, package,
-            ["apt-get", "install", "-y", "-qq", "--no-install-recommends", package],
-        ):
-            raise RuntimeError(f"{label} installation failed")
+    selected = [
+        (label, package)
+        for field, label, package in DEBIAN_MEDIA_APPS
+        if getattr(config, field)
+    ]
+    if not selected:
+        return
+    labels = {package: label for label, package in selected}
+    packages = [package for _label, package in selected]
+    missing = missing_packages(packages)
+    if not missing:
+        for label, _package in selected:
+            print(f"  ✓ {label} already installed")
+        return
+    os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+    print(f"  Installing {', '.join(labels[package] for package in missing)}...")
+    result = run(
+        ["apt-get", *APT_LOCK_OPTIONS, "install", "-y", "-qq", "--no-install-recommends", *missing],
+        check=False,
+    )
+    remaining = missing_packages(missing)
+    if result.returncode != 0 or remaining:
+        failed = remaining[0] if remaining else missing[0]
+        raise RuntimeError(f"{labels[failed]} installation failed")
+    for package in missing:
+        print(f"  ✓ {labels[package]} installed")
 
 
 def install_remmina(config: SetupConfig) -> None:
     """Install and verify Remmina with its required RDP and VNC plugins."""
     packages = ("remmina", "remmina-plugin-rdp", "remmina-plugin-vnc")
-    if all(is_package_installed(package) for package in packages):
+    missing = missing_packages(packages)
+    if not missing:
         print("  ✓ Remmina and plugins already installed")
         return
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
     result = run(
-        "apt-get install -y -qq remmina remmina-plugin-rdp remmina-plugin-vnc",
+        ["apt-get", *APT_LOCK_OPTIONS, "install", "-y", "-qq", *missing],
         check=False,
     )
-    if result.returncode != 0 or not all(
-        is_package_installed(package) for package in packages
-    ):
+    if result.returncode != 0 or missing_packages(missing):
         raise RuntimeError("Remmina and required plugins installation failed")
     print("  ✓ Remmina installed/updated")
 
@@ -243,12 +261,15 @@ def _install_vscode() -> None:
                 f"refusing symlinked VS Code configuration path: {path}"
             )
 
-    dependencies = run(
-        "apt-get install -y -qq ca-certificates wget gpg",
-        check=False,
-    )
-    if dependencies.returncode != 0:
-        raise RuntimeError("Visual Studio Code repository dependencies failed")
+    missing_deps = missing_packages(("ca-certificates", "wget", "gpg"))
+    if missing_deps:
+        os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+        dependencies = run(
+            ["apt-get", *APT_LOCK_OPTIONS, "install", "-y", "-qq", *missing_deps],
+            check=False,
+        )
+        if dependencies.returncode != 0:
+            raise RuntimeError("Visual Studio Code repository dependencies failed")
 
     with tempfile.TemporaryDirectory(prefix="basaltwater-vscode-") as temporary_dir:
         key_path = os.path.join(temporary_dir, "microsoft.asc")
@@ -290,7 +311,19 @@ def _install_vscode() -> None:
             raise RuntimeError("could not install the Microsoft repository key")
 
     write_text_atomic(VSCODE_SOURCES, VSCODE_SOURCE_CONTENT, mode=0o644)
-    update = run("apt-get update -qq", check=False)
+    update = run(
+        [
+            "apt-get",
+            *APT_LOCK_OPTIONS,
+            *APT_UPDATE_OPTIONS,
+            "-o", f"Dir::Etc::sourcelist={VSCODE_SOURCES}",
+            "-o", "Dir::Etc::sourceparts=-",
+            "--no-list-cleanup",
+            "update",
+            "-qq",
+        ],
+        check=False,
+    )
     if update.returncode != 0:
         raise RuntimeError("could not refresh the Visual Studio Code repository")
 

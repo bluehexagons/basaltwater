@@ -70,7 +70,7 @@ class TestPluginRegistry(unittest.TestCase):
 
         for desktop in (False, True):
             with self.subTest(desktop=desktop), \
-                    patch.object(module, "is_package_installed", return_value=False), \
+                    patch.object(module, "missing_packages", side_effect=lambda pkgs: list(pkgs)), \
                     patch.object(module, "run") as run, patch.dict(os.environ):
                 module.install_smbclient(SetupConfig(host="host", username="user", system_type="server_lite", include_desktop=desktop))
                 command = run.call_args.args[0]

@@ -632,6 +632,20 @@ class TestGodotWebHost(unittest.TestCase):
         self.assertFalse(changed)
         getpwnam.assert_not_called()
 
+    def test_ensure_nginx_batches_missing_nginx_and_openssl_in_one_apt_call(self) -> None:
+        with (
+            patch.object(godot_web_steps, "missing_packages", side_effect=[["nginx", "openssl"], []]) as mock_missing,
+            patch.object(godot_web_steps, "is_service_active", return_value=True),
+            patch.object(godot_web_steps, "run", return_value=SimpleNamespace(returncode=0)) as mock_run,
+        ):
+            godot_web_steps._ensure_nginx()
+
+        self.assertEqual(mock_missing.call_count, 2)
+        mock_run.assert_called_once_with(
+            ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "-qq", "nginx", "openssl"],
+            check=False,
+        )
+
 
 class TestGodotWebPublisher(unittest.TestCase):
     @staticmethod

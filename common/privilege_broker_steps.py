@@ -626,12 +626,15 @@ def _configure_privilege_broker(config, begin_changes) -> None:
     validate_policy(policy)
     if config.system_type in SOFTWARE_PROFILES:
         check_apt = ["/usr/bin/python3", "-I", "-c", "import apt, apt_pkg"]
-        if run(check_apt, check=False).returncode:
-            run(["apt-get", "install", "-y", "python3-apt"])
-            run(check_apt)
+        need_python_apt = run(check_apt, check=False).returncode != 0
         # The secret store encrypts backups and serves SSH keys with these.
-        if missing := missing_packages(("gpg", "openssh-client")):
+        missing = list(missing_packages(("gpg", "openssh-client")))
+        if need_python_apt and "python3-apt" not in missing:
+            missing.insert(0, "python3-apt")
+        if missing:
             run(["apt-get", "install", "-y", *missing])
+        if need_python_apt:
+            run(check_apt)
     # Every installed Python dependency is part of the privileged boundary.
     for directory in ("/opt/basaltwater/lib", "/opt/basaltwater/common", "/opt/basaltwater/plugins", "/opt/basaltwater/sync", "/opt/basaltwater/smb"):
         protected_path(directory, directory=True)

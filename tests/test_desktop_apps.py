@@ -44,6 +44,7 @@ class TestDesktopApps(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Geany installation failed"):
             install_editor(config)
 
+    @patch("desktop.apps_steps.missing_packages", return_value=["ca-certificates", "wget", "gpg"])
     @patch("desktop.apps_steps.write_text_atomic")
     @patch("desktop.apps_steps.os.path.exists", return_value=False)
     @patch("desktop.apps_steps.is_package_installed", side_effect=[False, True])
@@ -54,6 +55,7 @@ class TestDesktopApps(unittest.TestCase):
         _mock_package,
         _mock_exists,
         mock_write,
+        _mock_missing,
     ):
         from desktop.apps_steps import (
             MICROSOFT_KEY_FINGERPRINT,
@@ -90,12 +92,20 @@ class TestDesktopApps(unittest.TestCase):
         commands = [call.args[0] for call in mock_run.call_args_list]
         self.assertTrue(
             any(
-                "packages.microsoft.com/keys/microsoft.asc" in command
+                isinstance(command, str)
+                and "packages.microsoft.com/keys/microsoft.asc" in command
                 for command in commands
             )
         )
-        self.assertFalse(any("extrepo" in command for command in commands))
-        self.assertIn("apt-get update -qq", commands)
+        self.assertFalse(any("extrepo" in str(command) for command in commands))
+        update_commands = [
+            command for command in commands
+            if isinstance(command, list) and "update" in command
+        ]
+        self.assertEqual(len(update_commands), 1)
+        self.assertIn(f"Dir::Etc::sourcelist={VSCODE_SOURCES}", update_commands[0])
+        self.assertIn("Dir::Etc::sourceparts=-", update_commands[0])
+        self.assertIn("--no-list-cleanup", update_commands[0])
         self.assertIn("apt-get install -y -qq code", commands)
         mock_write.assert_called_once_with(
             VSCODE_SOURCES,
@@ -103,6 +113,7 @@ class TestDesktopApps(unittest.TestCase):
             mode=0o644,
         )
 
+    @patch("desktop.apps_steps.missing_packages", return_value=["ca-certificates", "wget", "gpg"])
     @patch("desktop.apps_steps.write_text_atomic")
     @patch("desktop.apps_steps.os.path.exists", return_value=False)
     @patch("desktop.apps_steps.is_package_installed", return_value=False)
@@ -113,6 +124,7 @@ class TestDesktopApps(unittest.TestCase):
         _mock_package,
         _mock_exists,
         _mock_write,
+        _mock_missing,
     ):
         from desktop.apps_steps import MICROSOFT_KEY_FINGERPRINT, install_editor
 
@@ -155,6 +167,7 @@ class TestRequiredDesktopApps(unittest.TestCase):
         for name, value in (
             ("run", Mock(returncode=0)),
             ("is_package_installed", False),
+            ("missing_packages", []),
             ("is_flatpak_app_installed", False),
             ("is_container", False),
         ):
@@ -198,7 +211,7 @@ class TestRequiredDesktopApps(unittest.TestCase):
         self.assertFalse(self.apps.install_flatpak_if_needed())
 
     def test_remmina_failed_command_is_fatal_even_if_packages_present(self):
-        self.is_package_installed.side_effect = [False, True, True, True]
+        self.missing_packages.side_effect = [["remmina"], []]
         self.run.return_value = Mock(returncode=1)
         with self.assertRaisesRegex(RuntimeError, "Remmina.*installation failed"):
             self.apps.install_remmina(self.config)
@@ -207,13 +220,17 @@ class TestRequiredDesktopApps(unittest.TestCase):
         packages = ("remmina", "remmina-plugin-rdp", "remmina-plugin-vnc")
         for missing in packages:
             with self.subTest(missing=missing):
-                self.is_package_installed.side_effect = lambda package: package != missing
+                self.missing_packages.side_effect = lambda requested, m=missing: [
+                    p for p in requested if p == m
+                ]
                 with self.assertRaisesRegex(RuntimeError, "Remmina.*installation failed"):
                     self.apps.install_remmina(self.config)
 
     def test_remmina_repairs_plugins_then_rerun_skips_install(self):
         installed = {"remmina"}
-        self.is_package_installed.side_effect = lambda package: package in installed
+        self.missing_packages.side_effect = lambda requested: [
+            p for p in requested if p not in installed
+        ]
 
         def install(command, **kwargs):
             installed.update(("remmina-plugin-rdp", "remmina-plugin-vnc"))
@@ -223,7 +240,8 @@ class TestRequiredDesktopApps(unittest.TestCase):
         self.apps.install_remmina(self.config)
         self.apps.install_remmina(self.config)
         self.run.assert_called_once_with(
-            "apt-get install -y -qq remmina remmina-plugin-rdp remmina-plugin-vnc",
+            ["apt-get", "-o", "DPkg::Lock::Timeout=300", "install", "-y", "-qq",
+             "remmina-plugin-rdp", "remmina-plugin-vnc"],
             check=False,
         )
 
@@ -314,7 +332,7 @@ class TestRequiredDesktopApps(unittest.TestCase):
 
 class TestMediaApps(unittest.TestCase):
     @patch("lib.remote_utils.subprocess.run")
-    @patch("lib.remote_utils.run")
+    @patch("desktop.apps_steps.run")
     def test_selected_debian_editors_install_and_verify_without_recommends(self, execute, probe):
         from desktop.apps_steps import install_media_apps
 
@@ -323,8 +341,10 @@ class TestMediaApps(unittest.TestCase):
                 execute.reset_mock()
                 probe.reset_mock()
                 execute.return_value = Mock(returncode=0)
-                probe.side_effect = [Mock(returncode=1, stdout=""),
-                                     Mock(returncode=0, stdout="install ok installed")]
+                probe.side_effect = [
+                    Mock(returncode=1, stdout=""),
+                    Mock(returncode=0, stdout=f"{package}\tinstall ok installed\n"),
+                ]
                 config = SetupConfig(
                     host="vm", username="agent", system_type="agent_vm",
                     machine_type="unprivileged", use_flatpak=True,
@@ -332,29 +352,54 @@ class TestMediaApps(unittest.TestCase):
                 )
                 install_media_apps(config)
                 execute.assert_called_once_with(
-                    ["apt-get", "install", "-y", "-qq", "--no-install-recommends", package],
+                    ["apt-get", "-o", "DPkg::Lock::Timeout=300", "install", "-y", "-qq",
+                     "--no-install-recommends", package],
                     check=False,
                 )
                 self.assertEqual([call.args[0] for call in probe.call_args_list], [
-                    ["dpkg-query", "-W", "-f=${Status}", package],
-                    ["dpkg-query", "-W", "-f=${Status}", package],
+                    ["dpkg-query", "-W", "-f=${Package}\t${Status}\\n", "--", package],
+                    ["dpkg-query", "-W", "-f=${Package}\t${Status}\\n", "--", package],
                 ])
 
     @patch("lib.remote_utils.subprocess.run")
-    @patch("lib.remote_utils.run")
+    @patch("desktop.apps_steps.run")
+    def test_multiple_selected_debian_editors_install_in_one_batched_call(self, execute, probe):
+        from desktop.apps_steps import install_media_apps
+
+        execute.return_value = Mock(returncode=0)
+        probe.side_effect = [
+            Mock(returncode=1, stdout=""),
+            Mock(returncode=0, stdout="inkscape\tinstall ok installed\ngimp\tinstall ok installed\n"),
+        ]
+        install_media_apps(SetupConfig(
+            host="vm", username="agent", system_type="agent_vm",
+            install_inkscape=True, install_gimp=True,
+        ))
+        execute.assert_called_once_with(
+            ["apt-get", "-o", "DPkg::Lock::Timeout=300", "install", "-y", "-qq",
+             "--no-install-recommends", "inkscape", "gimp"],
+            check=False,
+        )
+
+    @patch("lib.remote_utils.subprocess.run")
+    @patch("desktop.apps_steps.run")
     def test_rerun_retains_installed_editors(self, execute, probe):
         from desktop.apps_steps import install_media_apps
 
-        probe.return_value = Mock(returncode=0, stdout="install ok installed")
+        probe.return_value = Mock(
+            returncode=0,
+            stdout="inkscape\tinstall ok installed\ngimp\tinstall ok installed\n",
+        )
         install_media_apps(SetupConfig(
             host="vm", username="agent", system_type="agent_vm",
             install_inkscape=True, install_gimp=True,
         ))
         execute.assert_not_called()
-        self.assertEqual([call.args[0][-1] for call in probe.call_args_list], ["inkscape", "gimp"])
+        probe.assert_called_once()
+        self.assertEqual(probe.call_args.args[0][-2:], ["inkscape", "gimp"])
 
     @patch("lib.remote_utils.subprocess.run")
-    @patch("lib.remote_utils.run")
+    @patch("desktop.apps_steps.run")
     def test_unverified_or_failed_installation_stops_before_next_editor(self, execute, probe):
         from desktop.apps_steps import install_media_apps
 

@@ -891,8 +891,9 @@ def configure_firewall(config: SetupConfig) -> None:
         )
         existing_entries, numbered_stdout = _inspect_active_ufw_rules()
     if not firewall_active:
-        os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-        run(f"{_APT_GET} install -y -qq ufw")
+        if missing_packages(("ufw",)):
+            os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+            run(f"{_APT_GET} install -y -qq ufw")
         for command in ("ufw default deny incoming", "ufw default allow outgoing"):
             policy_result = _run_ufw(command, check=True)
             if policy_result.returncode != 0:
@@ -2098,8 +2099,9 @@ def configure_firewall_web(config: SetupConfig) -> None:
         )
         existing_entries, numbered_stdout = _inspect_active_ufw_rules()
     if not firewall_active:
-        os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-        run(f"{_APT_GET} install -y -qq ufw")
+        if missing_packages(("ufw",)):
+            os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+            run(f"{_APT_GET} install -y -qq ufw")
         for command in ("ufw default deny incoming", "ufw default allow outgoing"):
             policy_result = _run_ufw(command, check=True)
             if policy_result.returncode != 0:
@@ -2172,8 +2174,9 @@ def configure_firewall_ssh_only(config: SetupConfig, *, active_only: bool = Fals
         )
         existing_entries, numbered_stdout = _inspect_active_ufw_rules()
     if not firewall_active:
-        os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-        run(f"{_APT_GET} install -y -qq ufw")
+        if missing_packages(("ufw",)):
+            os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+            run(f"{_APT_GET} install -y -qq ufw")
         for command in ("ufw default deny incoming", "ufw default allow outgoing"):
             policy_result = _run_ufw(command, check=True)
             if policy_result.returncode != 0:

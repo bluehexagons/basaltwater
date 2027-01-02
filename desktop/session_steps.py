@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import pwd
 import re
@@ -13,7 +14,8 @@ from desktop.session_runtime import CONFIG_PATH, SESSION_COMMANDS
 from lib.atomic_io import write_text_atomic
 from lib.config import SetupConfig
 from lib.machine_state import can_manage_system_services
-from lib.remote_utils import install_package, is_dry_run, run
+from lib.maintenance_defaults import APT_LOCK_OPTIONS
+from lib.remote_utils import is_dry_run, missing_packages, run
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
 
@@ -25,6 +27,15 @@ SESMAN_UNIT = Path("/etc/systemd/system/xrdp-sesman.service")
 SESMAN_MARKER = "# Managed by basaltwater shared desktop setup\n"
 HANDOFF_LAUNCHER = "/usr/local/bin/basaltwater-desktop-control"
 HANDOFF_ENTRY = "/usr/share/applications/basaltwater-desktop-control.desktop"
+_SESSION_RUNTIME_PACKAGES = (
+    "wmctrl",
+    "xdg-utils",
+    "python3-tk",
+    "python3-gi",
+    "gir1.2-gtk-3.0",
+    "gir1.2-atspi-2.0",
+    "at-spi2-core",
+)
 
 
 def configure_session_service() -> None:
@@ -174,9 +185,17 @@ def install_session_runtime(config: SetupConfig) -> None:
     account = pwd.getpwnam(config.username)
     if account.pw_uid == 0:
         raise ValueError("The desktop cannot run as root")
-    for package in ("wmctrl", "xdg-utils", "python3-tk", "python3-gi", "gir1.2-gtk-3.0", "gir1.2-atspi-2.0", "at-spi2-core"):
-        if not install_package(package, package, ["apt-get", "install", "-y", "-qq", "--no-install-recommends", package]):
-            raise RuntimeError(f"Desktop productivity tools require {package}")
+    missing = missing_packages(_SESSION_RUNTIME_PACKAGES)
+    if missing:
+        os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+        result = run(
+            ["apt-get", *APT_LOCK_OPTIONS, "install", "-y", "-qq", "--no-install-recommends", *missing],
+            check=False,
+        )
+        remaining = missing_packages(missing)
+        if result.returncode != 0 or remaining:
+            failed = remaining[0] if remaining else missing[0]
+            raise RuntimeError(f"Desktop productivity tools require {failed}")
     configure_session_service()
     source = str(Path(__file__).resolve().parents[1])
     validate_filesystem_path(source, must_exist=True)

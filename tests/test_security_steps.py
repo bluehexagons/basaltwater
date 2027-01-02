@@ -1194,7 +1194,10 @@ class TestConfigureFirewall(unittest.TestCase):
                         stdout="", stderr="",
                     )
 
-                with patch("security.security_steps.run", side_effect=run_command) as run:
+                with (
+                    patch("security.security_steps.missing_packages", return_value=["ufw"]),
+                    patch("security.security_steps.run", side_effect=run_command) as run,
+                ):
                     configure(config)
                 self.assertEqual(
                     [call.args[0] for call in run.call_args_list[:3]],
@@ -1209,6 +1212,25 @@ class TestConfigureFirewall(unittest.TestCase):
                     sum(call.args[0].startswith("apt-get ") for call in run.call_args_list), 1
                 )
 
+    def test_all_entrypoints_skip_ufw_apt_install_when_already_installed(self):
+        config = SetupConfig(username="u", host="h", system_type="server_lite")
+        for configure in (configure_firewall, configure_firewall_web, configure_firewall_ssh_only):
+            with self.subTest(configure=configure.__name__):
+                def run_command(command, **_kwargs):
+                    return SimpleNamespace(
+                        returncode=1 if command.startswith("ufw status 2>") else 0,
+                        stdout="", stderr="",
+                    )
+
+                with (
+                    patch("security.security_steps.missing_packages", return_value=[]),
+                    patch("security.security_steps.run", side_effect=run_command) as run,
+                ):
+                    configure(config)
+                self.assertFalse(
+                    any(call.args[0].startswith("apt-get ") for call in run.call_args_list)
+                )
+
     def test_install_failure_stops_all_entrypoints_before_rules_without_replay(self):
         config = SetupConfig(username="u", host="h", system_type="server_lite")
         command = "apt-get -o DPkg::Lock::Timeout=300 install -y -qq ufw"
@@ -1217,6 +1239,7 @@ class TestConfigureFirewall(unittest.TestCase):
                 with self.subTest(configure=configure.__name__, detail=detail):
                     failure = CommandExecutionError(command, 100, detail)
                     with (
+                        patch("security.security_steps.missing_packages", return_value=["ufw"]),
                         patch("security.security_steps.run", side_effect=[
                             SimpleNamespace(returncode=1), failure,
                         ]) as run,

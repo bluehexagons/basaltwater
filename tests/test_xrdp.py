@@ -480,6 +480,12 @@ class TestInstallXrdp(unittest.TestCase):
         )
         self.addCleanup(package_patcher.stop)
         package_patcher.start()
+        missing_patcher = patch(
+            "desktop.xrdp_steps.missing_packages",
+            return_value=[],
+        )
+        self.addCleanup(missing_patcher.stop)
+        missing_patcher.start()
         home_patcher = patch(
             "desktop.xrdp_steps.get_user_home",
             return_value="/home/testuser",
@@ -517,9 +523,13 @@ class TestInstallXrdp(unittest.TestCase):
         mock_exists.return_value = True
         mock_is_active.return_value = True
         mock_run.return_value = Mock(returncode=0, stdout="", stderr="")
-        package_states = iter([False, True] + [False] * 8 + [True] * 8)
-
-        with patch('desktop.xrdp_steps.is_package_installed', side_effect=package_states):
+        with (
+            patch('desktop.xrdp_steps.is_package_installed', side_effect=[False, True]),
+            patch('desktop.xrdp_steps.missing_packages', side_effect=[
+                ["xrdp", "xorgxrdp", "dbus-x11", "x11-xserver-utils", "x11-utils", "xdotool", "scrot", "fuse3"],
+                [],
+            ]),
+        ):
             config = SetupConfig(
                 host="test.example.com",
                 username="testuser",
@@ -548,6 +558,7 @@ class TestInstallXrdp(unittest.TestCase):
                 patch("desktop.xrdp_steps.get_os_id", return_value="debian"),
                 patch("desktop.xrdp_steps._xrdp_package_needs_upgrade", return_value=not (clipboard or drives)),
                 patch("desktop.xrdp_steps.is_package_installed", side_effect=lambda package: package != "fuse3"),
+                patch("desktop.xrdp_steps.missing_packages", side_effect=lambda pkgs: [p for p in pkgs if p == "fuse3"]),
                 patch("desktop.xrdp_steps.run", return_value=Mock(returncode=0)),
                 patch("desktop.xrdp_steps._install_xrdp_packages",
                       side_effect=RuntimeError("reached XRDP transaction")) as install,
@@ -594,7 +605,10 @@ class TestInstallXrdp(unittest.TestCase):
             raise RuntimeError('reached XRDP transaction')
 
         install.side_effect = transaction
-        with patch('desktop.xrdp_steps.is_package_installed', side_effect=installed.__contains__):
+        with (
+            patch('desktop.xrdp_steps.is_package_installed', side_effect=installed.__contains__),
+            patch('desktop.xrdp_steps.missing_packages', side_effect=lambda pkgs: [p for p in pkgs if p not in installed]),
+        ):
             with self.assertRaisesRegex(RuntimeError, 'reached XRDP transaction'):
                 install_xrdp(SetupConfig(host='vm', username='testuser', system_type='workstation_dev'))
         self.assertEqual(order, ['prerequisite', 'XRDP'])
@@ -649,6 +663,23 @@ class TestInstallXrdp(unittest.TestCase):
             install_xrdp(config)
         self.backports.assert_called_once_with()
         self.assertEqual(mock_run.call_args.args[0][:3], ["apt-get", "update", "-qq"])
+        install.assert_called_once_with(("xrdp", "xorgxrdp"), minimum_versions=_XRDP_BACKPORTS_MINIMUM)
+
+    @patch("desktop.xrdp_steps.get_os_id", return_value="debian")
+    @patch("desktop.xrdp_steps.os.path.isfile", return_value=True)
+    @patch("desktop.xrdp_steps.run")
+    @patch("desktop.xrdp_steps._install_xrdp_packages", side_effect=RuntimeError("reached XRDP transaction"))
+    def test_backports_update_is_scoped_when_managed_sources_file_exists(self, install, mock_run, _isfile, _os_id):
+        self.backports.return_value = True
+        mock_run.return_value = Mock(returncode=0)
+        config = SetupConfig(host="vm", username="testuser", system_type="workstation_dev")
+        with self.assertRaisesRegex(RuntimeError, "reached XRDP transaction"):
+            install_xrdp(config)
+        cmd = mock_run.call_args.args[0]
+        self.assertEqual(cmd[:3], ["apt-get", "update", "-qq"])
+        self.assertIn("Dir::Etc::sourcelist=/etc/apt/sources.list.d/basaltwater-xrdp.sources", cmd)
+        self.assertIn("Dir::Etc::sourceparts=-", cmd)
+        self.assertIn("--no-list-cleanup", cmd)
         install.assert_called_once_with(("xrdp", "xorgxrdp"), minimum_versions=_XRDP_BACKPORTS_MINIMUM)
 
     @patch("desktop.xrdp_steps.run")
@@ -966,15 +997,20 @@ class TestInstallDesktop(unittest.TestCase):
     @patch('desktop.session_steps.configure_session_service')
     @patch('desktop.session_steps.assert_desktop_idle')
     @patch('desktop.session_steps.pwd.getpwnam', return_value=Mock(pw_uid=1000))
-    @patch('desktop.session_steps.install_package')
-    def test_missing_xdg_utils_blocks_runtime_publication(self, install, _account, _idle, service):
-        install.side_effect = lambda _name, package, _command: package != 'xdg-utils'
+    @patch('desktop.session_steps.run', return_value=Mock(returncode=0))
+    @patch('desktop.session_steps.missing_packages')
+    def test_missing_xdg_utils_blocks_runtime_publication(self, missing, mock_run, _account, _idle, service):
+        missing.side_effect = [
+            ['wmctrl', 'xdg-utils', 'python3-tk', 'python3-gi', 'gir1.2-gtk-3.0', 'gir1.2-atspi-2.0', 'at-spi2-core'],
+            ['xdg-utils'],
+        ]
         with self.assertRaisesRegex(RuntimeError, 'require xdg-utils'):
             install_session_runtime(SetupConfig(host='vm', username='testuser', system_type='workstation_dev'))
         service.assert_not_called()
-        self.assertIn(
-            ('xdg-utils', 'xdg-utils', ['apt-get', 'install', '-y', '-qq', '--no-install-recommends', 'xdg-utils']),
-            [call.args for call in install.call_args_list],
+        mock_run.assert_called_once_with(
+            ['apt-get', '-o', 'DPkg::Lock::Timeout=300', 'install', '-y', '-qq', '--no-install-recommends',
+             'wmctrl', 'xdg-utils', 'python3-tk', 'python3-gi', 'gir1.2-gtk-3.0', 'gir1.2-atspi-2.0', 'at-spi2-core'],
+            check=False,
         )
 
     @patch("desktop.desktop_environment_steps.install_package", return_value=False)

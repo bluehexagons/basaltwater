@@ -895,7 +895,7 @@ class DesktopMigrationTests(unittest.TestCase):
             config = SetupConfig(host="vm", username="agent", system_type="agent_vm", agent_tools=["codex"])
             with patch("desktop.session_steps.CONFIG_PATH", declaration), patch("desktop.session_steps.STARTWM", str(wrapper)), \
                     patch("desktop.session_steps.configure_session_service"), \
-                    patch("desktop.session_steps.install_package", return_value=True), \
+                    patch("desktop.session_steps.missing_packages", return_value=[]), \
                     patch("desktop.session_steps.HANDOFF_LAUNCHER", str(Path(directory) / "control")), \
                     patch("desktop.session_steps.HANDOFF_ENTRY", str(Path(directory) / "control.desktop")):
                 install_session_runtime(config)

@@ -25,7 +25,7 @@ from lib.config import GODOT_WEB_HTTPS_PORT
 from lib.headscale import machine_certificate
 from lib.nginx_config import certificate_key_matches, certificate_matches_identity
 from lib.nginx_public_name import with_public_name
-from lib.remote_utils import install_package, is_package_installed, is_service_active, run
+from lib.remote_utils import install_package, is_package_installed, is_service_active, missing_packages, run
 from lib.source_revision import source_revision
 from lib.static_publication import GODOT_PROFILE_FILE
 from lib.validation import (
@@ -744,18 +744,18 @@ def _write_if_changed(path: str, content: str, mode: int) -> bool:
 
 
 def _ensure_nginx() -> None:
-    if not is_package_installed("nginx") and not install_package(
-        "nginx",
-        "nginx",
-        "apt-get -o DPkg::Lock::Timeout=60 install -y -qq nginx",
-    ):
-        raise RuntimeError("Failed to install nginx for internal HTTPS hosting")
-    if not is_package_installed("openssl") and not install_package(
-        "OpenSSL",
-        "openssl",
-        "apt-get -o DPkg::Lock::Timeout=60 install -y -qq openssl",
-    ):
-        raise RuntimeError("Failed to install OpenSSL for internal HTTPS hosting")
+    missing = missing_packages(("nginx", "openssl"))
+    if missing:
+        os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+        result = run(
+            ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "-qq", *missing],
+            check=False,
+        )
+        remaining = missing_packages(missing)
+        if result.returncode != 0 or remaining:
+            failed = remaining[0] if remaining else missing[0]
+            label = "OpenSSL" if failed == "openssl" else failed
+            raise RuntimeError(f"Failed to install {label} for internal HTTPS hosting")
     if not is_service_active("nginx"):
         run("systemctl enable --now nginx", check=True)
 

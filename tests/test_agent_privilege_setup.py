@@ -885,6 +885,24 @@ class LifecycleTests(unittest.TestCase):
         self.steps.missing_packages.assert_called_with(("gpg", "openssh-client"))
         self.run.assert_any_call(["apt-get", "install", "-y", "gpg"])
 
+    def test_missing_python3_apt_and_secret_store_programs_batch_into_one_apt_call(self):
+        real_command = self.system_command
+        apt_checked = 0
+
+        def command(argv, **kwargs):
+            nonlocal apt_checked
+            if argv == ["/usr/bin/python3", "-I", "-c", "import apt, apt_pkg"]:
+                apt_checked += 1
+                return SimpleNamespace(returncode=1 if apt_checked == 1 else 0)
+            return real_command(argv, **kwargs)
+
+        self.run.side_effect = command
+        self.steps.missing_packages.return_value = ["gpg", "openssh-client"]
+        self.steps.configure_privilege_broker(self.config)
+        apt_calls = [call.args[0] for call in self.run.call_args_list if call.args[0][0] == "apt-get"]
+        self.assertEqual(apt_calls, [["apt-get", "install", "-y", "python3-apt", "gpg", "openssh-client"]])
+        self.assertEqual(apt_checked, 2)
+
     def test_integrated_install_needs_no_independent_password_vm_or_gateway(self):
         self.config = SetupConfig(host="vm.example", username="agent", system_type="server_lite",
                                   machine_type="hardware", web_panel_port=80)

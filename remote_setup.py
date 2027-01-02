@@ -867,6 +867,14 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
         try:
             with _show_setup_step(name, (i, total_steps), config=config), machine_type_context(config.machine_type):
                 func(config)
+                if (
+                    not config.custom_steps
+                    and getattr(func, "__module__", "") == "common.common_steps"
+                    and getattr(func, "__name__", "") == "update_and_upgrade_packages"
+                ):
+                    from lib.setup_packages import preinstall_planned_packages
+
+                    preinstall_planned_packages(config, steps[i:])
         except Exception as e:
             if config.notify_specs:
                 # Step labels and exception messages can include operator input.

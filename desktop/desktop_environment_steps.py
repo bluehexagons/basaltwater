@@ -10,11 +10,13 @@ from desktop.home_setup import apply_home_settings
 from desktop.xfce_config import LEGACY_DISPLAYS, LEGACY_XFSETTINGSD, remove_legacy_pm_stub
 
 from lib.config import SetupConfig
+from lib.maintenance_defaults import APT_LOCK_OPTIONS
 from lib.validation import validate_filesystem_path
 from lib.remote_utils import (
     install_package,
     is_dry_run,
     is_package_installed,
+    missing_packages,
     run,
 )
 
@@ -165,16 +167,15 @@ def install_smbclient(config: SetupConfig) -> None:
     if config.include_desktop:
         packages.append("gvfs-backends")
     
-    all_installed = all(is_package_installed(pkg) for pkg in packages)
-    if all_installed:
+    missing = missing_packages(packages)
+    if not missing:
         print("  ✓ SMB client packages already installed")
         return
-    
-    packages_str = " ".join(packages)
+
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    run(f"apt-get install -y -qq {packages_str}")
-    
-    print(f"  ✓ SMB client packages installed ({', '.join(packages)})")
+    run(["apt-get", *APT_LOCK_OPTIONS, "install", "-y", "-qq", *missing])
+
+    print(f"  ✓ SMB client packages installed ({', '.join(missing)})")
     if config.include_desktop:
         print("    File managers can now browse and mount SMB/Samba shares")
 

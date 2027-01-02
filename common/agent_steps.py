@@ -42,6 +42,7 @@ from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.github_api import github_git_url
 from lib.github_clone import github_clone_command
+from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.orchestrator_bootstrap import LAUNCHER_NAME
 from lib.remote_utils import get_user_home, install_package, install_with_verify, is_dry_run, missing_packages, run
@@ -375,10 +376,20 @@ def install_github_cli(config: SetupConfig) -> None:
         f"deb [arch={arch} signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] "
         "https://cli.github.com/packages stable main\n"
     )
-    with open("/etc/apt/sources.list.d/github-cli.list", "w", encoding="utf-8") as file_obj:
+    github_cli_source = "/etc/apt/sources.list.d/github-cli.list"
+    with open(github_cli_source, "w", encoding="utf-8") as file_obj:
         file_obj.write(source_line)
 
-    run(["apt-get", "update", "-qq"])
+    run([
+        "apt-get",
+        *APT_LOCK_OPTIONS,
+        *APT_UPDATE_OPTIONS,
+        "-o", f"Dir::Etc::sourcelist={github_cli_source}",
+        "-o", "Dir::Etc::sourceparts=-",
+        "--no-list-cleanup",
+        "update",
+        "-qq",
+    ])
     install_command = ["apt-get", "install", "-y", "-qq", "gh"]
     if t3_selected:
         installed = install_with_verify(

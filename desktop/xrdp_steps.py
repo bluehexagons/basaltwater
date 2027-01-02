@@ -25,6 +25,7 @@ from lib.remote_utils import (
     is_dry_run,
     is_package_installed,
     is_service_active,
+    missing_packages,
     run,
 )
 from lib.xrdp_certificate import (
@@ -40,6 +41,7 @@ _XRDP_CONFIG_MARKER = "; Managed by Basaltwater"
 _XRDP_FRONTEND_DROPIN = Path("/etc/systemd/system/xrdp.service.d/90-basaltwater-frontend.conf")
 _XRDP_FRONTEND_DROPIN_MARKER = "# Managed by Basaltwater\n"
 _XRDP_APPARMOR_LOCAL = "/etc/apparmor.d/local/Xorg"
+_XRDP_BACKPORTS_SOURCES = "/etc/apt/sources.list.d/basaltwater-xrdp.sources"
 # Upstream completes the December 2026 advisory fixes in 0.10.8.
 _XRDP_ADVISORY_FIX_VERSION = "0.10.8"
 _XRDP_BACKPORTS_MINIMUM = (("xrdp", _XRDP_ADVISORY_FIX_VERSION), ("xorgxrdp", "1:0.10.5"))
@@ -594,22 +596,27 @@ def install_xrdp(config: SetupConfig) -> None:
     if config.rdp_clipboard or config.rdp_drive_redirection:
         # XRDP depends on the FUSE library, but its file mount also needs fusermount3.
         required_packages += ("fuse3",)
-    missing_packages = [
-        package for package in required_packages if not is_package_installed(package)
-    ]
+    missing = missing_packages(required_packages)
     minimum = _XRDP_BACKPORTS_MINIMUM if use_backports else (("xrdp", "0.10.0"),)
     if config.refresh_packages:
         packages_to_install = required_packages
     else:
-        packages_to_install = tuple(missing_packages)
+        packages_to_install = tuple(missing)
         if debian and (source_changed or any(
-            package in missing_packages or _xrdp_package_needs_upgrade(package, version)
+            package in missing or _xrdp_package_needs_upgrade(package, version)
             for package, version in minimum
         )):
-            packages_to_install = tuple(dict.fromkeys(("xrdp", "xorgxrdp", *missing_packages)))
+            packages_to_install = tuple(dict.fromkeys(("xrdp", "xorgxrdp", *missing)))
     if packages_to_install:
         if use_backports:
-            update = run(["apt-get", "update", "-qq", *APT_LOCK_OPTIONS, *APT_UPDATE_OPTIONS], check=False)
+            update_command = ["apt-get", "update", "-qq", *APT_LOCK_OPTIONS, *APT_UPDATE_OPTIONS]
+            if os.path.isfile(_XRDP_BACKPORTS_SOURCES):
+                update_command.extend([
+                    "-o", f"Dir::Etc::sourcelist={_XRDP_BACKPORTS_SOURCES}",
+                    "-o", "Dir::Etc::sourceparts=-",
+                    "--no-list-cleanup",
+                ])
+            update = run(update_command, check=False)
             if update.returncode:
                 raise RuntimeError("could not refresh Debian Trixie backports metadata")
             _install_xrdp_packages(packages_to_install, minimum_versions=_XRDP_BACKPORTS_MINIMUM)
@@ -618,13 +625,11 @@ def install_xrdp(config: SetupConfig) -> None:
     else:
         print("  ✓ xRDP packages already installed")
 
-    missing_packages = [
-        package for package in required_packages if not is_package_installed(package)
-    ]
-    if missing_packages:
+    remaining = missing_packages(required_packages)
+    if remaining:
         raise RuntimeError(
             "xRDP package installation was incomplete: "
-            + ", ".join(missing_packages)
+            + ", ".join(remaining)
         )
     if use_backports and any(_xrdp_package_needs_upgrade(package, version) for package, version in minimum):
         raise RuntimeError("XRDP and xorgxrdp must meet the Debian 13 backports baseline; check APT policy")
