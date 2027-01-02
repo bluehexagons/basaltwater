@@ -66,6 +66,7 @@ from lib.proxmox.guest import (
     enroll_provisioned_guest_host_keys,
     find_guests_mentioning,
     guest_provisioning_locks,
+    proxmox_storage_content_cache,
     read_guest_public_key,
     remote_proxmox_locks,
     require_amd64_guest_host,
@@ -422,6 +423,30 @@ def _capacity_integer(value: object, label: str) -> int:
     return value
 
 
+_READ_GUEST_MEMORY_CONFIGS = r"""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import subprocess
+import sys
+
+specs = [item.split(":", 1) for item in sys.argv[1:]]
+
+
+def _read_one(spec: list[str]) -> tuple[str, dict[str, object]]:
+    guest_type, vmid = spec
+    cmd = "qm" if guest_type == "qemu" else "pct"
+    proc = subprocess.run([cmd, "config", vmid, "--current", "1"], capture_output=True, text=True, check=False)
+    return vmid, {"rc": proc.returncode, "stdout": proc.stdout or "", "stderr": proc.stderr or ""}
+
+
+with ThreadPoolExecutor(max_workers=min(4, max(1, len(specs)))) as executor:
+    payload = dict(executor.map(_read_one, specs))
+print(json.dumps(payload))
+"""
+
+
 def _running_guest_memory(
     node_ip: str,
     user: str,
@@ -438,7 +463,7 @@ def _running_guest_memory(
     if not isinstance(resources, list):
         raise ProvisionError("Proxmox cluster resources response was not a list")
 
-    allocations: list[GuestMemoryAllocation] = []
+    local_guests: list[tuple[str, int]] = []
     seen_vmids: set[int] = set()
     for raw_resource in resources:
         if not isinstance(raw_resource, dict):
@@ -459,6 +484,14 @@ def _running_guest_memory(
         if not 100 <= vmid <= 999999999 or vmid in seen_vmids:
             raise ProvisionError("Proxmox returned an invalid or duplicate guest VMID")
         seen_vmids.add(vmid)
+        local_guests.append((guest_type, vmid))
+
+    if not local_guests:
+        return []
+
+    configs_by_vmid: dict[int, str] = {}
+    if len(local_guests) == 1:
+        guest_type, vmid = local_guests[0]
         command = "qm" if guest_type == "qemu" else "pct"
         result = _ssh_run(
             node_ip,
@@ -473,9 +506,51 @@ def _running_guest_memory(
                 f"Could not inspect memory for running {guest_type} guest "
                 f"{vmid}: {detail}"
             )
+        configs_by_vmid[vmid] = result.stdout or ""
+    else:
+        specs = [f"{guest_type}:{vmid}" for guest_type, vmid in local_guests]
+        result = _ssh_run(
+            node_ip,
+            user,
+            ssh_opts,
+            shlex.join(["python3", "-", *specs]),
+            dry_run=False,
+            log_cmd=f"Inspect current memory configs for {len(local_guests)} running guests",
+            input_data=_READ_GUEST_MEMORY_CONFIGS,
+        )
+        if result.returncode != 0:
+            detail = command_error(result)
+            raise ProvisionError(f"Could not inspect memory for running guests: {detail}")
+        try:
+            payload = json.loads(result.stdout or "")
+        except json.JSONDecodeError as exc:
+            raise ProvisionError("Proxmox guest memory inspection returned invalid JSON") from exc
+        if not isinstance(payload, dict):
+            raise ProvisionError("Proxmox guest memory inspection returned invalid data")
+        for guest_type, vmid in local_guests:
+            entry = payload.get(str(vmid))
+            if not isinstance(entry, dict) or type(entry.get("rc")) is not int:
+                raise ProvisionError(
+                    f"Could not inspect memory for running {guest_type} guest {vmid}: missing result"
+                )
+            if entry["rc"] != 0:
+                detail = (str(entry.get("stderr") or "") or str(entry.get("stdout") or "")).strip() or f"exit {entry['rc']}"
+                raise ProvisionError(
+                    f"Could not inspect memory for running {guest_type} guest "
+                    f"{vmid}: {detail}"
+                )
+            stdout = entry.get("stdout")
+            if not isinstance(stdout, str):
+                raise ProvisionError(
+                    f"Could not inspect memory for running {guest_type} guest {vmid}: invalid output"
+                )
+            configs_by_vmid[vmid] = stdout
+
+    allocations: list[GuestMemoryAllocation] = []
+    for guest_type, vmid in local_guests:
         try:
             allocation = parse_guest_memory_config(
-                result.stdout or "",
+                configs_by_vmid[vmid],
                 guest_type=guest_type,
                 vmid=vmid,
             )
@@ -661,7 +736,28 @@ def _preflight_data_disk_capacity(
             requested_by_pool.get(disk.pool, 0) + storage_size_kib(disk.size)
         )
 
-    for pool, requested_kib in requested_by_pool.items():
+    if not requested_by_pool:
+        return
+
+    def _parse_available_kib(stdout: str) -> dict[str, int]:
+        available: dict[str, int] = {}
+        for line in stdout.splitlines()[1:]:
+            fields = line.split()
+            if len(fields) < 6 or fields[2] != "active":
+                continue
+            pool_name = fields[0]
+            if pool_name not in requested_by_pool:
+                continue
+            try:
+                available[pool_name] = int(fields[5])
+            except ValueError as exc:
+                raise ProvisionError(
+                    f"Proxmox returned an invalid available-capacity value for '{pool_name}'"
+                ) from exc
+        return available
+
+    if len(requested_by_pool) == 1:
+        pool = next(iter(requested_by_pool))
         result = _ssh_run(
             node_ip,
             user,
@@ -674,19 +770,24 @@ def _preflight_data_disk_capacity(
             raise ProvisionError(
                 f"Could not inspect free capacity for storage pool '{pool}': {detail}"
             )
+        available_by_pool = _parse_available_kib(result.stdout or "")
+    else:
+        result = _ssh_run(
+            node_ip,
+            user,
+            ssh_opts,
+            "pvesm status",
+            dry_run=False,
+        )
+        if result.returncode != 0:
+            detail = command_error(result)
+            raise ProvisionError(
+                f"Could not inspect free capacity for storage pools: {detail}"
+            )
+        available_by_pool = _parse_available_kib(result.stdout or "")
 
-        available_kib: Optional[int] = None
-        for line in (result.stdout or "").splitlines()[1:]:
-            fields = line.split()
-            if len(fields) < 6 or fields[0] != pool or fields[2] != "active":
-                continue
-            try:
-                available_kib = int(fields[5])
-            except ValueError as exc:
-                raise ProvisionError(
-                    f"Proxmox returned an invalid available-capacity value for '{pool}'"
-                ) from exc
-            break
+    for pool, requested_kib in requested_by_pool.items():
+        available_kib = available_by_pool.get(pool)
         if available_kib is None:
             raise ProvisionError(
                 f"Storage pool '{pool}' is not active or did not report available capacity"
@@ -1740,17 +1841,10 @@ def _download_image_to_host(
         print(f"  [DRY-RUN] Would verify or download cloud image at {remote_path}")
         return remote_path
 
-    mkdir_result = _ssh_run(
-        node_ip, user, ssh_opts, f"mkdir -p {shlex.quote(remote_dir)}"
-    )
-    if mkdir_result.returncode != 0:
-        raise ProvisionError(
-            f"Failed to prepare image storage path on {node_ip}: "
-            f"{command_error(mkdir_result, 'mkdir failed')}"
-        )
     quoted_path = shlex.quote(remote_path)
     fetch = (
         "set -eu; "
+        f"mkdir -p {shlex.quote(remote_dir)}; "
         f"verify() {{ printf '%s  %s\\n' {image.sha512.lower()} \"$1\" | sha512sum -c -; }}; "
         f"if [ -e {quoted_path} ] || [ -L {quoted_path} ]; then "
         f"test ! -L {quoted_path}; test -f {quoted_path}; verify {quoted_path}; "
@@ -1908,19 +2002,11 @@ def _upload_user_data(
     if os.path.basename(remote_path) != filename or ".." in remote_path.split("/"):
         raise ProvisionError(f"Unexpected snippet storage path for {snippet_ref}")
     snippets_dir = remote_path.rsplit("/", 1)[0]
-    mkdir_result = _ssh_run(
-        node_ip, user, ssh_opts, f"mkdir -p {shlex.quote(snippets_dir)}"
-    )
-    if mkdir_result.returncode != 0:
-        raise ProvisionError(
-            f"Failed to prepare snippet storage path on {node_ip}: "
-            f"{command_error(mkdir_result, 'mkdir failed')}"
-        )
     proc = _ssh_run(
         node_ip,
         user,
         ssh_opts,
-        f"umask 077 && set -C && cat > {shlex.quote(remote_path)}",
+        f"mkdir -p {shlex.quote(snippets_dir)} && umask 077 && set -C && cat > {shlex.quote(remote_path)}",
         dry_run=False,
         input_data=rendered,
     )
@@ -2126,32 +2212,41 @@ def _create_vm(
                 ) from exc
             raise creation_failure(str(exc)) from exc
 
-    for index, disk in enumerate(data_disk_specs, 1):
-        data_size_gib = _parse_disk_size_gib(disk.size)
-        hardware = (disk_hardware_settings or {}).get(
-            disk.name,
-            VMDiskHardware(disk.name, disk_discard, disk_ssd, True),
-        )
-        # For a newly allocated volume, qm's STORAGE:SIZE syntax takes a bare
-        # GiB count. A suffix such as ``32G`` is parsed as an existing LVM
-        # volume name instead of a requested size.
-        disk_option = _disk_hardware_value(
-            f"{disk.pool}:{data_size_gib}",
-            discard=hardware.discard,
-            ssd=hardware.ssd,
-            backup=hardware.backup,
-            serial=disk.serial,
-        )
+    if data_disk_specs:
+        attach_options: list[str] = []
+        for index, disk in enumerate(data_disk_specs, 1):
+            data_size_gib = _parse_disk_size_gib(disk.size)
+            hardware = (disk_hardware_settings or {}).get(
+                disk.name,
+                VMDiskHardware(disk.name, disk_discard, disk_ssd, True),
+            )
+            # For a newly allocated volume, qm's STORAGE:SIZE syntax takes a bare
+            # GiB count. A suffix such as ``32G`` is parsed as an existing LVM
+            # volume name instead of a requested size.
+            disk_option = _disk_hardware_value(
+                f"{disk.pool}:{data_size_gib}",
+                discard=hardware.discard,
+                ssd=hardware.ssd,
+                backup=hardware.backup,
+                serial=disk.serial,
+            )
+            attach_options.append(f"--scsi{index} {shlex.quote(disk_option)}")
         attach_result = _ssh_run(
             node_ip,
             user,
             ssh_opts,
-            f"qm set {vmid} --scsi{index} {shlex.quote(disk_option)}",
+            f"qm set {vmid} {' '.join(attach_options)}",
             dry_run=dry_run,
         )
         if attach_result.returncode != 0:
+            if len(data_disk_specs) == 1:
+                raise creation_failure(
+                    f"Could not attach VM data disk '{data_disk_specs[0].name}' at scsi1: "
+                    f"{command_error(attach_result)}"
+                )
+            disk_names = ", ".join(disk.name for disk in data_disk_specs)
             raise creation_failure(
-                f"Could not attach VM data disk '{disk.name}' at scsi{index}: "
+                f"Could not attach VM data disks ({disk_names}): "
                 f"{command_error(attach_result)}"
             )
 
@@ -2542,151 +2637,152 @@ def _provision_vm_locked(
         else _get_bridge_prefix_length(node_ip, user, ssh_opts, bridge)
     )
 
-    verified_storage_layout: Optional[dict[str, VMDataDisk]] = None
-    resolved_root_pool: Optional[str] = None
-    resolved_data_disks: Optional[list[VMDataDisk]] = None
-    if verify_existing_storage:
-        resolved_root_pool = _resolve_storage_pool(
-            root_pool_arg,
+    with proxmox_storage_content_cache():
+        verified_storage_layout: Optional[dict[str, VMDataDisk]] = None
+        resolved_root_pool: Optional[str] = None
+        resolved_data_disks: Optional[list[VMDataDisk]] = None
+        if verify_existing_storage:
+            resolved_root_pool = _resolve_storage_pool(
+                root_pool_arg,
+                node_ip,
+                user,
+                ssh_opts,
+                "images",
+            )
+            resolved_data_disks = [
+                VMDataDisk(
+                    disk.name,
+                    _resolve_storage_pool(
+                        disk.pool,
+                        node_ip,
+                        user,
+                        ssh_opts,
+                        "images",
+                        strict_content=True,
+                    ),
+                    disk.size,
+                )
+                for disk in declared_data_disks
+            ]
+            verified_storage_layout = {
+                "root": VMDataDisk("root", resolved_root_pool, disk_amount),
+                **{disk.name: disk for disk in resolved_data_disks},
+            }
+            config.container_storage = _storage_specs_with_resolved_pools(
+                storage_specs,
+                resolved_root_pool,
+                resolved_data_disks,
+            )
+            storage_specs = cast(NestedStrList, config.container_storage)
+
+        with remote_proxmox_locks(
             node_ip,
             user,
             ssh_opts,
-            "images",
-        )
-        resolved_data_disks = [
-            VMDataDisk(
-                disk.name,
-                _resolve_storage_pool(
-                    disk.pool,
-                    node_ip,
-                    user,
-                    ssh_opts,
-                    "images",
-                    strict_content=True,
+            ["guest-admission"],
+            wait=True,
+            description="guest capacity admission",
+        ):
+            existing_vmid = _reconcile_existing_vm(
+                node_ip,
+                target_ip,
+                hostname,
+                user,
+                ssh_opts,
+                desired_cores=config.container_cores,
+                desired_memory_mib=memory_mb,
+                desired_balloon_min_mib=balloon_min_mb,
+                desired_balloon_shares=balloon_shares,
+                desired_cpu_type=cpu_type,
+                desired_disk_hardware=disk_hardware_settings,
+                desired_storage_layout=verified_storage_layout,
+                desired_bridge=bridge if verify_existing_bridge else None,
+                lifecycle_config=config,
+                require_existing=require_existing_vm,
+                require_new=require_new_vm,
+                require_existing_name=require_existing_name,
+                saved_existing_name=saved_existing_name,
+                start_existing=start_existing_vm,
+                allow_managed_data_disks=allow_existing_data_disks,
+                attach_missing_data_disks=attach_missing_data_disks,
+                allow_memory_overcommit=getattr(
+                    config,
+                    "allow_memory_overcommit",
+                    False,
                 ),
-                disk.size,
             )
-            for disk in declared_data_disks
-        ]
-        verified_storage_layout = {
-            "root": VMDataDisk("root", resolved_root_pool, disk_amount),
-            **{disk.name: disk for disk in resolved_data_disks},
-        }
+        if existing_vmid:
+            raise VMAlreadyExists(
+                f"VM with IP {target_ip} already exists on {node_ip}", vmid=existing_vmid,
+            )
+
+        require_amd64_guest_host(node_ip, user, ssh_opts, ssh_run=_ssh_run)
+        require_unused_guest_address(target_ip, node_ip, user, ssh_opts)
+
+        root_pool = resolved_root_pool or _resolve_storage_pool(
+            root_pool_arg, node_ip, user, ssh_opts, "images"
+        )
+        if resolved_data_disks is None:
+            resolved_data_disks = [
+                VMDataDisk(
+                    disk.name,
+                    _resolve_storage_pool(
+                        disk.pool,
+                        node_ip,
+                        user,
+                        ssh_opts,
+                        "images",
+                        strict_content=True,
+                    ),
+                    disk.size,
+                )
+                for disk in declared_data_disks
+            ]
+        from lib.swap_config import swap_device_disk_names
+
+        _warn_zfs_swap_storage(
+            resolved_data_disks,
+            swap_device_disk_names(config),
+            node_ip,
+            user,
+            ssh_opts,
+        )
         config.container_storage = _storage_specs_with_resolved_pools(
             storage_specs,
-            resolved_root_pool,
+            root_pool,
             resolved_data_disks,
         )
-        storage_specs = cast(NestedStrList, config.container_storage)
-
-    with remote_proxmox_locks(
-        node_ip,
-        user,
-        ssh_opts,
-        ["guest-admission"],
-        wait=True,
-        description="guest capacity admission",
-    ):
-        existing_vmid = _reconcile_existing_vm(
-            node_ip,
-            target_ip,
-            hostname,
-            user,
-            ssh_opts,
-            desired_cores=config.container_cores,
-            desired_memory_mib=memory_mb,
-            desired_balloon_min_mib=balloon_min_mb,
-            desired_balloon_shares=balloon_shares,
-            desired_cpu_type=cpu_type,
-            desired_disk_hardware=disk_hardware_settings,
-            desired_storage_layout=verified_storage_layout,
-            desired_bridge=bridge if verify_existing_bridge else None,
-            lifecycle_config=config,
-            require_existing=require_existing_vm,
-            require_new=require_new_vm,
-            require_existing_name=require_existing_name,
-            saved_existing_name=saved_existing_name,
-            start_existing=start_existing_vm,
-            allow_managed_data_disks=allow_existing_data_disks,
-            attach_missing_data_disks=attach_missing_data_disks,
-            allow_memory_overcommit=getattr(
-                config,
-                "allow_memory_overcommit",
-                False,
-            ),
-        )
-    if existing_vmid:
-        raise VMAlreadyExists(
-            f"VM with IP {target_ip} already exists on {node_ip}", vmid=existing_vmid,
+        snippet_pool = _resolve_storage_pool(
+            "auto", node_ip, user, ssh_opts, "snippets"
         )
 
-    require_amd64_guest_host(node_ip, user, ssh_opts, ssh_run=_ssh_run)
-    require_unused_guest_address(target_ip, node_ip, user, ssh_opts)
-
-    root_pool = resolved_root_pool or _resolve_storage_pool(
-        root_pool_arg, node_ip, user, ssh_opts, "images"
-    )
-    if resolved_data_disks is None:
-        resolved_data_disks = [
-            VMDataDisk(
-                disk.name,
-                _resolve_storage_pool(
-                    disk.pool,
-                    node_ip,
-                    user,
-                    ssh_opts,
-                    "images",
-                    strict_content=True,
-                ),
-                disk.size,
+        if resolved.url:
+            image_pool, image_content = _resolve_image_storage(
+                config.vm_image_storage,
+                node_ip,
+                user,
+                ssh_opts,
+                dry_run=dry_run,
             )
-            for disk in declared_data_disks
-        ]
-    from lib.swap_config import swap_device_disk_names
-
-    _warn_zfs_swap_storage(
-        resolved_data_disks,
-        swap_device_disk_names(config),
-        node_ip,
-        user,
-        ssh_opts,
-    )
-    config.container_storage = _storage_specs_with_resolved_pools(
-        storage_specs,
-        root_pool,
-        resolved_data_disks,
-    )
-    snippet_pool = _resolve_storage_pool(
-        "auto", node_ip, user, ssh_opts, "snippets"
-    )
-
-    if resolved.url:
-        image_pool, image_content = _resolve_image_storage(
-            config.vm_image_storage,
-            node_ip,
-            user,
-            ssh_opts,
-            dry_run=dry_run,
-        )
-        image_remote_path = _download_image_to_host(
-            resolved,
-            image_pool,
-            image_content,
-            node_ip,
-            user,
-            ssh_opts,
-            dry_run=dry_run,
-        )
-        storage_ref: Optional[str] = None
-    else:
-        image_remote_path = None
-        storage_ref = resolved.storage_ref
-        if storage_ref:
-            if not is_local_image_ref(storage_ref):
-                raise ProvisionError(
-                    f"Invalid --image storage ref: {storage_ref}; expected "
-                    "STORAGE:import/FILE or STORAGE:iso/FILE"
-                )
+            image_remote_path = _download_image_to_host(
+                resolved,
+                image_pool,
+                image_content,
+                node_ip,
+                user,
+                ssh_opts,
+                dry_run=dry_run,
+            )
+            storage_ref: Optional[str] = None
+        else:
+            image_remote_path = None
+            storage_ref = resolved.storage_ref
+            if storage_ref:
+                if not is_local_image_ref(storage_ref):
+                    raise ProvisionError(
+                        f"Invalid --image storage ref: {storage_ref}; expected "
+                        "STORAGE:import/FILE or STORAGE:iso/FILE"
+                    )
 
     user_data = _render_user_data(
         username=config.username, pubkey_contents=pubkey_contents,

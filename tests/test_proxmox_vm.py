@@ -157,7 +157,6 @@ class TestImageStorage(unittest.TestCase):
                 stderr="",
             ),
             MagicMock(returncode=0, stdout="", stderr=""),
-            MagicMock(returncode=0, stdout="", stderr=""),
         ]
         image = _ResolvedImage(
             url="https://example.com/debian.qcow2",
@@ -181,10 +180,11 @@ class TestImageStorage(unittest.TestCase):
             "pvesm path local:iso/debian.img",
             mock_run.call_args_list[0].args[3],
         )
-        download_command = mock_run.call_args_list[2].args[3]
+        download_command = mock_run.call_args_list[1].args[3]
         self.assertIn("flock --exclusive /run/lock/basaltwater-image-", download_command)
+        self.assertIn("mkdir -p /var/lib/vz/template/iso", download_command)
         self.assertIn("debian.img.part", download_command)
-        self.assertEqual(mock_run.call_args_list[2].kwargs["timeout"], 1800)
+        self.assertEqual(mock_run.call_args_list[1].kwargs["timeout"], 1800)
 
     @patch("lib.proxmox.vm._ssh_run")
     def test_download_verifies_image_while_holding_remote_lock(self, mock_run):
@@ -194,7 +194,6 @@ class TestImageStorage(unittest.TestCase):
                 stdout="/var/lib/vz/import/debian.qcow2\n",
                 stderr="",
             ),
-            MagicMock(returncode=0, stdout="", stderr=""),
             MagicMock(returncode=0, stdout="", stderr=""),
         ]
         image = _ResolvedImage(
@@ -214,13 +213,14 @@ class TestImageStorage(unittest.TestCase):
             dry_run=False,
         )
 
-        command = mock_run.call_args_list[2].args[3]
+        command = mock_run.call_args_list[1].args[3]
         self.assertIn("flock --exclusive /run/lock/basaltwater-image-", command)
         fetch_script = shlex.split(command)[-1]
+        self.assertIn("mkdir -p /var/lib/vz/import;", fetch_script)
         self.assertIn("verify /var/lib/vz/import/debian.qcow2; else", fetch_script)
         self.assertIn('verify "$partial"; mv -T', fetch_script)
         self.assertIn("sha512sum -c -", fetch_script)
-        self.assertEqual(mock_run.call_count, 3)
+        self.assertEqual(mock_run.call_count, 2)
 
     @patch("lib.proxmox.vm._ssh_run")
     def test_missing_or_invalid_digest_fails_before_staging_or_cache_lookup(self, run):
@@ -236,7 +236,6 @@ class TestImageStorage(unittest.TestCase):
     def test_failed_checksum_prevents_image_handoff(self, run):
         run.side_effect = [
             subprocess.CompletedProcess([], 0, "/images/test.qcow2\n", ""),
-            subprocess.CompletedProcess([], 0, "", ""),
             subprocess.CompletedProcess([], 1, "", "sha512sum: checksum mismatch"),
         ]
         with self.assertRaisesRegex(ProvisionError, "checksum mismatch"):
@@ -396,7 +395,6 @@ class TestUserDataUpload(unittest.TestCase):
                 stderr="",
             ),
             MagicMock(returncode=0, stdout="", stderr=""),
-            MagicMock(returncode=0, stdout="", stderr=""),
         ]
 
         with patch("lib.proxmox.vm.secrets.token_hex", return_value="run123"):
@@ -415,12 +413,16 @@ class TestUserDataUpload(unittest.TestCase):
             "pvesm path local:snippets/basaltwater-vm-01-run123.yaml",
             mock_run.call_args_list[0].args[3],
         )
-        upload_call = mock_run.call_args_list[2]
-        self.assertEqual(upload_call.args[3], f"umask 077 && set -C && cat > {path}")
+        upload_call = mock_run.call_args_list[1]
+        self.assertEqual(
+            upload_call.args[3],
+            f"mkdir -p /var/lib/vz/snippets && umask 077 && set -C && cat > {path}",
+        )
         self.assertEqual(
             upload_call.kwargs["input_data"],
             "#cloud-config\nhostname: vm-01\n",
         )
+        self.assertEqual(mock_run.call_count, 2)
 
     @patch("lib.proxmox.vm._ssh_run")
     def test_upload_refuses_unexpected_path_before_writing(self, run):
@@ -1072,6 +1074,83 @@ class TestVMDataDisks(unittest.TestCase):
                 "root",
                 [],
             )
+
+    @patch("lib.proxmox.vm._ssh_run")
+    def test_capacity_preflight_checks_multiple_pools_in_one_pvesm_call(self, mock_run):
+        mock_run.return_value = MagicMock(
+            returncode=0,
+            stdout=(
+                "Name Type Status Total Used Available %\n"
+                "fast lvmthin active 419430400 0 314572800 0.00%\n"
+                "bulk lvmthin active 419430400 0 209715200 0.00%\n"
+            ),
+            stderr="",
+        )
+
+        _preflight_data_disk_capacity(
+            [
+                VMDataDisk("cache", "fast", "64G"),
+                VMDataDisk("archive", "bulk", "128G"),
+            ],
+            "10.0.0.10",
+            "root",
+            [],
+        )
+
+        mock_run.assert_called_once()
+        self.assertEqual(mock_run.call_args.args[3], "pvesm status")
+
+    @patch("lib.proxmox.vm.resize_vm_disk")
+    @patch("lib.proxmox.vm._ssh_run")
+    def test_create_vm_batches_multiple_data_disks_into_one_qm_set_call(self, mock_run, _resize):
+        mock_run.side_effect = [
+            MagicMock(returncode=0, stdout="", stderr=""),
+            MagicMock(returncode=0, stdout="", stderr=""),
+            MagicMock(returncode=0, stdout="", stderr=""),
+            MagicMock(
+                returncode=0,
+                stdout=(
+                    "scsi0: local-lvm:vm-101-disk-0,iothread=1,discard=on\n"
+                    "scsi1: fast:vm-101-disk-1,iothread=1,serial=bw-cache,discard=on\n"
+                    "scsi2: bulk:vm-101-disk-2,iothread=1,serial=bw-archive,discard=on\n"
+                ),
+                stderr="",
+            ),
+            MagicMock(returncode=0, stdout="", stderr=""),
+        ]
+
+        _create_vm(
+            vmid=101,
+            target_ip="10.0.0.50",
+            image_remote_path="/var/lib/vz/import/debian.qcow2",
+            storage_ref=None,
+            memory_mb=4096,
+            balloon_min_mb=2048,
+            cores=4,
+            root_pool="local-lvm",
+            disk_size_gib=32,
+            data_disk_specs=[
+                VMDataDisk("cache", "fast", "32G"),
+                VMDataDisk("archive", "bulk", "128G"),
+            ],
+            cidr_prefix="24",
+            bridge="vmbr0",
+            gateway="10.0.0.1",
+            nameservers=["10.0.0.1"],
+            hostname="agent-vm",
+            user_data_path=None,
+            user_data_ref=None,
+            graphical_console=False,
+            node_ip="10.0.0.10",
+            user="root",
+            ssh_opts=[],
+        )
+
+        commands = [call.args[3] for call in mock_run.call_args_list]
+        attach_calls = [cmd for cmd in commands if "--scsi1 " in cmd]
+        self.assertEqual(len(attach_calls), 1)
+        self.assertIn("--scsi1 fast:32,iothread=1,serial=bw-cache,discard=on", attach_calls[0])
+        self.assertIn("--scsi2 bulk:128,iothread=1,serial=bw-archive,discard=on", attach_calls[0])
 
 
 class TestReuseExistingVM(unittest.TestCase):

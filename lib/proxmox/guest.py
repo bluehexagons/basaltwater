@@ -5,8 +5,10 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 import hashlib
 import ipaddress
+import json
 import os
 import re
 import shlex
@@ -275,6 +277,48 @@ def require_amd64_guest_host(
         )
 
 
+_STORAGE_CONTENT_CACHE: ContextVar[
+    dict[tuple[str, str, str], subprocess.CompletedProcess[str]] | None
+] = ContextVar("_STORAGE_CONTENT_CACHE", default=None)
+
+
+@contextmanager
+def proxmox_storage_content_cache() -> Iterator[None]:
+    """Cache read-only ``pvesm status --content`` lookups within one provision."""
+    if _STORAGE_CONTENT_CACHE.get() is not None:
+        yield
+        return
+    token = _STORAGE_CONTENT_CACHE.set({})
+    try:
+        yield
+    finally:
+        _STORAGE_CONTENT_CACHE.reset(token)
+
+
+def _query_storage_content_status(
+    node_ip: str,
+    user: str,
+    ssh_opts: StrList,
+    content_filter: str,
+    *,
+    dry_run: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    cache = None if dry_run else _STORAGE_CONTENT_CACHE.get()
+    key = (node_ip, user, content_filter)
+    if cache is not None and key in cache:
+        return cache[key]
+    result = _ssh_run(
+        node_ip,
+        user,
+        ssh_opts,
+        f"pvesm status --content {shlex.quote(content_filter)}",
+        dry_run=dry_run,
+    )
+    if cache is not None and result.returncode == 0:
+        cache[key] = result
+    return result
+
+
 def _storage_pool_supports_content(
     pool: str,
     content_filter: str,
@@ -285,9 +329,11 @@ def _storage_pool_supports_content(
     *,
     strict: bool = False,
 ) -> bool:
-    result = _ssh_run(
-        node_ip, user, ssh_opts,
-        f"pvesm status --content {shlex.quote(content_filter)}",
+    result = _query_storage_content_status(
+        node_ip,
+        user,
+        ssh_opts,
+        content_filter,
         dry_run=dry_run,
     )
 
@@ -319,6 +365,13 @@ def _storage_pool_supports_content(
     return False
 
 
+def _parse_bridge_list(stdout: str) -> StrList:
+    bridges = [bridge.strip() for bridge in stdout.splitlines() if bridge.strip()]
+    if "vmbr0" in bridges:
+        bridges = ["vmbr0"] + [bridge for bridge in bridges if bridge != "vmbr0"]
+    return bridges
+
+
 def _list_proxmox_bridges(
     node_ip: str,
     user: str,
@@ -344,10 +397,7 @@ def _list_proxmox_bridges(
             f"{stderr or 'ssh command failed'}"
         )
 
-    bridges = [bridge.strip() for bridge in result.stdout.splitlines() if bridge.strip()]
-    if "vmbr0" in bridges:
-        bridges = ["vmbr0"] + [bridge for bridge in bridges if bridge != "vmbr0"]
-    return bridges
+    return _parse_bridge_list(result.stdout)
 
 
 def auto_detect_bridge(
@@ -481,20 +531,9 @@ def _get_bridge_prefix_length(
     return prefix
 
 
-def _get_default_routes(
-    node_ip: str,
-    user: str,
-    ssh_opts: StrList,
-    dry_run: bool = False,
-) -> list[tuple[str, str | None]]:
-    """Keep each IPv4 default route's device and optional gateway together."""
-    if dry_run:
-        return [("vmbr0", "10.0.0.1")]
-    result = _ssh_run(node_ip, user, ssh_opts, "ip -j -4 route show default")
-    if result.returncode:
-        raise ProvisionError("Could not query IPv4 default routes on Proxmox host")
+def _parse_default_routes(stdout: str) -> list[tuple[str, str | None]]:
     try:
-        rows = parse_json(result.stdout)
+        rows = parse_json(stdout)
         if not isinstance(rows, list):
             raise ValueError("Expected route list")
         routes = []
@@ -509,6 +548,21 @@ def _get_default_routes(
         return routes
     except ValueError as exc:
         raise ProvisionError("Invalid IPv4 default route data from Proxmox host") from exc
+
+
+def _get_default_routes(
+    node_ip: str,
+    user: str,
+    ssh_opts: StrList,
+    dry_run: bool = False,
+) -> list[tuple[str, str | None]]:
+    """Keep each IPv4 default route's device and optional gateway together."""
+    if dry_run:
+        return [("vmbr0", "10.0.0.1")]
+    result = _ssh_run(node_ip, user, ssh_opts, "ip -j -4 route show default")
+    if result.returncode:
+        raise ProvisionError("Could not query IPv4 default routes on Proxmox host")
+    return _parse_default_routes(result.stdout)
 
 
 def _get_guest_gateway(
@@ -589,6 +643,38 @@ def _is_usable_nameserver(addr: str) -> bool:
     return True
 
 
+def _parse_host_nameservers(
+    stdout: str,
+    *,
+    fallback_gateway: Optional[str] = None,
+) -> StrList:
+    seen: set[str] = set()
+    nameservers: StrList = []
+    for ns in (stdout or "").split('\n'):
+        ns = ns.strip()
+        if not ns or ns in seen:
+            continue
+        if not _is_usable_nameserver(ns):
+            continue
+        seen.add(ns)
+        nameservers.append(ns)
+        if len(nameservers) >= 3:
+            break
+
+    if not nameservers:
+        if fallback_gateway and _is_usable_nameserver(fallback_gateway):
+            print(
+                "  ⚠ No usable upstream DNS detected on the Proxmox node; "
+                f"using gateway {fallback_gateway}"
+            )
+            return [fallback_gateway]
+        print("  ⚠ No usable nameservers detected on host; using 1.1.1.1")
+        return ["1.1.1.1"]
+
+    print(f"  ✓ Detected nameservers: {', '.join(nameservers)}")
+    return nameservers
+
+
 def _get_host_nameservers(
     node_ip: str,
     user: str,
@@ -620,31 +706,7 @@ def _get_host_nameservers(
     if dry_run:
         return [fallback_gateway or "1.1.1.1"]
 
-    seen: set[str] = set()
-    nameservers: StrList = []
-    for ns in (result.stdout or "").split('\n'):
-        ns = ns.strip()
-        if not ns or ns in seen:
-            continue
-        if not _is_usable_nameserver(ns):
-            continue
-        seen.add(ns)
-        nameservers.append(ns)
-        if len(nameservers) >= 3:
-            break
-
-    if not nameservers:
-        if fallback_gateway and _is_usable_nameserver(fallback_gateway):
-            print(
-                "  ⚠ No usable upstream DNS detected on the Proxmox node; "
-                f"using gateway {fallback_gateway}"
-            )
-            return [fallback_gateway]
-        print("  ⚠ No usable nameservers detected on host; using 1.1.1.1")
-        return ["1.1.1.1"]
-
-    print(f"  ✓ Detected nameservers: {', '.join(nameservers)}")
-    return nameservers
+    return _parse_host_nameservers(result.stdout or "", fallback_gateway=fallback_gateway)
 
 
 def _get_next_vmid(
@@ -699,9 +761,11 @@ def _resolve_storage_pool(
         print(f"  ✓ Using storage pool: {pool_arg} ({content_filter})")
         return pool_arg
 
-    result = _ssh_run(
-        node_ip, user, ssh_opts,
-        f"pvesm status --content {shlex.quote(content_filter)}",
+    result = _query_storage_content_status(
+        node_ip,
+        user,
+        ssh_opts,
+        content_filter,
         dry_run=dry_run,
     )
 
@@ -728,6 +792,33 @@ def _resolve_storage_pool(
     raise ProvisionError(
         "No suitable storage pool found. Specify one explicitly with --storage root POOL AMOUNT or --storage template POOL"
     )
+
+
+def _parse_storage_pools(stdout: str) -> list[ProxmoxStoragePool]:
+    storage_pools: list[ProxmoxStoragePool] = []
+    for line in stdout.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        storage_pools.append(
+            ProxmoxStoragePool(
+                name=parts[0],
+                type=parts[1],
+                status=parts[2],
+            )
+        )
+    return storage_pools
+
+
+def _parse_active_storage_names(stdout: str) -> set[str]:
+    pools: set[str] = set()
+    for line in stdout.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        if parts[2] == "active":
+            pools.add(parts[0])
+    return pools
 
 
 def _list_storage_pools(
@@ -766,19 +857,7 @@ def _list_storage_pools(
             f"{stderr or 'ssh command failed'}"
         )
 
-    storage_pools: list[ProxmoxStoragePool] = []
-    for line in result.stdout.splitlines()[1:]:
-        parts = line.split()
-        if len(parts) < 3:
-            continue
-        storage_pools.append(
-            ProxmoxStoragePool(
-                name=parts[0],
-                type=parts[1],
-                status=parts[2],
-            )
-        )
-    return storage_pools
+    return _parse_storage_pools(result.stdout)
 
 
 def _list_storage_names_for_content(
@@ -806,14 +885,7 @@ def _list_storage_names_for_content(
     if result.returncode != 0:
         return set()
 
-    pools: set[str] = set()
-    for line in result.stdout.splitlines()[1:]:
-        parts = line.split()
-        if len(parts) < 3:
-            continue
-        if parts[2] == "active":
-            pools.add(parts[0])
-    return pools
+    return _parse_active_storage_names(result.stdout)
 
 
 def _choose_storage_pool(
@@ -843,6 +915,37 @@ def _choose_storage_pool(
     return candidates[0].name
 
 
+_PROBE_PROXMOX_HOST_SCRIPT = r"""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import subprocess
+
+COMMANDS = {
+    "bridges": ["sh", "-c", "ip -o link show type bridge | awk -F': ' '{print $2}' | cut -d@ -f1 | sort -u"],
+    "storage": ["pvesm", "status"],
+    "images": ["pvesm", "status", "--content", "images"],
+    "rootdir": ["pvesm", "status", "--content", "rootdir"],
+    "vztmpl": ["pvesm", "status", "--content", "vztmpl"],
+    "node_name": ["hostname", "-s"],
+    "routes": ["ip", "-j", "-4", "route", "show", "default"],
+    "nameservers": ["sh", "-c", "resolvectl dns 2>/dev/null | awk '{for (i=2;i<=NF;i++) print $i}'; grep -oP '^nameserver\\s+\\K\\S+' /etc/resolv.conf"],
+}
+
+
+def _run(item: tuple[str, list[str]]) -> tuple[str, dict[str, object]]:
+    key, cmd = item
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return key, {"rc": proc.returncode, "stdout": proc.stdout or "", "stderr": proc.stderr or ""}
+
+
+with ThreadPoolExecutor(max_workers=4) as executor:
+    payload = dict(executor.map(_run, COMMANDS.items()))
+print(json.dumps(payload))
+"""
+
+
 def probe_proxmox_host(
     node_ip: str,
     user: str = "root",
@@ -851,27 +954,76 @@ def probe_proxmox_host(
 ) -> ProxmoxHostFacts:
     """Probe a Proxmox node for bridges, gateway, nameservers, and storage defaults."""
     ssh_opts = _ssh_opts(hosted_key)
-    bridges = _list_proxmox_bridges(node_ip, user, ssh_opts, dry_run=dry_run)
-    storage_pools = _list_storage_pools(node_ip, user, ssh_opts, dry_run=dry_run)
+    if dry_run:
+        storage_pools = _list_storage_pools(node_ip, user, ssh_opts, dry_run=True)
+        return ProxmoxHostFacts(
+            node_name="pve",
+            bridges=["vmbr0"],
+            gateway="10.0.0.1",
+            nameservers=["1.1.1.1"],
+            storage_pools=storage_pools,
+            default_root_storage="local-lvm",
+            default_template_storage="local",
+            default_bridge="vmbr0",
+        )
 
-    images_pools = _list_storage_names_for_content(
-        node_ip, user, ssh_opts, "images", dry_run=dry_run
+    result = _ssh_run(
+        node_ip,
+        user,
+        ssh_opts,
+        "python3 -",
+        dry_run=False,
+        log_cmd="Probe Proxmox host bridges, routes, DNS, and storage pools",
+        input_data=_PROBE_PROXMOX_HOST_SCRIPT,
     )
-    rootdir_pools = _list_storage_names_for_content(
-        node_ip, user, ssh_opts, "rootdir", dry_run=dry_run
-    )
-    vztmpl_pools = _list_storage_names_for_content(
-        node_ip, user, ssh_opts, "vztmpl", dry_run=dry_run
-    )
+    if result.returncode != 0:
+        raise ProvisionError(
+            f"Could not probe Proxmox host {node_ip}: {command_error(result, 'ssh command failed')}"
+        )
+    try:
+        probe = json.loads(result.stdout or "")
+    except json.JSONDecodeError as exc:
+        raise ProvisionError(f"Proxmox host {node_ip} returned invalid probe data") from exc
+    if not isinstance(probe, dict):
+        raise ProvisionError(f"Proxmox host {node_ip} returned invalid probe data")
+
+    def section(name: str) -> tuple[int, str, str]:
+        entry = probe.get(name)
+        if not isinstance(entry, dict):
+            raise ProvisionError(f"Proxmox host {node_ip} probe omitted '{name}'")
+        rc = entry.get("rc")
+        stdout = entry.get("stdout", "")
+        stderr = entry.get("stderr", "")
+        if type(rc) is not int or not isinstance(stdout, str) or not isinstance(stderr, str):
+            raise ProvisionError(f"Proxmox host {node_ip} returned malformed '{name}' probe data")
+        return rc, stdout, stderr
+
+    bridges_rc, bridges_out, bridges_err = section("bridges")
+    if bridges_rc != 0:
+        raise ProvisionError(
+            f"Failed to query bridges on Proxmox host {node_ip}: "
+            f"{bridges_err.strip() or 'ssh command failed'}"
+        )
+    bridges = _parse_bridge_list(bridges_out)
+
+    storage_rc, storage_out, storage_err = section("storage")
+    if storage_rc != 0:
+        raise ProvisionError(
+            f"Could not query storage pools on {node_ip}: "
+            f"{storage_err.strip() or 'ssh command failed'}"
+        )
+    storage_pools = _parse_storage_pools(storage_out)
+
+    content_pools: dict[str, set[str]] = {}
+    for content_type in ("images", "rootdir", "vztmpl"):
+        rc, stdout, _stderr = section(content_type)
+        content_pools[content_type] = _parse_active_storage_names(stdout) if rc == 0 else set()
     for pool in storage_pools:
-        content: list[str] = []
-        if pool.name in images_pools:
-            content.append("images")
-        if pool.name in rootdir_pools:
-            content.append("rootdir")
-        if pool.name in vztmpl_pools:
-            content.append("vztmpl")
-        pool.content = content
+        pool.content = [
+            content_type
+            for content_type in ("images", "rootdir", "vztmpl")
+            if pool.name in content_pools[content_type]
+        ]
 
     default_root_storage = _choose_storage_pool(
         storage_pools,
@@ -884,16 +1036,23 @@ def probe_proxmox_host(
         preferred_names=("local", default_root_storage or ""),
     )
 
-    node_name = _get_node_name(node_ip, user, ssh_opts, dry_run=dry_run)
-    routes = _get_default_routes(node_ip, user, ssh_opts, dry_run=dry_run)
+    node_rc, node_out, _node_err = section("node_name")
+    node_name = (node_out.strip() or None) if node_rc == 0 else None
+
+    routes_rc, routes_out, _routes_err = section("routes")
+    if routes_rc != 0:
+        raise ProvisionError("Could not query IPv4 default routes on Proxmox host")
+    routes = _parse_default_routes(routes_out)
     # A saved default overrides automatic bridge selection during setup.
     # Leave it unset when the host routes through a non-bridge interface.
     device, gateway = routes[0] if routes else (None, None)
+
+    _ns_rc, ns_out, _ns_err = section("nameservers")
     return ProxmoxHostFacts(
         node_name=node_name,
         bridges=bridges,
         gateway=gateway,
-        nameservers=_get_host_nameservers(node_ip, user, ssh_opts, dry_run=dry_run),
+        nameservers=_parse_host_nameservers(ns_out),
         storage_pools=storage_pools,
         default_root_storage=default_root_storage,
         default_template_storage=default_template_storage,
@@ -1509,7 +1668,9 @@ __all__ = [
     "_list_proxmox_bridges",
     "_list_storage_names_for_content",
     "_list_storage_pools",
+    "_query_storage_content_status",
     "_resolve_public_key_path",
+    "proxmox_storage_content_cache",
     "read_guest_public_key",
     "resolve_guest_ssh_key",
     "_resolve_storage_pool",

@@ -24,6 +24,7 @@ from lib.proxmox.memory import (
 )
 from lib.proxmox.vm import (
     ProvisionError,
+    _READ_GUEST_MEMORY_CONFIGS,
     _create_vm,
     _enforce_memory_floor,
     _parse_existing_vm,
@@ -355,24 +356,52 @@ class TestGuestMemoryCapacity(unittest.TestCase):
 
     @patch("lib.proxmox.vm._ssh_run")
     def test_capacity_inspection_reads_current_not_pending_guest_values(self, command):
+        import io
+        from contextlib import redirect_stdout
+        import shlex
+        import subprocess
+        import time as time_module
+
         resources = [
             {"node": "pve1", "status": "running", "type": guest_type, "vmid": vmid}
             for guest_type, vmid in (("qemu", 100), ("lxc", 101))
         ]
+        executed: list[list[str]] = []
 
-        def response(_node, _user, _opts, cmd, **_kwargs):
-            if cmd.startswith("pvesh"):
-                output = json.dumps(resources)
-            elif cmd.endswith("--current 1"):
+        def fake_subprocess_run(cmd, **_kwargs):
+            executed.append(list(cmd))
+            time_module.sleep(0.1)
+            if cmd[-2:] == ["--current", "1"]:
                 output = "memory: 8192\nballoon: 4096\n"
             else:
                 output = "memory: 1024\nballoon: 512\n"
-            return MagicMock(returncode=0, stdout=output, stderr="")
+            return subprocess.CompletedProcess(cmd, 0, output, "")
+
+        def response(_node, _user, _opts, cmd, **kwargs):
+            if cmd.startswith("pvesh"):
+                return MagicMock(returncode=0, stdout=json.dumps(resources), stderr="")
+            self.assertEqual(kwargs["input_data"], _READ_GUEST_MEMORY_CONFIGS)
+            argv = shlex.split(cmd)
+            with (
+                patch.object(sys, "argv", argv[1:]),
+                patch("subprocess.run", side_effect=fake_subprocess_run),
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                exec(kwargs["input_data"], {})
+            return MagicMock(returncode=0, stdout=out.getvalue(), stderr="")
 
         command.side_effect = response
+        t0 = time_module.monotonic()
         allocations = _running_guest_memory("192.0.2.10", "root", [], "pve1")
+        elapsed = time_module.monotonic() - t0
         self.assertEqual([item.maximum_mib for item in allocations], [8192, 8192])
         self.assertEqual([item.minimum_mib for item in allocations], [4096, 0])
+        self.assertEqual(command.call_count, 2)
+        self.assertEqual(
+            sorted(executed),
+            [["pct", "config", "101", "--current", "1"], ["qm", "config", "100", "--current", "1"]],
+        )
+        self.assertLess(elapsed, 0.19)
 
     @patch("lib.proxmox.vm._ssh_run")
     def test_incomplete_guest_inventory_blocks_capacity_check(self, command):
@@ -557,12 +586,10 @@ class TestGuestMemoryCapacity(unittest.TestCase):
             ),
             MagicMock(
                 returncode=0,
-                stdout="memory: 4096\nballoon: 2048\n",
-                stderr="",
-            ),
-            MagicMock(
-                returncode=0,
-                stdout="memory: 2048\nballoon: 1024\n",
+                stdout=json.dumps({
+                    "100": {"rc": 0, "stdout": "memory: 4096\nballoon: 2048\n", "stderr": ""},
+                    "101": {"rc": 0, "stdout": "memory: 2048\nballoon: 1024\n", "stderr": ""},
+                }),
                 stderr="",
             ),
         ]

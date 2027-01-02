@@ -26,6 +26,7 @@ from lib.proxmox.guest import (
     _get_host_nameservers,
     _get_next_vmid,
     _is_usable_nameserver,
+    _query_storage_content_status,
     _resolve_public_key_path,
     _resolve_storage_pool,
     _ssh_opts,
@@ -36,6 +37,7 @@ from lib.proxmox.guest import (
     enroll_provisioned_guest_host_keys,
     find_guests_mentioning,
     guest_provisioning_locks,
+    proxmox_storage_content_cache,
     read_guest_public_key,
     remote_proxmox_locks,
     require_amd64_guest_host,
@@ -237,10 +239,12 @@ def _resolve_template_storage(
         print(f"  ✓ Using root storage pool for templates: {root_pool}")
         return root_pool
 
-    result = _ssh_run(
-        node_ip, user, ssh_opts,
-        "pvesm status --content vztmpl 2>/dev/null",
-        dry_run=dry_run
+    result = _query_storage_content_status(
+        node_ip,
+        user,
+        ssh_opts,
+        "vztmpl",
+        dry_run=dry_run,
     )
 
     if dry_run:
@@ -683,23 +687,24 @@ def _provision_container_locked(config: SetupConfig) -> None:
     root_pool_arg = root_spec[1]
     storage_amount = root_spec[2]
 
-    root_pool = _resolve_storage_pool(
-        root_pool_arg, node_ip, user, ssh_opts, "rootdir"
-    )
+    with proxmox_storage_content_cache():
+        root_pool = _resolve_storage_pool(
+            root_pool_arg, node_ip, user, ssh_opts, "rootdir"
+        )
 
-    # Template storage
-    if template_spec:
-        template_pool_arg = template_spec[1]
-        if template_pool_arg == "auto":
-            template_storage = _resolve_storage_pool(
-                "auto", node_ip, user, ssh_opts, "vztmpl"
-            )
+        # Template storage
+        if template_spec:
+            template_pool_arg = template_spec[1]
+            if template_pool_arg == "auto":
+                template_storage = _resolve_storage_pool(
+                    "auto", node_ip, user, ssh_opts, "vztmpl"
+                )
+            else:
+                template_storage = _resolve_storage_pool(
+                    template_pool_arg, node_ip, user, ssh_opts, "vztmpl"
+                )
         else:
-            template_storage = _resolve_storage_pool(
-                template_pool_arg, node_ip, user, ssh_opts, "vztmpl"
-            )
-    else:
-        template_storage = _resolve_template_storage(root_pool, node_ip, user, ssh_opts)
+            template_storage = _resolve_template_storage(root_pool, node_ip, user, ssh_opts)
 
     # Resolve and download template
     template_path = _resolve_template_name(
